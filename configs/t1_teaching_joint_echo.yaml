@@ -1,0 +1,31 @@
+# Subscriber-only configuration for the factory AimRT Echo and Iceoryx plugins.
+aimrt:
+  log:
+    core_lvl: Info
+    default_module_lvl: Info
+    backends:
+      - type: console
+        options:
+          color: false
+          pattern: '%v'
+  plugin:
+    plugins:
+      - name: iceoryx_plugin
+        path: /robot/software/drp/lib/libaimrt_iceoryx_plugin.so
+        options:
+          shm_init_size: 4096
+      - name: echo_plugin
+        path: /robot/software/drp/lib/libaimrt_echo_plugin.so
+        options:
+          type_support_pkgs:
+            - path: /robot/software/drp/lib/libaimrt-aimdk_protocol_ROS-type_support.so
+          topic_meta_list:
+            - topic_name: /aima/hal/joint/state
+              msg_type: ros2:aimdk_msgs/msg/JointStateArray
+              echo_type: json
+  channel:
+    backends:
+      - type: iceoryx
+    sub_topics_options:
+      - topic_name: /aima/hal/joint/state
+        enable_backends: [iceoryx]

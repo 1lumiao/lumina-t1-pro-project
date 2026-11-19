@@ -1,0 +1,221 @@
+"""Plan, upload/run, or retrieve the fixed read-only collector via SSH/SFTP."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import posixpath
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from lumina.platform.credentials import read_login, read_store
+from lumina.platform.ssh_delivery import (SETUP_FILES, command_for, connect_pinned, download_capture,
+                                          execute_capture, target_info, upload_sources, validate_bundle, validate_run_id)
+
+DEFAULT_STORE = ROOT / ".private/robot-access.dpapi.json"
+DEFAULT_DELIVERY = ROOT / "configs/readonly_delivery.json"
+
+
+def save(path, value):
+    temporary = path.with_suffix(path.suffix + ".partial")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def inputs(args):
+    delivery_path = args.delivery.resolve()
+    if not delivery_path.is_relative_to(ROOT):
+        raise ValueError("Delivery metadata must remain in the project")
+    delivery = json.loads(delivery_path.read_text(encoding="utf-8"))
+    package = (ROOT / delivery["package"]).resolve()
+    if not package.is_relative_to(ROOT):
+        raise ValueError("Package path escapes the project")
+    members = validate_bundle(package, delivery["sha256"])
+    expected = None
+    if args.expected_map:
+        expected = json.loads(args.expected_map.read_text(encoding="utf-8-sig"))
+        if not isinstance(expected, dict) or not isinstance(expected.get("map_id"), str) or not expected["map_id"]:
+            raise ValueError("Expected map needs an independently verified map_id")
+    if args.mode == "localization" and expected is None:
+        raise ValueError("Localization requires --expected-map")
+    if not 3 <= args.duration <= 30:
+        raise ValueError("Duration must be 3–30 seconds")
+    target = target_info(args.credentials, args.board)
+    return delivery, members, expected, target
+
+
+def connect_target(args, target):
+    use_gateway = getattr(args, "via_motion_control", False)
+    if use_gateway and args.board != "brain":
+        raise ValueError("The motion-control gateway is only for the brain board")
+    gateway = sock = None
+    try:
+        if use_gateway:
+            gateway_target = target_info(args.credentials, "motion_control")
+            if gateway_target["blockers"]:
+                raise ValueError("The motion-control gateway configuration is incomplete")
+            gateway_login = read_login(args.credentials, "motion_control")
+            try:
+                gateway = connect_pinned(gateway_target, gateway_login)
+            finally:
+                gateway_login.password = ""
+            sock = gateway.get_transport().open_channel(
+                "direct-tcpip", (target["host"], target["port"]), ("127.0.0.1", 0), timeout=10)
+        login = read_login(args.credentials, args.board)
+        try:
+            return connect_pinned(target, login, sock=sock, compress=getattr(args, "compress", False)), gateway
+        finally:
+            login.password = ""
+    except Exception:
+        if sock is not None:
+            sock.close()
+        if gateway is not None:
+            gateway.close()
+        raise
+
+
+def capture(args):
+    delivery, members, expected, target = inputs(args)
+    validate_run_id(args.run_id)
+    if target["blockers"]:
+        raise ValueError("Target incomplete: " + ", ".join(target["blockers"]))
+    directory = ROOT / "runs" / args.run_id / "boards" / args.board
+    if directory.exists():
+        raise ValueError("Run already exists; use fetch to recover it rather than rerunning")
+    directory.mkdir(parents=True, exist_ok=False)
+    receipt_path = directory / "transfer.json"
+    receipt = {"schema_version": 1, "run_id": args.run_id, "board": args.board,
+               "host": target["host"], "port": target["port"], "host_key_sha256": target["host_key_sha256"],
+               "bundle_sha256": delivery["sha256"], "mode": args.mode, "phase": "prepared",
+               "via_motion_control": getattr(args, "via_motion_control", False),
+               "remote_directory": None, "motion_commands_sent": False}
+    save(receipt_path, receipt)
+    client = sftp = gateway = None
+    try:
+        client, gateway = connect_target(args, target)
+        receipt["phase"] = "connected"; save(receipt_path, receipt)
+        sftp = client.open_sftp(); sftp.get_channel().settimeout(15)
+
+        def record_directory(path):
+            receipt.update(remote_directory=path, phase="uploading")
+            save(receipt_path, receipt)
+
+        remote = upload_sources(sftp, args.run_id, args.board, delivery["sha256"], members,
+                                expected_map=expected, on_directory=record_directory)
+        receipt["phase"] = "uploaded_verified"; save(receipt_path, receipt)
+        command = command_for(remote, args.board, args.mode, expected is not None, args.duration)
+        receipt["phase"] = "running_readonly"; save(receipt_path, receipt)
+        execution = execute_capture(client, command)
+        # These streams come only from the fixed collector; setup script output is suppressed.
+        (directory / "console.stdout.txt").write_text(execution.pop("stdout"), encoding="utf-8")
+        (directory / "console.stderr.txt").write_text(execution.pop("stderr"), encoding="utf-8")
+        receipt.update(execution, phase="remote_finished"); save(receipt_path, receipt)
+        files = download_capture(sftp, remote, directory / "capture")
+        receipt.update(files=files, phase="downloaded", collector_exit_success=receipt["exit_code"] == 0)
+        save(receipt_path, receipt)
+        return {"phase": receipt["phase"], "collector_exit_code": receipt["exit_code"],
+                "files": len(files), "local_directory": str(directory), "motion_commands_sent": False}
+    except Exception as error:
+        receipt.update(phase="incomplete_requires_recovery", error_type=type(error).__name__)
+        save(receipt_path, receipt)
+        # Do not copy SSH exception text into logs: it may originate from authentication.
+        raise RuntimeError("Capture incomplete (" + type(error).__name__ + "); transfer.json records recovery state") from None
+    finally:
+        if sftp is not None:
+            sftp.close()
+        if client is not None:
+            client.close()
+        if gateway is not None:
+            gateway.close()
+
+
+def fetch(args):
+    validate_run_id(args.run_id)
+    directory = ROOT / "runs" / args.run_id / "boards" / args.board
+    receipt_path = directory / "transfer.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    target = target_info(args.credentials, args.board)
+    if target["blockers"] or any(receipt[key] != target[key] for key in ("host", "port", "host_key_sha256")):
+        raise ValueError("Target no longer matches this saved run")
+    if receipt.get("via_motion_control", False) != getattr(args, "via_motion_control", False):
+        raise ValueError("Connection route differs from the saved run")
+    if not isinstance(receipt.get("remote_directory"), str):
+        raise ValueError("Run has no remote application directory to recover")
+    client = sftp = gateway = None
+    try:
+        client, gateway = connect_target(args, target)
+        sftp = client.open_sftp(); sftp.get_channel().settimeout(15)
+        home = sftp.normalize(".")
+        expected = posixpath.join(home, ".lumina-readonly", f"{args.run_id}-{args.board}-{receipt['bundle_sha256'][:12]}")
+        if receipt["remote_directory"] != expected:
+            raise ValueError("Saved remote directory is not this run's application directory")
+        files = download_capture(sftp, expected, directory / "capture")
+        receipt.update(files=files, phase="downloaded_after_recovery")
+        save(receipt_path, receipt)
+        return {"phase": receipt["phase"], "files": len(files), "motion_commands_sent": False}
+    except Exception as error:
+        raise RuntimeError("Result recovery failed (" + type(error).__name__ + "); no capture was restarted") from None
+    finally:
+        if sftp is not None: sftp.close()
+        if client is not None: client.close()
+        if gateway is not None: gateway.close()
+
+
+def configure(args):
+    """Update only target metadata; never accepts a password argument."""
+    value = read_store(args.credentials)
+    value["boards"][args.board].update(host=args.host, port=args.port, host_key_sha256=args.host_key_sha256)
+    # Validate before replacing the encrypted credential store.
+    entry = value["boards"][args.board]
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,252}", entry["host"]) or not 1 <= entry["port"] <= 65535:
+        raise ValueError("Invalid target host or port")
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", entry["host_key_sha256"]):
+        raise ValueError("A verified OpenSSH SHA256 host fingerprint is required")
+    save(args.credentials, value)
+    return {"configured": args.board, "connected": False, "password_changed": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="operation", required=True)
+    for operation in ("plan", "capture", "fetch", "configure"):
+        sub = subparsers.add_parser(operation)
+        sub.add_argument("--board", required=True, choices=("brain", "motion_control"))
+        sub.add_argument("--credentials", type=Path, default=DEFAULT_STORE)
+        if operation in ("plan", "capture"):
+            sub.add_argument("--delivery", type=Path, default=DEFAULT_DELIVERY)
+            sub.add_argument("--mode", choices=("inventory", "localization"), default="inventory")
+            sub.add_argument("--expected-map", type=Path)
+            sub.add_argument("--duration", type=float, default=8.0)
+        if operation in ("capture", "fetch"):
+            sub.add_argument("--run-id", required=True)
+            sub.add_argument("--via-motion-control", action="store_true")
+        if operation == "configure":
+            sub.add_argument("--host", required=True)
+            sub.add_argument("--port", type=int, default=22)
+            sub.add_argument("--host-key-sha256", required=True)
+    args = parser.parse_args()
+    try:
+        if args.operation == "plan":
+            delivery, members, expected, target = inputs(args)
+            result = {"operation": "offline_plan", "target": target, "bundle_sha256": delivery["sha256"],
+                      "source_files": len(members), "mode": args.mode, "ready_to_connect": not target["blockers"],
+                      "password_decrypted": False, "connected": False, "motion_commands_sent": False}
+        elif args.operation == "configure": result = configure(args)
+        elif args.operation == "capture": result = capture(args)
+        else: result = fetch(args)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if args.operation == "capture" and result.get("collector_exit_code") != 0 else 0
+    except Exception as error:
+        # Configuration/validation messages are authored locally; other exceptions expose type only.
+        message = str(error) if type(error) in (ValueError, RuntimeError) else "Operation failed: " + type(error).__name__
+        print(json.dumps({"error": message, "motion_commands_sent": False}, ensure_ascii=False))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

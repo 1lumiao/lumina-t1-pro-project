@@ -1,0 +1,162 @@
+{
+  "source_archive": "primebot-t1.zip",
+  "archive_sha256": "6d1390cc4c00f8378b57953b2a93b39c02f99c11ccc6e5a0c7a7cc16ffadfdd7",
+  "official_repository": "https://github.com/PrimebotTech/primebot-t1-urdf",
+  "files": [
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "ea209dadaaeb991d41434813fd2297b160f9df7aa1fa659f0ea5562d5e6873a1",
+      "bytes": 304
+    },
+    {
+      "path": "config/joint_names_Q410100005401_T1-V2.SLDASM.yaml",
+      "sha256": "aa16924c75647e44a1c94c4795df7b90e05d30c3d16eb2f76f29814648823e5f",
+      "bytes": 306
+    },
+    {
+      "path": "export.log",
+      "sha256": "de61fe6d9acf20e51ad9ef2c6094bf0006012ca4b4d4aba385f08d7f5c51fad5",
+      "bytes": 5157840
+    },
+    {
+      "path": "height_field.png",
+      "sha256": "996b940ec9fcbe5551d436f76040f6b3690e90fb056ff8f2ba8c650c91f39e10",
+      "bytes": 4865
+    },
+    {
+      "path": "launch/display.launch",
+      "sha256": "4b8327db9bddb133af927e01274a5b31d33e114afe216113b4b69089fe6b72ab",
+      "bytes": 539
+    },
+    {
+      "path": "launch/gazebo.launch",
+      "sha256": "889a0b450a06e3cc1d54b70c03b15a312995447c6241a8b4b12849dbd4a534aa",
+      "bytes": 606
+    },
+    {
+      "path": "meshes/baselink.STL",
+      "sha256": "dde29d667660cd52a4ad906fba8557bd1275b43b7e91f594fdcadbcc35bd0d9f",
+      "bytes": 10000034
+    },
+    {
+      "path": "meshes/FL_FOOT_Link.STL",
+      "sha256": "42aceb5ca1e40101c70ed482a16390d18991c83f6769eaba54932a3bb60cc00a",
+      "bytes": 627084
+    },
+    {
+      "path": "meshes/FL_HIP_PITCH_Link.STL",
+      "sha256": "5f378f9bfa3eee67ebb16a0088e7e9d043b00bf3788ee4bc57d0264dd001d32b",
+      "bytes": 1937984
+    },
+    {
+      "path": "meshes/FL_HIP_ROLL_Link.STL",
+      "sha256": "e1626cbebdadeffd7d7a84acda75c65c785c62778c006f3e78a6ede529ee97c6",
+      "bytes": 5624584
+    },
+    {
+      "path": "meshes/FL_KNEE_Link.STL",
+      "sha256": "310f410e2ed4a3d348c9218a2e3714210b66aced297ccba1f4b96270a2a3fa8c",
+      "bytes": 2382084
+    },
+    {
+      "path": "meshes/FR_FOOT_Link.STL",
+      "sha256": "1152803251c1d174898505e370f04450f1b286777ea655630bd922b4c17a278f",
+      "bytes": 627084
+    },
+    {
+      "path": "meshes/FR_HIP_PITCH_Link.STL",
+      "sha256": "97d3ae8517149c4f92dbfc64f2b5f03a3652c1c14451c010a91b06bd55564068",
+      "bytes": 1963984
+    },
+    {
+      "path": "meshes/FR_HIP_ROLL_Link.STL",
+      "sha256": "b7a34dca843945ab0d44db0f811558fc6304dba71fdc49a577d1f2f756072e49",
+      "bytes": 5624584
+    },
+    {
+      "path": "meshes/FR_KNEE_Link.STL",
+      "sha256": "0a7cb1fb01ef5a4bcafb74d1c2f29d822f9ee1f93e4cc67f78cca1d5bba1035a",
+      "bytes": 2415084
+    },
+    {
+      "path": "meshes/RL_FOOT_Link.STL",
+      "sha256": "db22c2a8beeb08e591e8cd6d593370c7b71df5c637ed133e35c1044756d7f9e8",
+      "bytes": 1817184
+    },
+    {
+      "path": "meshes/RL_HIP_PITCH_Link.STL",
+      "sha256": "9efc30530edfeec5a80321e20e4f7e4b693d02028c7748c1ad6f3fb9844d74aa",
+      "bytes": 1901184
+    },
+    {
+      "path": "meshes/RL_HIP_ROLL_Link.STL",
+      "sha256": "d8402ff0ee7cbcde87a3a4a67c32a600418393aa4ee835eb4dcb78405ca7aced",
+      "bytes": 636884
+    },
+    {
+      "path": "meshes/RL_KNEE_Link.STL",
+      "sha256": "0f60e655b22b81307d69447a0c6f4ed236a6686ba3f19eccb0d48a45ce8e1f5b",
+      "bytes": 2229784
+    },
+    {
+      "path": "meshes/RR_FOOT_Link.STL",
+      "sha256": "2e51e206ca203532de852f3e0b30f82bb67823e100e2cfb13b0c2909c10aecd3",
+      "bytes": 1924484
+    },
+    {
+      "path": "meshes/RR_HIP_PITCH_Link.STL",
+      "sha256": "1eb2f1e1da99e5b8d142b0b8575fe3dc65324b31b8298040a3056f0456598df6",
+      "bytes": 1960784
+    },
+    {
+      "path": "meshes/RR_HIP_ROLL_Link.STL",
+      "sha256": "e1d9d13ebc1eb4bcff6ceadcb5129ccea4c4e3340adadf7bbb717f3353019251",
+      "bytes": 636884
+    },
+    {
+      "path": "meshes/RR_KNEE_Link.STL",
+      "sha256": "00e8471588d28b9f7cb29253e7b80fe24abc292f3e557a43206814513c39cd3a",
+      "bytes": 2274584
+    },
+    {
+      "path": "package.xml",
+      "sha256": "0fc540605e7686f15449fd7f9b04451d305106c882450f200a2cdae41daa075f",
+      "bytes": 693
+    },
+    {
+      "path": "tools/extract_link_data.py",
+      "sha256": "8216d2922275f25ae7915e3473f4a022faef80d2b1bc7ff6e29fccbebcd4cde0",
+      "bytes": 2213
+    },
+    {
+      "path": "unitree_hfield.png",
+      "sha256": "8a3f9777e096c5e8b6a5f8b2ca9382d5b25e2cacc15be7b5ac41f1e432e61a6c",
+      "bytes": 14273
+    },
+    {
+      "path": "urdf/T1-V2.urdf",
+      "sha256": "5f52126e4f6aa6eb67e3329b0bee8c2a645da3b96e98e3f59a574cc5e415f119",
+      "bytes": 20656
+    },
+    {
+      "path": "xml/scene_plane.xml",
+      "sha256": "0c71bb40f2a1e004ff4f8d476465f92e2e0004bfd858a1e478457a849c99c487",
+      "bytes": 1964
+    },
+    {
+      "path": "xml/scene_terrain.xml",
+      "sha256": "140b799db97f06fa22136890d842d502735b63db309afae9a6095add27e2f925",
+      "bytes": 25380
+    },
+    {
+      "path": "xml/T1-V2.xml",
+      "sha256": "9428d55a868705afea1d8638a9c310ea71d14d167caef5bf14bc0db577c89267",
+      "bytes": 16101
+    },
+    {
+      "path": "xml/T1-V2mesh.xml",
+      "sha256": "4fc3483b481a2366427d28dbd7cca3884a74043042db99bc233478be2e5aec74",
+      "bytes": 16294
+    }
+  ]
+}

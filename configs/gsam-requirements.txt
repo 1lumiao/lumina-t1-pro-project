@@ -1,0 +1,10 @@
+# Windows P3 development runtime, layered over torch_gpu in .venv/gsam.
+transformers==4.44.2
+huggingface-hub==0.36.2
+tokenizers==0.19.1
+addict==2.4.0
+yapf==0.40.1
+timm==0.9.16
+supervision==0.18.0
+pycocotools==2.0.10
+opencv-python-headless==5.0.0.93

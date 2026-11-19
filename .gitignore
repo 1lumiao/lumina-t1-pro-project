@@ -1,0 +1,29 @@
+# Local runtime, caches and credentials
+__pycache__/
+*.py[cod]
+.venv/
+.cache/
+.private/
+.env
+.env.*
+!.env.example
+
+# Experimental observations and model assets are managed with manifests.
+/runs/
+/data/
+/bumble_translation/
+/third_party/bumble/
+/primebot-t1.zip
+/8893c5e2c601a48475c9a575d31f3f42.mp4
+/references/**/*.zip
+/references/**/*.pdf
+*.pt
+*.pth
+*.onnx
+*.bag
+*.mcap
+
+# ROS build products
+build/
+install/
+log/

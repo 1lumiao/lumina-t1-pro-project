@@ -1,0 +1,11 @@
+{
+  "source_ref": "runs/20261109_p3_target_trial_003/runtime-intrinsics.json",
+  "frame": "head_stereo_right",
+  "image_wh": [640, 480],
+  "intrinsics": [[191.492857, 0, 317.128088], [0, 191.468750, 239.472062], [0, 0, 1]],
+  "channel_order": "rgb",
+  "color_revision": 2,
+  "decoded_color_space": "RGB",
+  "channel_order_evidence": "2026-11-11: user identified real red curtain; 8UC3 archive and end-to-end decode audit in runs/20261111_p0_color_fix_001",
+  "legacy_red_blue_swapped_recordings": ["20261110_174447_teaching_7786b1a6"]
+}

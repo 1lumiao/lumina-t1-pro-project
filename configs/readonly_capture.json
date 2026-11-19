@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "status": "historical_contract_candidates_require_live_type_match",
+  "base_frame": "base_link",
+  "map_frame": "map",
+  "topics": {
+    "slam": {"name": "/slam_state", "type": "aimdk_msgs/msg/SlamState"},
+    "grid": {"name": "/grid_map_origin", "type": "nav_msgs/msg/OccupancyGrid"},
+    "localization": {"name": "/loc_pose", "type": "nav_msgs/msg/Odometry"},
+    "navigation": {"name": "/aima/algo/navi/state", "type": "aimdk_msgs/msg/NaviState"}
+  },
+  "current_map_service": {
+    "name": "/aimdk_5Fmsgs/srv/GetCurrentMap",
+    "type": "aimdk_msgs/srv/GetCurrentMap"
+  },
+  "inspect_interfaces": [
+    "aimdk_msgs/msg/SlamState",
+    "aimdk_msgs/msg/NaviState",
+    "aimdk_msgs/msg/MapBuildState",
+    "aimdk_msgs/srv/GetCurrentMap",
+    "aimdk_msgs/srv/GetMapData",
+    "aimdk_msgs/srv/MapCommand",
+    "aimdk_msgs/srv/LoadNaviMap",
+    "aimdk_msgs/srv/MMStartLocalization",
+    "aimdk_msgs/srv/SetNaviTask",
+    "aimdk_msgs/msg/JointStateArray"
+  ]
+}

@@ -1,0 +1,25 @@
+# Application-owned subscriber: retain one latest state, print at most 50 Hz.
+aimrt:
+  log:
+    core_lvl: Info
+    default_module_lvl: Info
+    backends:
+      - type: console
+        options: {color: false, pattern: '%v'}
+  plugin:
+    plugins:
+      - name: iceoryx_plugin
+        path: /robot/software/drp/lib/libaimrt_iceoryx_plugin.so
+        options: {shm_init_size: 4096}
+  channel:
+    backends: [{type: iceoryx}]
+    sub_topics_options:
+      - topic_name: /aima/hal/joint/state
+        enable_backends: [iceoryx]
+  module:
+    pkgs:
+      - path: /robot/software/deeptouch_arm/libdeeptouch_joint_latest.so
+        enable_modules: [LatestJointFeedback]
+    modules:
+      - name: LatestJointFeedback
+        log_lvl: Info

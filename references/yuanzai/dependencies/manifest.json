@@ -1,0 +1,96 @@
+{
+  "date": "2026-11-05",
+  "status": "static_import_closure_only_not_runtime_verified",
+  "excluded": "Private configs, credentials, deployment packages, runtime resources, and robot files.",
+  "files": [
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_command_stream.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_command_stream.py",
+      "sha256": "130b26ac2fddb0a224f19daeaf3c7f656046a316f4c46f464a4b744249b1bdbb",
+      "bytes": 1003,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_depth.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_depth.py",
+      "sha256": "d4de4f597400d449356324bd96e7b166ed072d15ac3b4ea48d97ec5f9aec1dfe",
+      "bytes": 16683,
+      "dependencies": [
+        "deepseek_local_path",
+        "deepseek_projection"
+      ]
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_factory_mapping.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_factory_mapping.py",
+      "sha256": "c1626ace836d628120fc79465ed6655bf9d6a5e8fd6900b01e9a03fb412cf6c8",
+      "bytes": 18291,
+      "dependencies": [
+        "deepseek_frontiers",
+        "deepseek_mapping_launch",
+        "deepseek_mapping_slam",
+        "deepseek_task_journal"
+      ]
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_frontiers.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_frontiers.py",
+      "sha256": "f6c9e3349bcb4ad6b373bf809ef943e00c4a4bc72ed5583154c3c9b77338ed10",
+      "bytes": 2979,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_local_path.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_local_path.py",
+      "sha256": "f4a8dd8dbcad81914db64f97971da1e909b16c50c8adf5c0a64059281453f2d0",
+      "bytes": 7761,
+      "dependencies": [
+        "deepseek_depth",
+        "deepseek_motion",
+        "deepseek_visual_navigation"
+      ]
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_mapping_launch.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_mapping_launch.py",
+      "sha256": "65d99c7b3cf31596faa2095001209aa970a0451d0d03a8bba53e60af20fa5887",
+      "bytes": 2445,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_mapping_slam.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_mapping_slam.py",
+      "sha256": "4272cb027d564e73c34ae557a90b0dc6f2ce0a807963f5b2d75b9c54568eca8b",
+      "bytes": 6339,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_motion.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_motion.py",
+      "sha256": "6f777f455a36829a9078a123148e0fa1edb4e52eb33e21de004276acd79f10a4",
+      "bytes": 20048,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_push_alignment.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_push_alignment.py",
+      "sha256": "35124684c0ed721d158942945535d59729dbd5854d11294b04df54abc5ba7f81",
+      "bytes": 1436,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_push_heading.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_push_heading.py",
+      "sha256": "0ab889e66240dbe2543fd1093c2efc98f294133ac8e9240eb8b3bf964272f58c",
+      "bytes": 2314,
+      "dependencies": []
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_visual_navigation.py",
+      "path": "references/yuanzai/dependencies/code/deepseek_visual_navigation.py",
+      "sha256": "dac61354f568a526f4534aa7aecf6ae43a811036513470009570b1c7572b943d",
+      "bytes": 8543,
+      "dependencies": []
+    }
+  ]
+}

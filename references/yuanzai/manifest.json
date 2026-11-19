@@ -1,0 +1,232 @@
+{
+  "snapshot_date": "2026-11-05",
+  "source_root": "D:\\1_science_research\\yuanzai\\New project\\New project",
+  "status": "reference_only_not_deployed",
+  "selection_note": "Selected historical documents and code for review, not a runnable or dependency-complete deployment. No credentials or private deployment configurations copied.",
+  "files": [
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\FACTORY_NAVIGATION.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\FACTORY_NAVIGATION.md",
+      "sha256": "d80c5fdd053cad950b68fe16e7f4bb0f0a717d8ae4ecf05f192e8ec8b02fb496",
+      "bytes": 9120,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\FACTORY_PERCEPTION_INTEGRATION.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\FACTORY_PERCEPTION_INTEGRATION.md",
+      "sha256": "6ac2c3924c4203c53ff0ece87c0ed58678931563d62ef1ab73dd36b12f086cc7",
+      "bytes": 2203,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\FACTORY_UPPER_LOCOMOTION.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\FACTORY_UPPER_LOCOMOTION.md",
+      "sha256": "16a4e1bf1897f6af716354d953a10ea7ba0be14da24e20904e1c7e2647876cae",
+      "bytes": 9699,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\NAVIGATION_ASSESSMENT.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\NAVIGATION_ASSESSMENT.md",
+      "sha256": "93ea26da35f20d780d8b0104cd0de7ac09e08f164bbf12a86d6fd1fd19047541",
+      "bytes": 1661,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\DEEPSEEK_DEPLOYMENT.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\DEEPSEEK_DEPLOYMENT.md",
+      "sha256": "333392ea5da76153cbf02331de900dd67d8ba0cd31e6a8a617a1f93450842182",
+      "bytes": 91022,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\NAVIGATION_TF_V18.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\NAVIGATION_TF_V18.md",
+      "sha256": "ed9c45aa944a7f44d23288fad490db9f897807ba58afd5c65c582d2262a260fc",
+      "bytes": 2383,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\CHAIR_PUSH.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\CHAIR_PUSH.md",
+      "sha256": "b5fed5e55ecc0ba8604d5e71351dc3bc1080d3710065945173e8d594f6233565",
+      "bytes": 11516,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\DOOR_CLOSE.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\DOOR_CLOSE.md",
+      "sha256": "480a0821432f08a71185fd8442e441c89b2e3a9923312af3b9b2845684e940b0",
+      "bytes": 2633,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\MANUAL_MAPPING.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\MANUAL_MAPPING.md",
+      "sha256": "362aacde052ee49287a1f7fc07fc2bb11753a8a61e7bc3a622e99c5036206984",
+      "bytes": 5255,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\JOINT_FEEDBACK_DIAGNOSIS.md",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\docs\\JOINT_FEEDBACK_DIAGNOSIS.md",
+      "sha256": "fa50a870f96193139ec9a30cbf7223c8d7c4647a53c4d60ab1cd32047862d8fd",
+      "bytes": 5958,
+      "kind": "docs",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_native_navigation.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_native_navigation.py",
+      "sha256": "6885adf1e8b666b8b0e913683a93dcb555bacc996723f1cf03a3bfc2ec21e8db",
+      "bytes": 65152,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_factory_camera.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_factory_camera.py",
+      "sha256": "3f8951e57f13fbc77739ddc9d2e577ef111f71e6be4cd19164dea3d794768a53",
+      "bytes": 8649,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_rgbd.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_rgbd.py",
+      "sha256": "1054b9cb6c6d93b545533339d5984c24225c3ada251f6ea0567fff343a5061bd",
+      "bytes": 9688,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_projection.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_projection.py",
+      "sha256": "dd9b01d412d9d9d4c86178c7ed3f6e5ec525aa96eae14a8c721c8c0e69430369",
+      "bytes": 11393,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_spatial_bridge.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_spatial_bridge.py",
+      "sha256": "3c40ce201eadc819a6a2fa583c82e8079d7f5e83a783805b20f0574c21f24598",
+      "bytes": 1888,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_navigation_map.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_navigation_map.py",
+      "sha256": "1fd1b0f9321a20667523af5ad63bb7c4cd00c5c79591b89c9b4dfc0638034567",
+      "bytes": 1004,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_navigation_correction.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_navigation_correction.py",
+      "sha256": "ca43291c8fa3ab1be2b2372c3efd88c7ca42611a64ef3a6a1736ab4d3b87d16d",
+      "bytes": 2046,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_factory_both_arms.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_factory_both_arms.py",
+      "sha256": "7c00e813378d43a7e2db8237706848561579786b3f0ffe1483da96708adaf4c8",
+      "bytes": 14489,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_factory_velocity.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_factory_velocity.py",
+      "sha256": "ef4f4c3f979c9c1043c15bb44cf099c81bcb9fe8c1ff775f94aaf0eeebb74d84",
+      "bytes": 11284,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_door_push.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_door_push.py",
+      "sha256": "d9e000bc230d7fbab217175d05bde54669fa3d0451b02aabf7802d1a3312e69e",
+      "bytes": 5600,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_door_close.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_door_close.py",
+      "sha256": "ffb9826b979119ce4cb30e9588feecf7d5185c11697ef970b2d90f3a327606e7",
+      "bytes": 4270,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_chair_geometry.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_chair_geometry.py",
+      "sha256": "cfd727401c33635f67aa55e09e5245a53f56a6fde03a666ed00b410362827bdc",
+      "bytes": 2411,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_manual_mapping.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_manual_mapping.py",
+      "sha256": "fa8f7d03c26da13e222c17fd7323fe8c603122d8ce3848373a8bbe5e48888599",
+      "bytes": 29002,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_mapping_finish.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_mapping_finish.py",
+      "sha256": "7cb28b8c5d17b5ab3197b4563a0ec65cf5f35e2e82501bee5c9a7a703e83bed5",
+      "bytes": 8421,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_target_track.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_target_track.py",
+      "sha256": "9e4554ec57e9b16a6fdea6608bfb5ba47bf8b0e481c5de35562924f937a77ef7",
+      "bytes": 1293,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_object_docking.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_object_docking.py",
+      "sha256": "ed06b7425bbe02c3134bbd57de5c56dd806dae433f537129ab9d2685153268f3",
+      "bytes": 2651,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\deepseek_task_journal.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\deepseek_task_journal.py",
+      "sha256": "a61eec4633c6fd11d39fce6f5554a24cf0379f12f1a6fdc368e74724b2452e09",
+      "bytes": 2438,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    },
+    {
+      "source": "D:\\1_science_research\\yuanzai\\New project\\New project\\robot_apps\\upper_trajectory.py",
+      "destination": "D:\\1_science_research\\Lumina\\references\\yuanzai\\code\\upper_trajectory.py",
+      "sha256": "ddc5d87536b5d716578b7fa9fa0ac940cbcca0f08ad49b2dc65e589d030421b3",
+      "bytes": 2707,
+      "kind": "code",
+      "status": "historical_reference_requires_integration_review"
+    }
+  ]
+}

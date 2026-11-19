@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "kind": "implementation_plan_not_runtime_registry",
+  "skills": [
+    {
+      "paper_name": "GoToLandmark",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/goto_landmark.py",
+      "upstream_class": "GoToLandmarkSkill",
+      "upstream_runtime_name": "goto_landmark",
+      "planned_parameters": [
+        "landmark_id"
+      ],
+      "requires": [
+        "factory_navigation",
+        "map_localization"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "NavigateNearObj",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/navigate_to_point.py",
+      "upstream_class": "NavigateToPointSkill",
+      "upstream_runtime_name": "navigate_to_point_on_ground",
+      "planned_parameters": [
+        "object_id"
+      ],
+      "requires": [
+        "factory_rgbd_tf",
+        "gsam",
+        "factory_navigation"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "MoveBase",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/move_to.py",
+      "upstream_class": "MoveToSkill",
+      "upstream_runtime_name": "move",
+      "planned_parameters": [
+        "direction"
+      ],
+      "requires": [
+        "factory_navigation",
+        "fresh_pose"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "Pickup",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/pickup.py",
+      "upstream_class": "PickupSkill",
+      "upstream_runtime_name": "pick_up_object",
+      "planned_parameters": [
+        "object_id"
+      ],
+      "requires": [
+        "factory_rgbd_tf",
+        "factory_upper",
+        "gripper",
+        "reachability"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "PushObjOnGround",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/push_obs_ground.py",
+      "upstream_class": "PushObsGrSkill",
+      "upstream_runtime_name": "push_object_on_ground",
+      "planned_parameters": [
+        "object_id",
+        "direction"
+      ],
+      "requires": [
+        "factory_navigation",
+        "factory_upper",
+        "object_motion_feedback"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "OpenDoor",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/open_door.py",
+      "upstream_class": "OpenDoorSkill",
+      "upstream_runtime_name": "open_door",
+      "planned_parameters": [
+        "door_side"
+      ],
+      "requires": [
+        "factory_navigation",
+        "factory_upper",
+        "door_feedback"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "CallElevator",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/use_elevator.py",
+      "upstream_class": "CallElevatorSkill",
+      "upstream_runtime_name": "call_elevator",
+      "planned_parameters": [
+        "button_id",
+        "current_floor",
+        "destination_floor"
+      ],
+      "requires": [
+        "factory_navigation",
+        "factory_upper",
+        "contact_feedback",
+        "elevator_entry_feedback"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    },
+    {
+      "paper_name": "UseElevator",
+      "upstream_file": "third_party/bumble/bumble/tiago/skills/use_elevator.py",
+      "upstream_class": "UseElevatorSkill",
+      "upstream_runtime_name": "use_elevator",
+      "planned_parameters": [
+        "button_id",
+        "destination_floor"
+      ],
+      "requires": [
+        "factory_navigation",
+        "factory_upper",
+        "contact_feedback",
+        "floor_feedback",
+        "map_localization"
+      ],
+      "status": "mapped_not_implemented",
+      "hardware_verified": false,
+      "implementation_priority": [
+        "factory_skill",
+        "factory_composition",
+        "existing_algorithm_via_factory",
+        "minimal_custom_gap"
+      ],
+      "evidence": []
+    }
+  ]
+}

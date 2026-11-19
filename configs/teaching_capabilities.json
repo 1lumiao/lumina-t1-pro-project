@@ -1,0 +1,82 @@
+{
+  "visual_navigation": {
+    "kind": "navigation",
+    "description": "从示教起点根据现场 RGB-D 和示教地标进行局部导航，支持前进、后退、横移与转向，使用原厂运动与障碍检查接口",
+    "endpoint": "/aima/mc/locomotion/velocity",
+    "type": "aimdk_msgs/msg/McLocomotionVelocity",
+    "basis": "factory_composition",
+    "source": "docs/FACTORY_INTERFACE_CONTRACT.md"
+  },
+  "navigation": {
+    "kind": "navigation",
+    "description": "仅在示教明确提供地图坐标目标时匹配，导航至已定位地图上的目标点",
+    "endpoint": "/navi/command",
+    "type": "aimdk_msgs/srv/SetNaviTask",
+    "basis": "historical_factory_firmware",
+    "source": "docs/FACTORY_INTERFACE_CONTRACT.md"
+  },
+  "speak": {
+    "kind": "speech",
+    "description": "播放给定文本的语音播报",
+    "endpoint": "/aimdk_5Fmsgs/srv/PlayTts",
+    "type": "aimdk_msgs/srv/PlayTts",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "transform_quadruped": {
+    "kind": "operation",
+    "description": "从双足切换为四足形态（BIPED_TO_QUADRUPED），仅对应切换形态本身",
+    "endpoint": "/aimdk_5Fmsgs/srv/SetMcAction",
+    "type": "aimdk_msgs/srv/SetMcAction",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "transform_biped": {
+    "kind": "operation",
+    "description": "从四足切换为双足形态（QUADRUPED_TO_BIPED），仅对应切换形态本身",
+    "endpoint": "/aimdk_5Fmsgs/srv/SetMcAction",
+    "type": "aimdk_msgs/srv/SetMcAction",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "preset_motion": {
+    "kind": "operation",
+    "description": "播放与任务目标明确吻合的原厂预置动作，已接入双手抬起保持及该动作后的复位",
+    "endpoint": "/aimdk_5Fmsgs/srv/SetMcPresetMotion",
+    "type": "aimdk_msgs/srv/SetMcPresetMotion",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "upper_joint": {
+    "kind": "operation",
+    "description": "用原厂 MC 执行单关节动作，可选正式关节名、角度增量、速度以及持续保持或回撤",
+    "endpoint": "/aima/mc/custom/joint/command",
+    "type": "aimdk_msgs/msg/McCustomJointCommand",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "upper_pose": {
+    "kind": "operation",
+    "description": "通过原厂 MC 联动六个上肢关节，选择角度、速度、持位时间和前馈力矩；可跨观察和决策持续保持，并在原厂1014模式配合机身移动，由模型决定收臂时机",
+    "endpoint": "/aima/mc/custom/joint/command",
+    "type": "aimdk_msgs/msg/McCustomJointCommand",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "body_level": {
+    "kind": "operation",
+    "description": "稳定双足 WBC 下使用原厂 level 调节机身高度，观察实际 z 变化",
+    "endpoint": "/aima/mc/locomotion/velocity",
+    "type": "aimdk_msgs/msg/McLocomotionVelocity",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  },
+  "set_motion_mode": {
+    "kind": "operation",
+    "description": "根据现场状态选择原厂 T1 运动模式和必要的模仿动作，按原厂状态反馈确认",
+    "endpoint": "/aimdk_5Fmsgs/srv/SetMcAction",
+    "type": "aimdk_msgs/srv/SetMcAction",
+    "basis": "factory_sdk",
+    "source": "references/factory/sdk/接口说明.md"
+  }
+}

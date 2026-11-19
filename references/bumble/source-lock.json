@@ -1,0 +1,390 @@
+{
+  "repository": "https://github.com/UT-Austin-RobIn/BUMBLE",
+  "commit": "4ff5ac0d8475b233179ad71bda82cddbb568f5af",
+  "tree_sha": "993c54e69b71e79fbcc5252c06e6aac5d435d52b",
+  "archive_url": "https://codeload.github.com/UT-Austin-RobIn/BUMBLE/zip/4ff5ac0d8475b233179ad71bda82cddbb568f5af",
+  "archive_sha256": "3763b91ba83345a1d94b6c87b2f3257b70fc7433637c2854a9ab54b5496aee00",
+  "source_directory": "third_party/bumble",
+  "acquisition": "GitHub pinned commit archive; every file verified against Git blob SHA1",
+  "execution_status": "not_executed",
+  "files": [
+    {
+      "path": ".gitignore",
+      "git_blob_sha1": "1a2860ed8016ba46eaece65cc118254b770d7be7",
+      "sha256": "86cb6ab2bd155cbb0399739f2ed4696c227ed9c3b53f1b3824a286ab016110ef",
+      "bytes": 3174,
+      "mode": "100644"
+    },
+    {
+      "path": ".nojekyll",
+      "git_blob_sha1": "8b137891791fe96927ad78e64b0aad7bded08bdc",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "bytes": 1,
+      "mode": "100644"
+    },
+    {
+      "path": "Acknowledgements.md",
+      "git_blob_sha1": "1a6cef57f0b39d43d77288837231421f9eae1d33",
+      "sha256": "42f5170f590d0123f3277d1a367cf5d68dd5d76eed4c3adff6a68b075b1daa6e",
+      "bytes": 1571,
+      "mode": "100644"
+    },
+    {
+      "path": "README.md",
+      "git_blob_sha1": "ba049698ba1a79132e190d19466a9c4757081b09",
+      "sha256": "3f09e8691b8ffa6189fe8ec356c85528ab5e2adc9635e3bd2bc7ad1af308fcc3",
+      "bytes": 3456,
+      "mode": "100644"
+    },
+    {
+      "path": "assets/BUMBLE_pull_fig.svg",
+      "git_blob_sha1": "81333c698d7f2709147d03fce21cd579c5f6a975",
+      "sha256": "4bb621750299a46b2963714c268bbe093f8b8106cc2830d8c7396f756123c153",
+      "bytes": 3947875,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/.DS_Store",
+      "git_blob_sha1": "254cb449806fac62ceb258d72bcd482f921b52ee",
+      "sha256": "6ac0be32dfd984f10592596676f7f21222cbd1cd3b8ea5ce07eea4eb13452079",
+      "bytes": 8196,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/call_elevator/eval_id001.pkl",
+      "git_blob_sha1": "265c381628b6313ad48231223796fd2714cddec9",
+      "sha256": "ee1d760e9ed355077e7f5067bb27d679928304784c7d30738077cae6e5ef22a8",
+      "bytes": 923244,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/move_base/eval_id000.pkl",
+      "git_blob_sha1": "c03b13b56029cbb254991b9ad464800782b86fb0",
+      "sha256": "f063f94e775c745ad6a0de496c6bc579d5bfaf9fe3539f4d554d5d92d1d59cbb",
+      "bytes": 2769718,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/move_base/eval_id001.pkl",
+      "git_blob_sha1": "b44a24678e633a4001421cb02b4cf41b8c0e3ca2",
+      "sha256": "4761ca819847f92e56a5f6051a57ed99647806e8bf93d5bcdfec11b2b3b1a9a0",
+      "bytes": 923916,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/move_base/eval_id003.pkl",
+      "git_blob_sha1": "c1a38fe62cb9f54de252def8102dab34e9f37d3c",
+      "sha256": "082325caa464369755b513c9fcb81244b64eb5648c660f9663b36dd3c93ce2c8",
+      "bytes": 923615,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/push_obs_on_ground/eval_id001.pkl",
+      "git_blob_sha1": "60559c6f10bd90a59ec326c382af220242842213",
+      "sha256": "0dac39135fc6bb63b03ad058d34cba9ac07185c0c4dbb7414436658253a327f8",
+      "bytes": 1845398,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/push_obs_on_ground/eval_id004.pkl",
+      "git_blob_sha1": "b6a24a1a15c477800287b1f5a813c64cbeda0062",
+      "sha256": "57273793d3d1a27a8984e8ba520a97a87af74e70c299921e45ccf4f9f5d512ff",
+      "bytes": 1845017,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/selector/eval_id000.pkl",
+      "git_blob_sha1": "049e8562c754efe3a061d3f49e2b145c9365d4dc",
+      "sha256": "84ec9c1898f730b5d3429bf59e209ae7850e1280f1fb38473419539630ff3e9d",
+      "bytes": 925509,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/long_term_mem/use_elevator/eval_id001.pkl",
+      "git_blob_sha1": "9fb6bcfe0d153397e3ae3d213cce2393dd14e0bc",
+      "sha256": "531ffa2936f9ab5c2fd20174a07bf2a257627735c171eca28c614656cfddbed9",
+      "bytes": 923376,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/RESET_POSES.py",
+      "git_blob_sha1": "3e95560f273cedf40860e72c01e3066b395a4f68",
+      "sha256": "3790d0ba012291aa20a70a332cdb12275c6678d8f3129d1f4308826e2f3fab8e",
+      "bytes": 4629,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/grippers.py",
+      "git_blob_sha1": "5a03d6c20ec41669826ec652e509bcd9ee9692a7",
+      "sha256": "cab322840d1b95cb9c085c5c9ece699ca9023d5e77d659ae20156debf85c3998",
+      "bytes": 3638,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/head.py",
+      "git_blob_sha1": "190f6d7a83d836f871413199cb0de39c6a3f0eae",
+      "sha256": "1aef54ed4912264b487c928afbbbda83b6ab8d434dc8e27cc311f8e7ec968059",
+      "bytes": 2437,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/prompters/direction.py",
+      "git_blob_sha1": "eee2153d0b3efc72ddd4e8eb14a3a1476d683643",
+      "sha256": "3e0931b1cd3134a7844f6b7d0c5c8b051d50faf5429b53a4eb3c56ed54053d69",
+      "bytes": 7959,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/prompters/object_bbox.py",
+      "git_blob_sha1": "ea8127a822faf6490bc2e9779211c632f3dc5e72",
+      "sha256": "7347ff9711e3a81a398211ce6b21b011b846efb6b796f793b394fcce5c43ea43",
+      "bytes": 5354,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/prompters/vip_utils.py",
+      "git_blob_sha1": "7d2729c934e2c1c6bd88bfde9b526696d4997f2d",
+      "sha256": "ee23ae40794fbe439f6b906ab2057a1c478cb8db664e062a41d4d48c1c34495d",
+      "bytes": 4354,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/prompters/vlms.py",
+      "git_blob_sha1": "9411d981bbeecfc85900e78231de778efd635e79",
+      "sha256": "f175ca30282f04e30c6e57b90653b4172e0aee30eaa0cd1cdfaf8c07da66366c",
+      "bytes": 10420,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/prompters/wrappers.py",
+      "git_blob_sha1": "b072a7bdfb3dd6a1fe1d128cb5d7201b900772d5",
+      "sha256": "cd20e5b37f1d779c4b001edf3a8a893044a4b368a7f6a00721082ced4cebfc65",
+      "bytes": 7727,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/ros_restrict.py",
+      "git_blob_sha1": "ae30b07ed860bc6148d52543e23dcc1bdf820e47",
+      "sha256": "010c3e896a05903cde00444f2c0456bac62c3885e96669638e8f66338405f713",
+      "bytes": 7000,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/__init__.py",
+      "git_blob_sha1": "a546a47ae21dc6c01ddff2bad68cc4c5ff6f83eb",
+      "sha256": "baab62465259df1310f98666db1e33427b65db3e74cdf33bf4c81a5464323516",
+      "bytes": 488,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/base.py",
+      "git_blob_sha1": "daf009218e39d1a30254390aafd7fab96ff82900",
+      "sha256": "0a13571507394cd1d19d6af74453b49dfacffcbee1cf47eba6fdddd42b2d2d98",
+      "bytes": 25057,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/goto_landmark.py",
+      "git_blob_sha1": "c44ba9de1384c036dd997b3cdbb09b0da134060a",
+      "sha256": "22b6fbb49563d15a106c79b48f393383ba56772c0eebef45e00f1cc081f657c0",
+      "bytes": 23098,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/move_to.py",
+      "git_blob_sha1": "ea0bc1e093c1b4dbd44cd63281c67d4200fec76e",
+      "sha256": "cb64265eb0f8e314ec7ec6f6ae1147dbde32ec58b207da6dfcfb42565bdd5d8c",
+      "bytes": 21306,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/navigate_to_point.py",
+      "git_blob_sha1": "530ac5132afd6e512dd01f3d107a63469e4b1c1b",
+      "sha256": "f4a9271b2bdeb2c519b702af1c1b8cd655bb6cc867b4cdf10b1623817e460a6e",
+      "bytes": 18501,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/open_door.py",
+      "git_blob_sha1": "06966ab88187a25a8c5332598d5ff24fc14c9f6d",
+      "sha256": "60235b209407bb00bf75318258811acde6aef877906531a392e339889a76fc61",
+      "bytes": 19912,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/pickup.py",
+      "git_blob_sha1": "e0cffff7a1bce2ddb5f0b7fe8947800f036dc0b3",
+      "sha256": "8f132b955b8ea8a6b038d1570691877914e9ad96d9614c1b0e5ee111bf8ae13c",
+      "bytes": 19408,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/push_obs_ground.py",
+      "git_blob_sha1": "6a8fd0cba92f0429ef766165fe63e22b4aae8985",
+      "sha256": "f5e30106d04b99ba73cce923ac53fed10482d2a96aa4a322b086fdef0ce2e7b8",
+      "bytes": 40287,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/reasoner.py",
+      "git_blob_sha1": "c0ffac6d42c2c600bca755b8de56b1f8f21db2df",
+      "sha256": "3d944d63ebd6edec4396fb00408d8c1ae179805dfbfedc687d36d96e87f63b30",
+      "bytes": 13216,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/selector.py",
+      "git_blob_sha1": "ecef5d0382d8ec69c7091330594160798dccd780",
+      "sha256": "18c5f603c0812a78e77e6de52ed5bcbf0b4282b88a63b2c8dfdf1f7ff75a23dd",
+      "bytes": 24658,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/skills/use_elevator.py",
+      "git_blob_sha1": "73d5591a50adae7c1f8812c7fe9b027f9e62a0c5",
+      "sha256": "e57f5abcf4274477a61f16afad2f59d105b8f74b5dbc059bdd96a5d25a4e69f2",
+      "bytes": 36623,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/tiago_arms.py",
+      "git_blob_sha1": "0ffa3336b716c046082d251bedce72058fee3758",
+      "sha256": "d89c8af08c5f6c377f33a54d3d5d2f6ab1f05bfbb7e2ffba4f9bec0b0e03a116",
+      "bytes": 7571,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/tiago_core.py",
+      "git_blob_sha1": "59db5e83949dcd464dc65601c323426d8cacb9fa",
+      "sha256": "85eadf0db4c5677fd6596ec68d6278eedf8891d071c29fc11cbe03d8745bac08",
+      "bytes": 4494,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/tiago_gym.py",
+      "git_blob_sha1": "27ec16098db3e44c8e84b3cbf1d6080a2236995f",
+      "sha256": "1ebb8b5a1bdc48df75ff2c1a8c1fa6054528160d0af5246686620d7ee73b35f9",
+      "bytes": 5623,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/tiago_mobile_base.py",
+      "git_blob_sha1": "cb22764f5021e6b2eccb78871351b8572af133df",
+      "sha256": "1e724f8d3ff385ea03000d53948d2603a7309cee5ef0e6af37ba2243b046a7e8",
+      "bytes": 4142,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/tiago_torso.py",
+      "git_blob_sha1": "83b1a46065e22bd179b1feea1dfa1b74cc77f638",
+      "sha256": "ee0dc7f66276815635e49b9e6cb2543259b2ec200aa5f6caab4a2a9480bd9087",
+      "bytes": 2271,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/urdf/hsrb4s.urdf",
+      "git_blob_sha1": "6a20d136b1e056388c29a73954492f6b27bed695",
+      "sha256": "9b36cff8ebb30138d4a4653f940ff20879a830b6af716b0a639384b6d2cab4e4",
+      "bytes": 62940,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/urdf/tiago.urdf",
+      "git_blob_sha1": "4dba7b17027fc6dd136c42b94e830ab2b1de3485",
+      "sha256": "33a3a39ae777167de33324af9cab0ca011c8b2e75baa9092d8f879686c339e6f",
+      "bytes": 119848,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/utils/camera_utils.py",
+      "git_blob_sha1": "ca04448d6cca4240b0cdd3ff947514bd93ea89f6",
+      "sha256": "125b98d5adef1233368292c19965c52760ad17c0ae398bf092bcf98b9495754a",
+      "bytes": 4786,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/utils/general_utils.py",
+      "git_blob_sha1": "f8d59aa9074159ebd01636b35c29441b8fb6a577",
+      "sha256": "710eeed4a3dc7628fc0923e24de12165e61cde5ccfb0de67ca6c6e552b4ad071",
+      "bytes": 659,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/utils/ros_utils.py",
+      "git_blob_sha1": "0a6db0cba6c1a1cb961d1e4e6515d9eb4e6a1b87",
+      "sha256": "359425a0bcdcd8a68f6d8423f79208318b47c21ddd94bee8c157b43b281a5989",
+      "bytes": 2546,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/utils/transformations.py",
+      "git_blob_sha1": "d827dac9715ca07a0051c3cab49c3feec5dbe81b",
+      "sha256": "e37732d3b7797400fceddef5ef59ed06117990090a3ef1087bad0d73a1468bc4",
+      "bytes": 2385,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/tiago/utils/vision_teleop_utils.py",
+      "git_blob_sha1": "1d8e6a647d68c0d945c0988d96c6075d83d32c51",
+      "sha256": "a33a63d9f73a0f77b87fe4b97a77ccd250c44ce7b7c166c4fc364630a9e6e38f",
+      "bytes": 11005,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/utils/__init__.py",
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/utils/transform_utils.py",
+      "git_blob_sha1": "1b764ff4b231ac85543fb3af1e83637e35694f61",
+      "sha256": "274f9329a47abca3a5ef4faec75c7edb239ee3fab224ddb2706198e0550631ac",
+      "bytes": 34112,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/utils/utils.py",
+      "git_blob_sha1": "7c0ca11604c2a5f5f75928e1bfff86a38c3fcb17",
+      "sha256": "a6953fd9a1dd6134f9f46cd6472fb0ed85d2ed1cf0292220839f32159d12876c",
+      "bytes": 25417,
+      "mode": "100644"
+    },
+    {
+      "path": "bumble/utils/vision_utils.py",
+      "git_blob_sha1": "78ecbbfd0a8672a11766764968a382d664a801f2",
+      "sha256": "5b8f7979aacd7b4589e7828cbfa879be8cc4a6c1a226d87712f30fb5ceea073f",
+      "bytes": 4356,
+      "mode": "100644"
+    },
+    {
+      "path": "requirements.txt",
+      "git_blob_sha1": "54fa67a461ca2d87e092fd70ea42160dc0dbe30e",
+      "sha256": "1e7c4c0d69a10e4bfcb186b19720a52cebe34084043a8a2b6dac81c6ef6d9761",
+      "bytes": 270,
+      "mode": "100644"
+    },
+    {
+      "path": "rospy_requirements.txt",
+      "git_blob_sha1": "b82c355f223459566ad41cd7a7e166f42d862562",
+      "sha256": "fecc3605e63f53317cc1ab9627b5757a314cf064fcc9597b9e740f13a25b029b",
+      "bytes": 520,
+      "mode": "100644"
+    },
+    {
+      "path": "rw_eval.py",
+      "git_blob_sha1": "32f500af6dcf5581567477cb00a57f2ca6f9b21e",
+      "sha256": "bd32350ac9ab1f69836cb3445e67c0d79f3373dd8cd1362ae4245088c464c4ee",
+      "bytes": 26137,
+      "mode": "100644"
+    },
+    {
+      "path": "setup.py",
+      "git_blob_sha1": "e67c4a3f1dd42438d0ad18b229a65ba11f8a96e7",
+      "sha256": "bb175dd1af39e06411994dbe1d82f9fe8233dfafe4224322baa2e12f629fc052",
+      "bytes": 705,
+      "mode": "100644"
+    }
+  ]
+}

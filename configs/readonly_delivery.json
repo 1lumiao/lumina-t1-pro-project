@@ -1,0 +1,8 @@
+{
+  "package": "runs/20261106_p1_firstlink_003/lumina-readonly-explicit-executor.zip",
+  "sha256": "bc2b0081e16609368d53855d6032f9c6e03b2a01ac191138d1521313184cc7bb",
+  "source_files": 9,
+  "robot_execution_verified": true,
+  "verified_scope": "motion_control and brain inventory graphs",
+  "verification": "runs/20261106_p1_firstlink_004/boards/brain/transfer.json"
+}

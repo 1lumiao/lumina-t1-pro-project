@@ -1,0 +1,46 @@
+{
+  "source": {
+    "url": "https://github.com/IDEA-Research/Grounded-Segment-Anything",
+    "commit": "126abe633ffe333e16e4a0a4e946bc1003caf757",
+    "checkout": ".cache/grounded-sam-126abe6",
+    "trees": {
+      "GroundingDINO": "b5a2e91556d619b22f0603c3325c230ccb176ebf",
+      "segment_anything": "bcc7c18f87e360d49d3eb14b117c1510b512e968"
+    }
+  },
+  "asset_directory": ".cache/gsam-assets",
+  "assets": {
+    "GroundingDINO_SwinB.cfg.py": {
+      "url": "https://huggingface.co/ShilongLiu/GroundingDINO/resolve/a94c9b567a2a374598f05c584e96798a170c56fb/GroundingDINO_SwinB.cfg.py",
+      "sha256": "6c6a3b89b6df23fd90d247b21211dceffca3ea82d96c23859fdc7f28958e985b"
+    },
+    "groundingdino_swinb_cogcoor.pth": {
+      "url": "https://huggingface.co/ShilongLiu/GroundingDINO/resolve/a94c9b567a2a374598f05c584e96798a170c56fb/groundingdino_swinb_cogcoor.pth",
+      "sha256": "46270f7a822e6906b655b729c90613e48929d0f2bb8b9b76fd10a856f3ac6ab7"
+    },
+    "sam_hq_vit_b.pth": {
+      "url": "https://huggingface.co/lkeab/hq-sam/resolve/8a94b5e92b6a4997d813d9057f37a8cb6213082a/sam_hq_vit_b.pth",
+      "sha256": "14a9d662cd6f5a9c2dba6d40ab0058d88d287e4a18fd6fdc6ad5fb1a3fdeaa57"
+    },
+    "bert-base-uncased/config.json": {
+      "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/config.json",
+      "sha256": "7160e1553ad2ca51d8c1cb066be533db31826e12d173824c1bb0cb1a4f187d20"
+    },
+    "bert-base-uncased/tokenizer_config.json": {
+      "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/tokenizer_config.json",
+      "sha256": "a025160ef0431f1a392f6f050c1310f4c5d9fb6f275932dbccba73c4d214bf10"
+    },
+    "bert-base-uncased/tokenizer.json": {
+      "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/tokenizer.json",
+      "sha256": "ce64fce797c24f68df90b40a3f74f579b336a493db14bd583fd520ea0d8c9a98"
+    },
+    "bert-base-uncased/vocab.txt": {
+      "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/vocab.txt",
+      "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    "bert-base-uncased/model.safetensors": {
+      "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/model.safetensors",
+      "sha256": "68d45e234eb4a928074dfd868cead0219ab85354cc53d20e772753c6bb9169d3"
+    }
+  }
+}

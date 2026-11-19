@@ -1,0 +1,627 @@
+{
+  "source_archive": "primebot-t1.zip",
+  "archive_sha256": "6d1390cc4c00f8378b57953b2a93b39c02f99c11ccc6e5a0c7a7cc16ffadfdd7",
+  "sdk_label": "sdk_t1-v1.0.0.0",
+  "firmware_version": null,
+  "selection": "SDK documents, message definitions, Python/C++ examples, and URDF text; not a full SDK/mesh distribution.",
+  "files": [
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/agent/msg/AsrResult.msg",
+      "path": "references/factory/sdk/aimdk_msgs/agent/msg/AsrResult.msg",
+      "sha256": "4d94a02018dc8627ced8e4b75d64eb1f1739cccd07545452ea985593302277f5",
+      "bytes": 303
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/CMakeLists.txt",
+      "path": "references/factory/sdk/aimdk_msgs/CMakeLists.txt",
+      "sha256": "be09499c4b84b7178dd2b3084ea8ea0785ea6f6ce734a8e409ee64548b55ac01",
+      "bytes": 1532
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/CommonRequest.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/CommonRequest.msg",
+      "sha256": "4a6cb4e09e314c68a8daccfd82eae36ad85c30b366061ff1b5fd5ebba44340e5",
+      "bytes": 34
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/CommonResponse.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/CommonResponse.msg",
+      "sha256": "bb33cf169353fa4ac412d85e54785fcf0e6d91d53dfe658f0ca728d555ff8382",
+      "bytes": 102
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/CommonState.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/CommonState.msg",
+      "sha256": "457b2d066a0864bd90ee3df1fe16f29b30972acfab2b3aa722b62b671dcc6af7",
+      "bytes": 2478
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/CommonTaskResponse.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/CommonTaskResponse.msg",
+      "sha256": "6e80c5a0ff60087b8fb0f6bf8747eb01504da7e71ae431944e2056c98ce171a2",
+      "bytes": 89
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/MessageHeader.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/MessageHeader.msg",
+      "sha256": "ea70387167120925f14373d1ac9030ac529b1c44c49503db6c2ac012d5a3efb4",
+      "bytes": 356
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/RequestHeader.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/RequestHeader.msg",
+      "sha256": "48a9467857fa698ba1de18236f9f80741406e5d4bfedfffd36be6fa50fb10664",
+      "bytes": 97
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/common/ResponseHeader.msg",
+      "path": "references/factory/sdk/aimdk_msgs/common/ResponseHeader.msg",
+      "sha256": "d5d78dddcee2ab78e32c4ad81cac5d69b078a99fc637ba4a08fb9a03ba52d87f",
+      "bytes": 159
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/config/fastdds_profiles.xml",
+      "path": "references/factory/sdk/aimdk_msgs/config/fastdds_profiles.xml",
+      "sha256": "541b51b47f9c7a2084bb7c063ef4f3cad9782de28c89103224c3682200573092",
+      "bytes": 1051
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/env-hooks/aimdk_fastdds.sh.in",
+      "path": "references/factory/sdk/aimdk_msgs/env-hooks/aimdk_fastdds.sh.in",
+      "sha256": "807d1b14bbb9df0cd6a8e471053da04db354cebfd4fa32c069fc4cbde91c7bf1",
+      "bytes": 915
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/msg/AudioData.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/msg/AudioData.msg",
+      "sha256": "0f28b78583b9e0235845a7ab0b4e777c2a54c7e2bcba5229adcd965c7bb1f8cd",
+      "bytes": 27
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/msg/AudioDeviceInfo.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/msg/AudioDeviceInfo.msg",
+      "sha256": "0633bbda6f4580a212da7b14d2e0a5649a73876f43fb8886b506ecbc878789f8",
+      "bytes": 470
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/msg/AudioDeviceInfoList.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/msg/AudioDeviceInfoList.msg",
+      "sha256": "7b8e0c33c247547021fcd056512bdd952ef79bf29b1ffb6f266be822224bb3b0",
+      "bytes": 80
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/msg/AudioFile.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/msg/AudioFile.msg",
+      "sha256": "d1fad2bdb4c0b180f17b66bdb7af73b617e041db0b2c5b0c66e90ec075d4aca2",
+      "bytes": 695
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/msg/AudioInfo.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/msg/AudioInfo.msg",
+      "sha256": "59551a2f877e1736de83a3eefb579008323cc6ef48a1d19486cab366fe152d52",
+      "bytes": 294
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/srv/GetMute.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/srv/GetMute.srv",
+      "sha256": "c54abc10380e275d8809b2ac65b2cac6089f092f03f6218ee8fe5d4506246ad4",
+      "bytes": 243
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/srv/GetVolume.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/srv/GetVolume.srv",
+      "sha256": "c74d7cffceab576d27a246125d4ab9c80f2b4bfded44167ccc103a9edff2091d",
+      "bytes": 255
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/srv/PlayAudioFile.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/srv/PlayAudioFile.srv",
+      "sha256": "5506c850f47c2ec2dba8490ac5d9550151d5d474cca35800bcbdf619dcf48f3d",
+      "bytes": 239
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/srv/SetMute.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/srv/SetMute.srv",
+      "sha256": "66ae87da6eaba5dd317430b261283fb988aef0985f3069e6b29582a9d7f9edd8",
+      "bytes": 309
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/audio/srv/SetVolume.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/audio/srv/SetVolume.srv",
+      "sha256": "b61fe03d32e31f1bce39f30b46d5a858c1a5b7eea44d3a039e1fda943d27b8f7",
+      "bytes": 304
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/camera/msg/JpegImage.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/camera/msg/JpegImage.msg",
+      "sha256": "10e811f2a906416c459a1225467ecd0dd0b5226cd68cfef80651ab30725dddaf",
+      "bytes": 232
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/camera/srv/CaptureJpegImage.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/camera/srv/CaptureJpegImage.srv",
+      "sha256": "cab5fe9bfa6b36da55afc9a1e07c6a770831b7dfbef696e5c846c61989685213",
+      "bytes": 404
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/Bms.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/Bms.msg",
+      "sha256": "cbd7d24927c68098510dc14fb0ace56e80f52c98b1a82776a033ee30bf7a5d52",
+      "bytes": 2497
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/JointCommand.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/JointCommand.msg",
+      "sha256": "e67628ead94c983314414850c5d500ab4bcade22285a4d431544035be067c3f2",
+      "bytes": 94
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/JointCommandArray.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/JointCommandArray.msg",
+      "sha256": "53b5958d611e44a2d69c642799433504dda6b88457d46a882a6e1e877ad1a8c3",
+      "bytes": 43
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/JointState.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/JointState.msg",
+      "sha256": "5aa992c4e9f4580f165494a64a8f729d0e4018c9e7a0933c36d7553f5ace4cb2",
+      "bytes": 110
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/JointStateArray.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/JointStateArray.msg",
+      "sha256": "91e66ba438a162d08e94db94fcca018c78086bcc40642d2b9cd5edd3024ad4bc",
+      "bytes": 41
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/NeckLightState.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/NeckLightState.msg",
+      "sha256": "8fd96f3938ed01f6e2212079cebef0f2d1cc66d792f664d1edbfdc3a9f22be38",
+      "bytes": 138
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/msg/TouchState.msg",
+      "path": "references/factory/sdk/aimdk_msgs/hal/msg/TouchState.msg",
+      "sha256": "adce628bbe21c79d4aa4bf66f52792b169033cfeeae69832b12e5c7c76b307c7",
+      "bytes": 1027
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/srv/LedStripCommand.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/srv/LedStripCommand.srv",
+      "sha256": "4f3c061006545d21c8e8df0742c6ee2a3eca6f305d021dbe9680cb388113f291",
+      "bytes": 1987
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/srv/SetNeckLight.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/srv/SetNeckLight.srv",
+      "sha256": "47c8df120be3b1d638b7fcca951e992215dd9c0d4f0af3a826cc5c28562a8408",
+      "bytes": 184
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/hal/srv/SetServo.srv",
+      "path": "references/factory/sdk/aimdk_msgs/hal/srv/SetServo.srv",
+      "sha256": "293be00ff8c2a502a4617c579a31296d93b463f608abd939dfb0cf49135bc1e0",
+      "bytes": 291
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/msg/PlayTtsRequest.msg",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/msg/PlayTtsRequest.msg",
+      "sha256": "53aa9453e2cfc3d99379c98217b87842fac70ed01a208291bfee3d711d6bcfb5",
+      "bytes": 616
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/msg/PlayTtsResponse.msg",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/msg/PlayTtsResponse.msg",
+      "sha256": "b3c4243cad8cdab1173a389520e8a55aa30c2889e364ed5b11dbd19489d79105",
+      "bytes": 421
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/msg/TokenCommon.msg",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/msg/TokenCommon.msg",
+      "sha256": "d3d8fafeb6a582f8303c7906a7b26f9bc480ae73d027ad5cc40e0789c4f6bb41",
+      "bytes": 106
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/msg/TtsPriorityLevel.msg",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/msg/TtsPriorityLevel.msg",
+      "sha256": "50fe189268611105477656baf15601bfda3977a530633c80565ecc6bd10febd6",
+      "bytes": 365
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/srv/PlayEmotion.srv",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/srv/PlayEmotion.srv",
+      "sha256": "df86c2da7e46cab230e1f54871110f786a0a473126e0fe385c994a4e5342aca6",
+      "bytes": 448
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/srv/PlayTts.srv",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/srv/PlayTts.srv",
+      "sha256": "da8f4e42d786198194ea4f6dbde6fc9318ad4981d990595a45eec9a407a305ff",
+      "bytes": 217
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/interaction/srv/ShutdownTask.srv",
+      "path": "references/factory/sdk/aimdk_msgs/interaction/srv/ShutdownTask.srv",
+      "sha256": "b877720281f75cb2286a842de4d09c7756ff56fbc7885170269d27ae8587d45b",
+      "bytes": 172
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/McAction.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/McAction.msg",
+      "sha256": "8edafc6c4a373536c9a15752e49d9bec8da350bf238019af4f55f3da8ce3eb7c",
+      "bytes": 4285
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/McActionCommand.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/McActionCommand.msg",
+      "sha256": "554c0cf5e3f4e055a95a57ad2b47e0b4528a3a3f6b31d2acacb658e9ec225cf6",
+      "bytes": 54
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/McActionInfo.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/McActionInfo.msg",
+      "sha256": "9a701201acef56f5219b667193a3a532eff5ea07c41755f6eceedef9e3774b8e",
+      "bytes": 246
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/McActionStatus.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/McActionStatus.msg",
+      "sha256": "449daa669493202bb11969699acfabebd997006e8c0541caf95ef2f3a9ff7b06",
+      "bytes": 134
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/McTaskSource.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/McTaskSource.msg",
+      "sha256": "dbc97d9d723a27a2a1d789b3d86147cf617faaea926d3955caa625b91a59a59c",
+      "bytes": 418
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/srv/GetMcAction.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/srv/GetMcAction.srv",
+      "sha256": "a3bd4cc6e0eb2dcdafdccf1aef0dae0162de4e64f6dc8687812aadf7e447d222",
+      "bytes": 113
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/action/srv/SetMcAction.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/action/srv/SetMcAction.srv",
+      "sha256": "805ed95583cc15adcbfe3953e43cc6f197dc9f0a697ca9a5c06ac08c58546848",
+      "bytes": 161
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McControlArea.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McControlArea.msg",
+      "sha256": "7ecef6b3c48d43b19c9f5da8ae28613e42890a1bd579d91fcdd9214192e7ac8d",
+      "bytes": 161
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McCustomJointCommand.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McCustomJointCommand.msg",
+      "sha256": "8ced2a881beaab7e3b8f6f02c7cf1f26a1a0b027042c9ae09e40142b09b6af0c",
+      "bytes": 142
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McInputAction.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McInputAction.msg",
+      "sha256": "adcc021e0dcc189fe9a1cf1ce7818a63cbbf385f8679fd520400c03ba5979aee",
+      "bytes": 299
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McInputSource.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McInputSource.msg",
+      "sha256": "d1740a334177927074534c7bb9474a229154f25b69b8f107992afa960616ef8e",
+      "bytes": 447
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McLocomotionVelocity.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McLocomotionVelocity.msg",
+      "sha256": "4402df5226def4c42e9f2494ec92396f9b50b99c464a6e7dc739b1ca3925e0a5",
+      "bytes": 399
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/McPresetMotion.msg",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/McPresetMotion.msg",
+      "sha256": "e64cf541733c93b0ad20f297e1f37d6c14fcb435822d188a8269d819eb57a2d9",
+      "bytes": 1856
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/srv/GetCurrentInputSource.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/srv/GetCurrentInputSource.srv",
+      "sha256": "ac902b323944bea03321e3e869e52dbae8b77398af38f5ddef335caa9daebfb6",
+      "bytes": 102
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/srv/SetMcInputSource.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/srv/SetMcInputSource.srv",
+      "sha256": "f6b0744105da51b49dd14ce581bac6b490ee2837e027712a44e0489300f57e34",
+      "bytes": 157
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/srv/SetMcMotion.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/srv/SetMcMotion.srv",
+      "sha256": "15b603c2cf9eaadefb18f75fe1b05b57b3a5c8b3e8d7beb4c671bd6e5a768e6a",
+      "bytes": 660
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/mc/motion/srv/SetMcPresetMotion.srv",
+      "path": "references/factory/sdk/aimdk_msgs/mc/motion/srv/SetMcPresetMotion.srv",
+      "sha256": "b7459cb499bb4f12848b5ce9bcb3e2714f644c8e33f088c51844445e4b3a50bb",
+      "bytes": 281
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/aimdk_msgs/package.xml",
+      "path": "references/factory/sdk/aimdk_msgs/package.xml",
+      "sha256": "b7aafc729b21e1262c3e69fada744853a1331affb9ad4de0d375d10456cbaf04",
+      "bytes": 1041
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/CMakeLists.txt",
+      "path": "references/factory/sdk/examples/cpp/CMakeLists.txt",
+      "sha256": "18c1676381c93200a64d96e3cd107c0aa0ea213b5c0891cc91a7630fd235b2ef",
+      "bytes": 1662
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/common/mc_action_switcher.hpp",
+      "path": "references/factory/sdk/examples/cpp/common/mc_action_switcher.hpp",
+      "sha256": "63353b45b79fc6aeca8d84901cbc2ef17359aa90da1ed8424406f32db5cf4a4f",
+      "bytes": 25831
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/package.xml",
+      "path": "references/factory/sdk/examples/cpp/package.xml",
+      "sha256": "01120421140a970d569e3099e9e85017cdf8f137665ed71d2f0f1c4512177cec",
+      "bytes": 682
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_asr_result.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_asr_result.cpp",
+      "sha256": "490f56c4c9e5f9c172f76c88179ad8009db6b8a09d8ffcdcbbf4cac66ac3bc98",
+      "bytes": 2063
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_audio_device_list.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_audio_device_list.cpp",
+      "sha256": "56c3e2766141677bd9adef6042a62d14f356e6e2a638e106d964f10db3a559c7",
+      "bytes": 2498
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_bms_state.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_bms_state.cpp",
+      "sha256": "600378e5b31a630c6a8bb62d64f1c02e27eedb08e7087604aa8cd851a42fafc6",
+      "bytes": 3463
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_jpg.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_jpg.cpp",
+      "sha256": "b9f368dda1d52e794b8494a90ded096fce64ce2b32ef48c039d76cd2d09e3fe5",
+      "bytes": 14839
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_touch_state.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_touch_state.cpp",
+      "sha256": "5d3d4538e79e3dc06203b82d5dd473718a6f1465f9d4ee7b1d697485563a8387",
+      "bytes": 1970
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/get_video_stream.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/get_video_stream.cpp",
+      "sha256": "ca808c794b487af5c95d9e04b4d69046578420681cff8165477b22f475c18dee",
+      "bytes": 21436
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/joint_control.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/joint_control.cpp",
+      "sha256": "8320d0bc1bdbe8db6d5e756a47319aa9e09f8fc0cda8c85ce2d632f4b5fea8ba",
+      "bytes": 18132
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/mc_locomotion_velocity.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/mc_locomotion_velocity.cpp",
+      "sha256": "e0dbdba8f98bbfd5a094c07446408b621e40281f0ee10735e0630b3cea797cb0",
+      "bytes": 14345
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/play_audio_from_pc.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/play_audio_from_pc.cpp",
+      "sha256": "d9bb0984fee4827468c2403cec5d3b9c068b2186ef42b50141bace687870a51f",
+      "bytes": 16535
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/play_audio_from_robot.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/play_audio_from_robot.cpp",
+      "sha256": "e129a5f190afe28739be881c578dc96598c2bffb0f97c9da5147e633ffde7971",
+      "bytes": 7147
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/play_emotion.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/play_emotion.cpp",
+      "sha256": "6a7bfcdd8d0eb77f85af3b0540cae791a606c36b28df4e92dbca6d549bd8d2e3",
+      "bytes": 6049
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/play_lights.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/play_lights.cpp",
+      "sha256": "d6353eebda241efb2a7718ad35198f14c5840fdfb70a20bd25621b7f0dc9b118",
+      "bytes": 15321
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/record_audio.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/record_audio.cpp",
+      "sha256": "3d4550c1c6f4e7c6612f4e87bcc1d192b51ef1943e939c4e02f1f77b8599e8a5",
+      "bytes": 21459
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/set_mc_action.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/set_mc_action.cpp",
+      "sha256": "3d1efcecb4b7cd5b28b2febe7c606d65668a8a40ca946df7dc8e8e57e3063faa",
+      "bytes": 13592
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/set_preset_motion.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/set_preset_motion.cpp",
+      "sha256": "4272ad411df729967be3487385b2dfb4d6fb6a809d14a65c1cd40b24760ce8ec",
+      "bytes": 10442
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/shutdown_task.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/shutdown_task.cpp",
+      "sha256": "9db2c33efa54224fec089cd673a7ea2a1e0c3e568ac57ad3160490b3d32c0a6b",
+      "bytes": 4688
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/upper_body_control.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/upper_body_control.cpp",
+      "sha256": "2f78ecdb30d68a4c1ba25d28de0cdd4a82f9e7a477e0540c60e5035c041a7e8d",
+      "bytes": 9249
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/cpp/src/volume_control.cpp",
+      "path": "references/factory/sdk/examples/cpp/src/volume_control.cpp",
+      "sha256": "5c90470f850eae19ae7f999d0dcd66bb55c9fee241158e6317f6753b2ee71cd6",
+      "bytes": 19468
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/common/mc_action_switcher.py",
+      "path": "references/factory/sdk/examples/python/common/mc_action_switcher.py",
+      "sha256": "350de61478d5120ec82ee2cc5c211cea50c70d3b158177ba3ae9c10998d0bf8a",
+      "bytes": 23471
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_asr_result.py",
+      "path": "references/factory/sdk/examples/python/get_asr_result.py",
+      "sha256": "d9763b7b4b2edc1f144dcd78f5bdc131cfd1fd4cbd54dde5f67beef5b39a43a2",
+      "bytes": 1917
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_audio_device_list.py",
+      "path": "references/factory/sdk/examples/python/get_audio_device_list.py",
+      "sha256": "627a9793cde9d49fe56fd0d7e06faef2280eb2567371412c68c67bbb78e51801",
+      "bytes": 2396
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_bms_state.py",
+      "path": "references/factory/sdk/examples/python/get_bms_state.py",
+      "sha256": "ae18257b0b69be2d95de6bf74bf8c21fb199bc7154e61e9e75c5acae72bfe280",
+      "bytes": 2641
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_jpg.py",
+      "path": "references/factory/sdk/examples/python/get_jpg.py",
+      "sha256": "ec1d301d1cdb88e222682a20df7dd167eb0b72eca4cbe0fcbb6d24dbd62bce12",
+      "bytes": 11075
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_touch_state.py",
+      "path": "references/factory/sdk/examples/python/get_touch_state.py",
+      "sha256": "e38b75a152fc286a3e9b55db6aeba3b7782202aae410161aff94d96a94b10565",
+      "bytes": 1846
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/get_video_stream.py",
+      "path": "references/factory/sdk/examples/python/get_video_stream.py",
+      "sha256": "6bed5e726dae95194dd645fb3eec053226b74f80482ba265d4a8052669f5ebd9",
+      "bytes": 16773
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/joint_control.py",
+      "path": "references/factory/sdk/examples/python/joint_control.py",
+      "sha256": "d787f6b1453ac542c787a0a35ab6e28b87aaab9207f19266731a478af0fb7cf7",
+      "bytes": 18906
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/mc_locomotion_velocity.py",
+      "path": "references/factory/sdk/examples/python/mc_locomotion_velocity.py",
+      "sha256": "9267d5978af83515dec82d4d304db145831ac88f565106689e2f78ec12ba6f11",
+      "bytes": 13293
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/play_audio_from_pc.py",
+      "path": "references/factory/sdk/examples/python/play_audio_from_pc.py",
+      "sha256": "388c0e576a41692e9491b4a2202dabdc19d63e8e74db8c26909bf265a08acc86",
+      "bytes": 9957
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/play_audio_from_robot.py",
+      "path": "references/factory/sdk/examples/python/play_audio_from_robot.py",
+      "sha256": "e7b3745bef092c74b0dba49c43d07e7804b5422d9925cdd63a6d256738c8e7ff",
+      "bytes": 6270
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/play_emotion.py",
+      "path": "references/factory/sdk/examples/python/play_emotion.py",
+      "sha256": "b2761d3dd3a15a55b9d2653ff7ca78f5f1864c81eb1902a96880d3208a5378ff",
+      "bytes": 5847
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/play_lights.py",
+      "path": "references/factory/sdk/examples/python/play_lights.py",
+      "sha256": "e2e8deafa33aa0d373d19f7b06723b8bd5e1f9fa3d2e5bc96fea25b3af679ddd",
+      "bytes": 12182
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/record_audio.py",
+      "path": "references/factory/sdk/examples/python/record_audio.py",
+      "sha256": "2a8708c5fb0919f19857f4c3f0f04f7f9494f325207aa3ef0839ed832e63c38b",
+      "bytes": 18699
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/set_mc_action.py",
+      "path": "references/factory/sdk/examples/python/set_mc_action.py",
+      "sha256": "32557c3a693d16d3f80c1b39b39eba7d136480972c10a936550b0bb9fce34b55",
+      "bytes": 11510
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/set_preset_motion.py",
+      "path": "references/factory/sdk/examples/python/set_preset_motion.py",
+      "sha256": "a784cec10ff3da6602cfc8e57e21bc3ffb33dd97535b725b70c7f70073bf1374",
+      "bytes": 7799
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/shutdown_task.py",
+      "path": "references/factory/sdk/examples/python/shutdown_task.py",
+      "sha256": "3093974a995cb301228c27b88550d88f01cd7221116d982cb2ca243f11dc08b4",
+      "bytes": 3773
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/upper_body_control.py",
+      "path": "references/factory/sdk/examples/python/upper_body_control.py",
+      "sha256": "f1301b6c69277411c0be0c146ec6c54cc1c86b7c46ad3cd6806dd78a7457e589",
+      "bytes": 8356
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/examples/python/volume_control.py",
+      "path": "references/factory/sdk/examples/python/volume_control.py",
+      "sha256": "347da821cdd9b2235f02f8f97a9d8f55831df482967496c626ae067aa3e7a1b1",
+      "bytes": 15508
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/PrimeBot_SDK快速入门与集成指南.md",
+      "path": "references/factory/sdk/PrimeBot_SDK快速入门与集成指南.md",
+      "sha256": "2ca21870025c525df4fc5aca1194e48161f08637c65eed79fb3420ab0938e583",
+      "bytes": 58732
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/README.md",
+      "path": "references/factory/sdk/README.md",
+      "sha256": "f55401e407ea4a2d07bbe628ddfe2ed333f87997fec4724eb6f135126af61ff5",
+      "bytes": 3530
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/友好用户使用声明.md",
+      "path": "references/factory/sdk/友好用户使用声明.md",
+      "sha256": "fed1a57f12c6d81a01af3844d491936060cfda69b0ed1ebc8205cdaf4cfeffa0",
+      "bytes": 5602
+    },
+    {
+      "archive_member": "primebot-t1/sdk/sdk_t1-v1.0.0.0/接口说明.md",
+      "path": "references/factory/sdk/接口说明.md",
+      "sha256": "1c8c7903d5135f5e54b99a25eae5e0a922ed8841e3c102ef321324b1e12d806b",
+      "bytes": 521869
+    },
+    {
+      "archive_member": "primebot-t1/urdf/T1_URDF/urdf/T1-V2.urdf",
+      "path": "references/factory/model/T1-V2.urdf",
+      "sha256": "5f52126e4f6aa6eb67e3329b0bee8c2a645da3b96e98e3f59a574cc5e415f119",
+      "bytes": 20656
+    }
+  ]
+}

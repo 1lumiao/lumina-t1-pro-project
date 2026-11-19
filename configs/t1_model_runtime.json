@@ -1,0 +1,12 @@
+{
+  "provider": "codex",
+  "model": "codex_dialogue",
+  "wire_api": "dialogue_mailbox",
+  "timeout_seconds": null,
+  "stage_check_enabled": false,
+  "goal_check_enabled": false,
+  "ace_grounding_enabled": false,
+  "role": "All project model reasoning is supplied by the current Codex conversation",
+  "validation": "runs/20261118_all_models_codex_001/",
+  "ace_grounding_validation": "runs/20261111_p3_grounding_holdout_001/scores.json"
+}

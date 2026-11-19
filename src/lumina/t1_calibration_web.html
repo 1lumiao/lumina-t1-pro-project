@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="lumina-token" content="{{ token }}">
+<title>T1 外参采集台 · Lumina</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1418;--panel:#171f25;--line:#303d44;--ink:#edf3f1;--muted:#a3b2b7;--mint:#88e1bc;--warm:#efcc90}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1220px;margin:auto;padding:38px clamp(18px,5vw,60px) 50px}header{display:flex;justify-content:space-between;gap:20px;align-items:flex-end;margin-bottom:27px}
+.eyebrow,.overline{color:var(--mint);font-size:12px;font-weight:700;letter-spacing:.15em}h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.04em;line-height:1.1;margin:8px 0 9px}p{margin:0}.muted{color:var(--muted)}
+.batch{border:1px solid var(--line);padding:7px 11px;border-radius:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(290px,1fr);gap:19px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.paneltop{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px}h2{margin:0;font-size:16px}.live{font-size:12px;color:var(--mint);white-space:nowrap}
+.view{background:#0a1013;aspect-ratio:4/3;position:relative;display:grid;place-items:center}.view img{position:absolute;width:100%;height:100%;object-fit:contain}.empty{text-align:center;color:var(--muted);padding:20px}.empty b{display:block;font-size:16px;color:var(--ink);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);padding:14px 18px;gap:10px}.metrics span,.small{color:var(--muted);font-size:12px;display:block}.metrics strong{font-variant-numeric:tabular-nums}
+.side{padding:20px}.count{font-size:54px;font-weight:740;line-height:1.13;letter-spacing:-.045em;margin:8px 0 10px;font-variant-numeric:tabular-nums}.count span{font-size:25px;color:var(--muted);font-weight:500;letter-spacing:0}
+progress{display:block;width:100%;height:9px;border:0;border-radius:10px;background:#334148;appearance:none}progress::-webkit-progress-bar{background:#334148;border-radius:10px}progress::-webkit-progress-value{background:var(--mint);border-radius:10px}
+.controls{display:flex;gap:9px;margin:17px 0 15px}.controls button{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#202b30;color:var(--ink);cursor:pointer;font:inherit;font-weight:600;white-space:nowrap}.controls .primary{flex:1;background:var(--mint);color:#102b20;border-color:transparent}.controls button:disabled{opacity:.5;cursor:default}
+.notice{padding:11px 12px;border-radius:8px;background:#242d30;color:var(--warm);min-height:47px}.notice.good{color:var(--mint)}.divider{border-top:1px solid var(--line);margin:17px 0 12px}
+.statrow{display:flex;justify-content:space-between;gap:12px;padding:4px 0}.statrow strong{font-variant-numeric:tabular-nums}.tips{color:var(--muted);font-size:13px;margin:9px 0 0}.recent{margin-top:17px}.recent ul{list-style:none;padding:0;margin:6px 0 0}.recent li{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0;font-size:13px}.recent li:last-child{border:0}
+footer{display:flex;justify-content:space-between;gap:14px;color:var(--muted);font-size:12px;margin-top:17px}a{color:var(--mint)}button:focus-visible,a:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column;gap:10px}main{padding-top:24px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><div class="eyebrow">LUMINA / 启元 T1</div><h1>站立外参采集台</h1><p class="muted">固定棋盘，操作 T1 到新姿态，系统检查后自动保存。</p></div>
+    <div class="batch">批次 {{ campaign }}</div>
+  </header>
+  <div class="layout">
+    <section class="panel" aria-label="右目预览">
+      <div class="paneltop"><h2>右目预览</h2><span class="live" id="live">● 待采集</span></div>
+      <div class="view"><div class="empty" id="empty"><b>等待第一帧</b>开始后会在这里显示棋盘与角点。</div><img id="image" alt="T1 右目图像与棋盘角点" hidden></div>
+      <div class="metrics"><div><span>角点重投影误差</span><strong id="rms">—</strong></div><div><span>棋盘点云覆盖</span><strong id="coverage">—</strong></div><div><span>位姿时间窗口</span><strong id="bracket">—</strong></div></div>
+    </section>
+    <section class="panel side" aria-label="采集进度与操作">
+      <div class="overline">自动采集进度</div>
+      <div class="count"><strong id="count">0</strong><span> / 30</span></div>
+      <progress id="progress" value="0" max="30" aria-label="已保存样本"></progress>
+      <div class="controls"><button type="button" class="primary" id="start">开始自动采集</button><button type="button" id="pause" disabled>暂停</button></div>
+      <div class="notice" id="message" aria-live="polite">准备好后开始采集。</div>
+      <div class="divider"></div>
+      <h2>姿态变化</h2>
+      <div class="statrow"><span class="muted">相对首帧最大转角</span><strong id="angle">—</strong></div>
+      <div class="statrow"><span class="muted">第二方向转动幅度</span><strong id="axis">—</strong></div>
+      <div class="statrow"><span class="muted">本轮取帧耗时</span><strong id="latency">—</strong></div>
+      <p class="tips">摆好后等状态提示。相近姿态只更新预览。30 条是采集目标，外参还需检验转动分布与误差。</p>
+      <div class="recent"><h2>最近保存</h2><ul id="recent"><li class="muted">等待样本</li></ul></div>
+    </section>
+  </div>
+  <footer><span>本机采集 · 只读相机和原厂里程计</span><a href="/manifest.json" target="_blank" rel="noopener">查看采集记录</a></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const token = document.querySelector('meta[name="lumina-token"]').content;
+let running = false, checking = false, timer, shown, count = 0;
+function buttons() {
+  $('start').disabled = running || checking || count >= 30;
+  $('pause').disabled = !running;
+  $('live').textContent = count >= 30 ? '● 已采够' : running ? '● 自动采集' : '● 已暂停';
+}
+function setMessage(text, good = false) {
+  $('message').textContent = text;
+  $('message').classList.toggle('good', good);
+}
+function display(state) {
+  count = state.count;
+  $('count').textContent = count;
+  $('progress').value = count;
+  $('angle').textContent = count ? state.angle_deg.toFixed(1) + '°' : '—';
+  $('axis').textContent = count ? state.second_axis_deg.toFixed(2) + '°' : '—';
+  const latest = state.latest;
+  $('latency').textContent = latest.capture_ms == null ? '—' : (latest.capture_ms / 1000).toFixed(2) + ' s';
+  if (state.preview && state.preview !== shown) {
+    shown = state.preview;
+    $('image').src = '/preview.jpg?v=' + encodeURIComponent(shown);
+    $('image').hidden = false;
+    $('empty').hidden = true;
+  }
+  $('rms').textContent = latest.rms_px == null ? '—' : latest.rms_px.toFixed(2) + ' px';
+  $('coverage').textContent = latest.coverage == null ? '—' : Math.round(latest.coverage * 100) + '%';
+  $('bracket').textContent = latest.bracket_ms == null ? '—' : latest.bracket_ms.toFixed(1) + ' ms';
+  if (count >= state.target) {
+    running = false;
+    setMessage('已保存 30 条，自动采集已结束。', true);
+  } else if (latest.message) {
+    setMessage(latest.message, latest.status === 'saved');
+  }
+  $('recent').replaceChildren();
+  if (!state.samples.length) {
+    const li = document.createElement('li'); li.textContent = '等待样本'; $('recent').append(li);
+  }
+  for (const row of state.samples) {
+    const li = document.createElement('li');
+    const label = document.createElement('span'); label.textContent = '样本 ' + String(row.number).padStart(2, '0');
+    const score = document.createElement('span'); score.textContent = row.rms_px.toFixed(2) + ' px';
+    li.append(label, score); $('recent').append(li);
+  }
+  buttons();
+}
+async function refresh() {
+  const response = await fetch('/api/state');
+  if (!response.ok) throw Error('读取进度失败');
+  display(await response.json());
+}
+async function next() {
+  if (!running || checking) return;
+  checking = true; buttons();
+  $('live').textContent = '● 检查当前姿态';
+  try {
+    const response = await fetch('/api/sample', {method:'POST', headers:{'Content-Type':'application/json','X-Lumina-Token':token}, body:JSON.stringify({preview_only:false})});
+    if (response.status === 403) throw Error('采集服务已更新，请刷新网页');
+    if (!response.ok && response.status !== 409) throw Error('采集服务连接中断');
+    await refresh();
+  } catch(error) {
+    running = false; setMessage(error.message + '，可重新开始。');
+  } finally {
+    checking = false; buttons();
+    if (running) timer = setTimeout(next, 350);
+  }
+}
+$('start').addEventListener('click', () => { running = true; setMessage('正在等待可用姿态…'); next(); });
+$('pause').addEventListener('click', () => { running = false; clearTimeout(timer); setMessage(checking ? '当前检查结束后暂停。' : '采集已暂停。'); buttons(); });
+refresh().catch(error => setMessage(error.message));
+</script>
+</body>
+</html>
