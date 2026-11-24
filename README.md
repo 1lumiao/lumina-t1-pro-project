@@ -6,6 +6,7 @@
 - [Codex 真机直接控制](docs/TEACHING_WORKBENCH.md#codex-直接控制)
 - [项目实施计划](docs/PROJECT_PLAN.md)
 - [最近交接、当前状态与下一步](docs/STATUS.md)
+- [主动倾听本机程序与技术路线](docs/ACTIVE_LISTENING.md)
 - [本机 Codex 示教学习与任务执行](docs/TEACHING_WORKBENCH.md#本机-codex-对话执行)
 - [示教工作台启动与检查](docs/TEACHING_WORKBENCH.md)
 - [视频内容与时间证据](runs/20261109_p3_agent_preview_001/evidence.md)

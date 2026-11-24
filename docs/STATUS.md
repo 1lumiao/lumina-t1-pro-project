@@ -1,5 +1,82 @@
 # 当前状态
 
+## 2026-11-24 P4 多人语音指令规则评审稿
+
+已整理多人发令的规则草案，覆盖唤醒和正文归属、重叠时排序、重复和改口、执行中调整、停稳、人脸与音频异常及会话恢复。下一步根据评审结论确认规则，再对照既有工作台入口和现场音视频回执验证。 [规则评审稿](ACTIVE_LISTENING_RULES_DRAFT.md)
+
+
+## 2026-11-24 P4 ESPN 分屏辩论右侧目标
+
+回放 `20261124_p4_espn_right_001` 使用 Google 论文演示页发布的 18.00 秒 ESPN 原始混音。固定 `-TargetX 0.75 -Language en` 后，450 帧均选择右侧轨迹 1，提取音轨 17.84 秒。导出视频完整解码通过，画面流哈希与输入一致。与作者发布的分离版本对照，提取转写保留右侧发言，仍有错词。画面底部球员小图也被现有人脸检测器识别为候选。 [源视频](https://looking-to-listen.github.io/supplemental/audio_visual/espn/CGUpPyA48jE_orig.mp4) · 提取回执（本机 `runs/20261124_p4_espn_right_001/fixed-right/receipt.json`） · 提取视频（本机 `runs/20261124_p4_espn_right_001/fixed-right/target-video.mp4`）
+
+同一混音用 `-Cue Who -Language en` 回放。两个分析窗报告归属不清，最终触发一次，正确归到右侧轨迹 1，转写为 `Who doesn't know that?`。词起点 13.40 秒，到首次确认约 17.91 秒。该结果用于英语分屏回放验证。后续原定现场普通话验收与真机读回照旧。 唤醒回执（本机 `runs/20261124_p4_espn_right_001/wake-who.json`） · 作者分离输出转写（本机 `runs/20261124_p4_espn_right_001/author-output-asr.json`）
+
+复核播放版，MoMuSE 浮点 WAV 最后约一秒出现 3.90 倍满幅峰值，原 MP4 解码也越过满幅。重新导出播放版时加峰值限制，48 kHz 解码峰值为满幅的 0.8545 倍，画面流哈希一致，前 16 秒与原提取音轨的互相关峰值位于零延迟。用作者发布的分离结果对照，原 WAV 与作者左侧输出相似度下降，与右侧输出的相似度也下降，转写差异也已在原 WAV 上观察到。作者分离输出用于对照，不作为干净真值。 修正播放版（本机 `runs/20261124_p4_espn_right_001/fixed-right/target-video-limited.mp4`） · 播放和波形核验（本机 `runs/20261124_p4_espn_right_001/playback-audit.json`）
+
+将 Google 预先发布的 Speaker A/B 分离音轨按已知左右位置接入现有回放的唤醒识别，固定词 `Who`，保留原 ESPN 画面并预设两条音轨与人物轨迹的映射。只触发一次，归属右侧轨迹 1，转写 `Who doesn't know that?`，各窗口无归属冲突。首个命中窗口结束于素材 14.12 秒，本窗识别耗时 0.77 秒，带画面回放的确认耗时约 9.23 秒。本轮测到的是已分离音轨接唤醒，尚未取得 Google 官方可运行模型权重。 唤醒回执（本机 `runs/20261124_p4_espn_right_001/google-output-wake-who.json`） · 音轨来源与逐窗读回（本机 `runs/20261124_p4_espn_right_001/google-output-wake-inputs.json`）
+
+已用 Google 的右侧分离音轨导出 18 秒回执标注视频，从源片 14.12 秒起显示右侧框和识别文字。已核对命中前后的画面、完整解码和音轨。 唤醒标注视频（本机 `runs/20261124_p4_espn_right_001/google-wake-who-preview.mp4`）
+
+另导出同一 10.0–15.6 秒片段的对照，依次播放原始混音和 Google 已分离的右侧音轨。两段各 5.6 秒，经完整解码并核对相同画面和切换标签。 原混音与右侧音轨对照（本机 `runs/20261124_p4_espn_right_001/google-wake-who-mix-comparison.mp4`）
+
+## 2026-11-24 P4 MoMuSE 作者双人样本 video3
+
+回放 `20261124_p4_momuse_official_video3_001` 使用作者演示页原样发布的 `video3/mix.mp4`。固定 `-TargetX 0.25 -Language en` 后，208 帧均选中左侧轨迹 2。与作者左侧 `Target_1.mp4` 在共同的 133,004 个样本上比较，SI-SNR 从混音的 −4.81 dB 提高到 9.85 dB。已导出原画面配左侧提取声的 8.33 秒 MP4，完整解码通过，画面流哈希与输入一致。 [作者演示](https://mrjunjieli.github.io/demo_page/MoMuSE/index.html) · 衡量结果（本机 `runs/20261124_p4_momuse_official_video3_001/fixed-left-score.json`） · 提取视频（本机 `runs/20261124_p4_momuse_official_video3_001/fixed-left/target-video.mp4`）
+
+同一混音再以 `-Cue We -Language en` 回放。触发 2 次，均归属左侧轨迹 2。首次确认在识别词起点后约 6.08 秒，第二次转写仍有否定词错误。该试次验证一段作者公开演示样本的分离与英语触发。下一项仍按实际条件验收两位真人的普通话重叠发指令。 唤醒回执（本机 `runs/20261124_p4_momuse_official_video3_001/wake-we.json`）
+
+## 2026-11-24 P4 普通话双人重叠朗读
+
+回放 `20261124_p4_mandarin_overlap_001` 使用 ActiveExtract §2.1.1 的前 30 秒 `Mixture`，源 MP4 SHA256 为 `65bc4b2877bfde02e8ad837071cf8ea006da5fa2f3d397a38e60a6e444f977a0`。先以 `-TargetX 0.25 -Language zh` 固定画面左侧。750 帧均选中左侧轨迹 1，输出 30 秒单声道 16 kHz WAV。转写能辨认左侧朗读的大意，存在串音和错字。 [作者视频](https://activeextract.github.io/video/FullyOverlapp.mp4) · 提取回执（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/receipt.json`） · 提取音频（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/target.wav`）
+
+已导出同一画面的原始混音与左侧提取音轨对照。左侧版完整解码成功，画面流 SHA256 与混音片段一致，两路均从 0 秒开始。 左侧提取视频（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/target-video.mp4`） · 原始混音片段（本机 `runs/20261124_p4_mandarin_overlap_001/mixture-0-30s.mp4`）
+
+随后同一混音以 `-Cue 李光头 -Language zh` 回放。正常入口和诊断复跑均跟踪两人，触发次数为 0。诊断中左侧转写出现「离光头」「跌光头」「李光徒」等，两个候选轨都未输出准确的触发词。原始素材为公开朗读录制。待真人现场执行原验收，真机接口读回按现场授权。 唤醒回执（本机 `runs/20261124_p4_mandarin_overlap_001/wake-li-guang-tou.json`） · 逐轨迹转写（本机 `runs/20261124_p4_mandarin_overlap_001/wake-track-transcripts.json`）
+
+## 2026-11-24 P4 五人重叠语音单词触发
+
+Windows 回放 `20261124_p4_oxford_five_speaker_001` 使用牛津大学 VGG 的 20 秒五人分屏混音。每趟用 `-Cue` 指定一个源视频里的英文词。两趟均跟踪到五人。`Almost` 由右数第二位说出，未触发，复跑的五条候选轨转写均未出现该词。根据候选轨结果另选 `Okay` 复跑，触发一次并正确归属到最左侧的轨迹 3。从识别词起点到首次确认约 17.1 秒，正文与作者参考轨存在明显差异。实际回执送入 Tk 预览验证生成最左侧绿框及对应文字。 [作者样本](https://www.robots.ox.ac.uk/~vgg/demo/theconversation/demos/mvlrs/37/demo.html) · Almost 回执（本机 `runs/20261124_p4_oxford_five_speaker_001/headless.json`） · 逐轨迹转写（本机 `runs/20261124_p4_oxford_five_speaker_001/track-transcripts.json`） · Okay 回执（本机 `runs/20261124_p4_oxford_five_speaker_001/okay.json`） · 预览核验（本机 `runs/20261124_p4_oxford_five_speaker_001/okay-preview-validation.json`）
+
+此轮只改回放启动参数。五人重叠条件下触发、文字和延迟均尚不稳定。下一项仍按现场条件验证真人双人中文重叠，板端读回需现场授权。
+
+## 2026-11-24 P4 双人中文现场试用准备
+
+已从 Windows 正常入口重新打开「元仔主动倾听」，等待两位现场参与者点「开始」。下一项是两人持续同框并同时说中文，左侧发「元仔，取外卖」，右侧再发「元仔，回工位」。现场核对左右人物编号、绿框及转写，停止后读回本趟归属、约略确认耗时和停止状态。既有英文回放、双设备读回及独立中文候选轨证据见下节。 [现场步骤和回执](ACTIVE_LISTENING.md#windows-现场监听)
+
+从文章第 03 节和 MoMuSE §3.3 核对了说话人表征记忆。已整理原厂 ASR 结果与召回入口、8 声道 PCM、相机时间戳及 MoMuSE 的职责。板端仍需现场授权读回方位接口、音视频时基、原厂 ASR 的输入与事件契约，以及推理资源，然后做只识别的真机双人试验。 [真机接口](ACTIVE_LISTENING.md#真机语音接口与读回项目) · [说话人记忆](ACTIVE_LISTENING.md#讲座中的-memory-bank)
+
+## 2026-11-23 P4 Windows 摄像头与麦克风现场监听
+
+`tools/run_active_listening_live.ps1` 打开实时预览。两人初始均用灰框，按下「开始」后分别跟踪并提取两人的语音。识别到「元仔」和指令正文时，绿框与最新指令一起更新。另一人随后发出指令时可以原地切换。「元仔」为本次设置，可用 `-Cue` 改。每条轨迹沿用 MoMuSE 论文的 1 秒初始化、2.7 秒上下文、0.2 秒步进和 0.7 记忆更新阈值，跨窗口复用已提取数据。点「停止」释放设备并生成文字和时间回执。 [操作入口](ACTIVE_LISTENING.md#windows-现场监听)
+
+验证 `20261123_p4_active_listening_live_001`。电脑摄像头与内置麦克风同开读出 25 帧 1280×720 和 21,104 个 16 kHz 样本。作者双人同期混音通过现场程序的回放入口完成轨迹 1→2 归属切换，两个触发分别在其开头约 5.8 秒和 4.3 秒后首次确认，个别正文用词有识别偏差。中文合成语音验证了左发指令、右发指令和纯聊天三种情况。原离线 `-Demo` 的目标 WAV 与用户上一趟逐字节相同。 双设备读回（本机 `runs/20261123_p4_active_listening_live_001/device-smoke.json`） · 双人回放（本机 `runs/20261123_p4_active_listening_live_001/replay-final.json`） · 中文单项（本机 `runs/20261123_p4_active_listening_live_001/mandarin-gpu.json`） · 离线入口回归（本机 `runs/20261123_p4_active_listening_live_001/offline-regression/receipt.json`）
+
+同一英文回放经实际 Tk 窗口核对绿框和文字同时从人物 1 切到人物 2。CUDA 环境 36 项主动倾听专项测试通过。基础环境的 140 项 unittest 中 137 项通过，3 项新增 MoMuSE 测试因该环境的 PyTorch DLL 加载失败而跳过，已在 CUDA 环境通过。直接在 CUDA 环境运行全项目发现其中缺少其他模块测试所需的 pytest。Windows 现场窗口已打开并等待用户点「开始」。现场代码保存在本机共享索引，源文件和归档副本逐项 SHA-256 一致。 窗口回放（本机 `runs/20261123_p4_active_listening_live_001/ui-verified.json`） · 窗口启动（本机 `runs/20261123_p4_active_listening_live_001/launch.json`） · 专项测试（本机 `runs/20261123_p4_active_listening_live_001/torch-gpu-tests.txt`） · 基础回归（本机 `runs/20261123_p4_active_listening_live_001/tests.txt`） · 归档核验（本机 `runs/20261123_p4_active_listening_live_001/code-provenance.json`）
+
+下一项由两人对本机摄像头和麦克风现场试说「元仔，取外卖」与「元仔，回工位」，两人原地交换发指令者，按当次显示和停止回执核对归属、转写及等待。元仔板端的主动倾听与语音召回联调待现场授权和设备契约读回。
+
+## 2026-11-23 P4 Windows 主动倾听本机程序
+
+自动选人、MoMuSE 目标提取与本地 Whisper 转写已从 `tools/run_active_listening.ps1` 接通。输入带混音的同期多人视频，保存目标 WAV、逐轨迹分段与原时间戳。MoMuSE 权重和论文参数沿用。上游未给出的视觉阈值和 Whisper 接入由本机实现并记录。基线 `20261123_p4_active_listening_002` 含 8 个目标用例和 1 个无人脸用例，`20261123_p4_active_listening_003` 复验换人预备、常规演示与无人脸分支，最终 116 项本机回归通过。 [本机入口](ACTIVE_LISTENING.md) · 九个用例评分（本机 `runs/20261123_p4_active_listening_002/20261123_p4_active_listening_002-score.json`） · 当前源码核验（本机 `runs/20261123_p4_active_listening_003/code-provenance.json`） · 回归（本机 `runs/20261123_p4_active_listening_003/tests.txt`）
+
+同一混音交换人物位置后取得不同目标，短时重新见到跟踪人时保留同一记忆，两人都被遮挡时继续提取原目标。针对 2.16 秒提前换人的串音，用已连续看到的新目标前 25 帧独立建立首窗，新目标段由 −3.82 dB 提高到 10.28 dB。2.16、6.96 秒的切换时刻和之前的输出逐样本一致，两位目标各自转写。现为 Windows 离线文件入口。TS-Encoder 原始权重和配置仍待取得。 提前换人（本机 `runs/20261123_p4_active_listening_003/center-left-loss/receipt.json`） · 后段换人（本机 `runs/20261123_p4_active_listening_003/center-left-switch/receipt.json`）
+
+用户明确最终部署在元仔上。先用现成演示或同一台设备录下的中文多人视频验证选人和转写。SDK 已提供板端 PulseAudio 原始麦克风录制契约（48 kHz、8 通道，包括回采和麦克），现有示教语音召回读取原厂 ASR 文本。真机下一项是按现场授权核对原始麦克风流、现有相机的帧率和时钟，以及板端推理支持。用这组读回决定实时输入适配和推理部署，再从元仔做只识别的多人试验。当前未验证板端主动倾听。 [原厂录音契约](../references/factory/sdk/接口说明.md#2215-tcp音频录制) · [现有语音召回入口](../src/lumina/t1_teaching_voice.py)
+
+用户在本机 PowerShell 运行 `-Demo`，回执 `20261123_194921_293671_p4_active_listening` 为 `completed`。14.24 秒双人视频耗时 17.16 秒，从开头选中画面中心的 1 号人物，两段英文转写均归同一轨迹，目标 WAV 和转写文件已生成。 本次演示回执（本机 `runs/20261123_194921_293671_p4_active_listening/receipt.json`）
+
+用该趟的原画面、逐帧选择框和实际输出 WAV 导出了 28.48 秒对比视频。前 14.24 秒为原始混音，后 14.24 秒为提取结果。已检查两段画面和音轨对应关系。 可播放对比（本机 `runs/20261123_194921_293671_p4_active_listening/demo-comparison.mp4`）
+
+在同一演示输入使用 `-TargetX 0.17` 重新运行，确认锁定画面左侧 2 号人物并输出两段英文转写。与作者参考音频对照，提取结果对左侧人物的 SI-SNR 为 9.64 dB，对另一人物为 −27.06 dB。 左边人物对比视频（本机 `runs/20261123_p4_active_listening_demo_left/left-person-comparison.mp4`） · 本次回执（本机 `runs/20261123_p4_active_listening_demo_left/receipt.json`）
+
+用户提出两人都在画面内时，应随发指令的人切换。当前演示可按画面位置选人，并在已选目标持续不可见时切换。原厂 `AsrResult` 有时间戳、识别文本和事件编号，无说话人轨迹。下一项为同期音频窗口和人脸轨迹增加指令归属，用同团队 TalkNet 的视听说话活动检测定位候选人，重叠时核对哪条提取音轨包含本次触发词或有效指令。保留 MoMuSE 及按轨迹转写，术语和实现以实际验收为准。 [原厂语音结果定义](../references/factory/sdk/aimdk_msgs/agent/msg/AsrResult.msg) · [TalkNet](https://arxiv.org/abs/2107.06592) · [关键词引导提取](https://arxiv.org/abs/2602.07977)
+
+## 2026-11-23 P4 主动倾听与 MoMuSE 本机回放
+
+沿用同团队公开的 MoMuSE 模型和权重，对照论文 §3.3、§4.1–4.2 在本机实现 1 秒初始化、2.7 秒滑窗、0.2 秒步进及说话人表征记忆。两段作者双人混音分别指定两个人脸轨迹，每个目标各回放完整画面以及保留首秒画面两种输入。四路视觉中断后，相对同段混音的 SI-SNR 增益为 10.19–17.83 dB。RTX 4060 Laptop GPU 实测每次回放的步进耗时中位数为 67.7–76.7 ms。 [技术路线和运行入口](ACTIVE_LISTENING.md) · 本机回执 001（本机 `runs/20261123_p4_momuse_local_001/receipt.json`） · 本机回执 002（本机 `runs/20261123_p4_momuse_local_002/receipt.json`）
+
+本机输入为同步混音与已选定的脸部轨迹，输出为目标音频。尚未接入工作台实时双路输入、自动选人与切换或语音识别。下一项可用同刻录下的本机多人音视频验证目标跟踪和选人输入，再按 P4 现有入口联调识别。TS-Encoder 演讲结果的正式公开权重、配置和对应实验尚待确认。
+
 **2026-11-19 私有 GitHub 项目交接。** 用户确认按 Lumina 现有忽略规则共享源码、无密钥配置、文档和可共享参考资料。本机运行目录、实验数据和历史发布压缩包沿项目约定留在本地。项目介绍 Word 由用户单独发送。已核对远程 main 与首次项目快照一致，共 391 个文件。以后同步时继续按同一范围。 [GitHub 项目快照](https://github.com/1lumiao/lumina-t1-pro-project/commit/4d0db93395e0e79cd3b0c86cce3b4396bf9cdc69)
 
 **2026-11-19 自主学习与下一阶段 Agent。** 用户确认当前集中做下楼丢垃圾、取外卖视频中的一次示教、自主学习和任务记忆。下一阶段希望直接给大模型一个任务目标，由模型自行拆解、调用已有导航、观察和示教学到的能力，并根据现场结果继续执行。已经有示教任务保存和地标导航的验证，完整 Agent 作为后续目标。 [参考视频核对](../runs/20261109_p3_agent_preview_001/evidence.md)
