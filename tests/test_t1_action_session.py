@@ -12,8 +12,9 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
 
-from lumina.t1_action_session import ActionSession, SimulatedBackend, TERMINAL
+from lumina.t1_action_session import ActionSession, FactoryBackend, SimulatedBackend, TERMINAL
 from lumina.t1_factory_tools import FactoryTools, LIMITS
+from lumina.t1_motion_modes import ACTION_IDS, CUSTOM_UPPER, WBC
 from lumina import t1_teaching_capture
 
 
@@ -87,6 +88,77 @@ class ActionSessionTests(unittest.TestCase):
         end = wait_for(session, lambda state: state["status"] == "awaiting_decision")
         self.assertEqual(end["last_action"]["status"], "verified")
         self.assertEqual(session.request(command("finish", revision=1))["status"], "completed")
+
+    def test_upper_task_returns_to_factory_control_at_termination(self):
+        for outcome in ('finish', 'failed_action', 'stop', 'refused_release'):
+            with self.subTest(outcome=outcome):
+                info = SimpleNamespace(action_desc=CUSTOM_UPPER, status=SimpleNamespace(value=100),
+                                       switch_ready=False)
+                state = SimpleNamespace(action_info=info, form_state=SimpleNamespace(current_form=2),
+                                        is_fallen=False, is_moving=False)
+                switches = []
+                readiness_queries = []
+                hold = SimpleNamespace(target=True, close=lambda: None)
+                hold.pause = lambda: setattr(hold, 'target', False)
+
+                def call(service, request=None):
+                    if service == 'GetMcAction':
+                        readiness_queries.append(service)
+                        return object() if request is None else SimpleNamespace(header=SimpleNamespace(code=0), info=info)
+                    if request is None:
+                        return SimpleNamespace(command=SimpleNamespace(action=SimpleNamespace(value=0)))
+                    self.assertFalse(hold.target)
+                    switches.append(request.command.action.value)
+                    accepted = outcome != 'refused_release'
+                    if accepted:
+                        info.action_desc = WBC
+                    return SimpleNamespace(response=SimpleNamespace(
+                        header=SimpleNamespace(code=0), state=SimpleNamespace(value=1 if accepted else -1)))
+
+                def make_backend(cancel):
+                    robot = SimpleNamespace(cancelled=cancel.is_set, fresh=lambda *_: state,
+                                            spin=lambda _: None, call=call, motion_frames=0)
+                    tools = FactoryTools(robot)
+                    tools.upper_control_active = True
+                    tools.upper_hold = hold
+                    tools.upper_session_home = dict.fromkeys(LIMITS, 0.)
+                    tools.battery = lambda: None
+                    backend = FactoryBackend.__new__(FactoryBackend)
+                    backend.tools = tools
+                    backend.feedback = lambda: {'mode': info.action_desc}
+                    backend.confirm_stop = lambda _: {'stopped_ns': 123}
+                    backend.close = tools.close
+
+                    def dispatch(*_):
+                        if outcome == 'failed_action':
+                            raise RuntimeError('上肢目标或持位未获得实测确认')
+                        return {'verified': True}
+
+                    backend.dispatch = dispatch
+                    return backend
+
+                session = ActionSession('run', 'live', 'upper', make_backend)
+                self.addCleanup(session.close)
+                session.request(command('dispatch', revision=1, tool='upper_joint', parameters={
+                    'joint': 'right_shoulder_pitch', 'delta_rad': .1, 'max_velocity_rad_s': .2}))
+                if outcome != 'failed_action':
+                    wait_for(session, lambda s: s['status'] == 'awaiting_decision')
+                    self.assertEqual(switches, [])
+                    session.request(command('stop') if outcome == 'stop' else command('finish', revision=1))
+                end = wait_for(session, lambda s: s['status'] in TERMINAL)
+                expected = {'finish': 'completed', 'failed_action': 'failed', 'stop': 'cancelled', 'refused_release': 'failed'}
+                self.assertEqual(end['status'], expected[outcome])
+                self.assertFalse(hold.target)
+                self.assertEqual(readiness_queries, [])
+                self.assertEqual(switches, [ACTION_IDS[WBC]])
+                release = end['last_action']['upper_release']
+                if outcome == 'refused_release':
+                    self.assertFalse(release['released'])
+                    self.assertIn('原厂拒绝运动模式请求', release['error'])
+                    self.assertEqual(end['feedback']['mode'], CUSTOM_UPPER)
+                else:
+                    self.assertEqual(release, {'released': True, 'mode': WBC})
+                    self.assertEqual(end['feedback']['mode'], WBC)
 
 
 class JointSourceTests(unittest.TestCase):

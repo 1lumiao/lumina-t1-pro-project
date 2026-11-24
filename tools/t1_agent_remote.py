@@ -10,13 +10,16 @@ import re
 import shlex
 import stat
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from paramiko import SFTPClient, SSHException
 
@@ -27,6 +30,8 @@ from lumina.platform.ssh_delivery import SETUP_FILES, execute_capture
 
 
 INVENTORY = "20261106_p1_firstlink_004"
+
+
 def source_files():
     # Read on each deployment, including in a workbench opened before new modules
     # were added. A module-level cached list can publish incomplete releases.
@@ -38,7 +43,10 @@ def source_files():
     for name in files:
         path = ROOT / name
         if (not path.resolve().is_relative_to(ROOT.resolve()) or ".private" in path.parts
-                or path.suffix not in (".py", ".json", ".yaml")):
+                or (path.suffix not in (".py", ".json", ".yaml")
+                    and not (path.parent == ROOT / "src/native/t1_costmap"
+                             and (path.suffix in (".cpp", ".hpp")
+                                  or path.name in ("CMakeLists.txt", "footprint_critic.xml"))))):
             raise ValueError("板端发布清单包含非源码路径")
     return files
 
@@ -99,8 +107,13 @@ print('verified')
     return response["exit_code"] == 0 and response["stdout"].strip() == "verified"
 
 
-def deploy(sftp, base, *, client=None):
-    entries = {name: (ROOT / name).read_bytes() for name in source_files()}
+def deployment_sources():
+    return {name: (ROOT / name).read_bytes() for name in source_files()}
+
+
+def deploy(sftp, base, *, client=None, entries=None):
+    if entries is None:
+        entries = deployment_sources()
     manifest = {name: hashlib.sha256(body).hexdigest() for name, body in entries.items()}
     release_id = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:16]
     releases = remote_path(base, "releases")
@@ -190,6 +203,84 @@ def runtime_secret():
     return json.dumps({provider: primary, 'ace': value}) + '\n', True
 
 
+def _fetch_replay_video(sftp, run, local):
+    from contextlib import nullcontext
+
+    # Old and new result readers share the same resumable file on Windows.
+    if os.name == "nt":
+        from t1_chat_task import task_lock
+        lock = task_lock(local)
+    else:
+        lock = nullcontext()
+    with lock:
+        return _download_replay_video(sftp, run, local)
+
+
+def _download_replay_video(sftp, run, local):
+    video_path = remote_path(run, "teaching-replay.mp4")
+    try:
+        attrs = sftp.lstat(video_path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(attrs.st_mode) or attrs.st_size <= 0:
+        raise ValueError("板端视频不是有效的普通文件")
+    target = local / "teaching-replay.mp4"
+    partial = local / "teaching-replay.download.partial"
+    stamp = local / "teaching-replay.download.json"
+    identity = {"size": attrs.st_size, "mtime": attrs.st_mtime}
+    if target.is_file() and target.stat().st_size == attrs.st_size:
+        return target
+    if (not stamp.is_file() or json.loads(stamp.read_bytes()) != identity
+            or (partial.exists() and partial.stat().st_size > attrs.st_size)):
+        partial.write_bytes(b"")
+        save(stamp, identity)
+    offset = partial.stat().st_size if partial.exists() else 0
+    with sftp.open(video_path, "rb") as source, partial.open("ab") as output:
+        source.seek(offset)
+        while offset < attrs.st_size:
+            block = source.read(min(1024 * 1024, attrs.st_size - offset))
+            if not block:
+                raise RuntimeError("视频回收未完成，已保留续传位置")
+            output.write(block)
+            offset += len(block)
+    current = sftp.lstat(video_path)
+    if (current.st_size, current.st_mtime) != (attrs.st_size, attrs.st_mtime):
+        raise RuntimeError("板端录像在下载期间发生变化，请重试")
+    partial.replace(target)
+    stamp.unlink(missing_ok=True)
+    return target
+
+
+def fetch_teaching_replay(source_session_id):
+    from lumina.t1_teaching_capture import SESSION_ID
+
+    if not SESSION_ID.fullmatch(source_session_id):
+        raise ValueError("无效的原示教会话编号")
+    local = ROOT / "runs" / ("board_" + source_session_id)
+    target = local / "teaching-replay.mp4"
+    if target.is_file() and target.stat().st_size > 0:
+        return {"status": "ready", "video": str(target)}
+    local.mkdir(parents=True, exist_ok=True)
+    try:
+        with TeachingConnection(publish=False) as connection:
+            brain = connection.brain
+            run = remote_path(brain.base, "runs", source_session_id)
+            try:
+                with brain.sftp.open(remote_path(run, "capture-status.json"), "rb") as stream:
+                    capture = json.loads(stream.read(1024 * 1024))
+            except FileNotFoundError:
+                capture = {}
+            # Older recorders write directly to the public MP4 path.
+            if capture.get("status") in ("starting", "recording", "finalizing"):
+                return capture
+            target = _fetch_replay_video(brain.sftp, run, local)
+            if target is None and capture.get("status") == "blocked":
+                return capture
+    except (OSError, EOFError, SSHException) as error:
+        raise RuntimeError("视频下载未完成，重试可续传：" + (str(error).strip() or type(error).__name__)) from error
+    return {"status": "ready", "video": str(target)} if target else {"status": "not_found"}
+
+
 def fetch_result(sftp, base, run):
     name = posixpath.basename(run)
     if run != remote_path(base, "runs", name) or not re.fullmatch(r"[0-9]{8}_[0-9]{6}_teaching_[0-9a-f]{8}", name):
@@ -218,7 +309,7 @@ def fetch_result(sftp, base, run):
                  "factory-interfaces.json", "run-events.jsonl", "run-stderr.log", "learning-source.json", "task-source.json", "model.json",
                  "learning.deepseek-request.json", "learning.deepseek-reply.txt", "turn-conflict.json",
                  'learning.openai-request.json', 'learning.openai-reply.txt', 'learning.openai-response.json',
-                 'learning.openai-normalized.json', 'stage-assessment-mode.json', 'grounding-keywords.json',
+                 'learning.openai-normalized.json', 'grounding-keywords.json',
                  "navigation-history.json", "camera-health.json", 'stage-history.json', 'teaching-nodes.jsonl',
                  'execution-evidence.json', 'working-memory.json', 'scene-memory.json', 'navigation-mode.json', 'upper-control.json',
                  'teaching-replay.json', 'video-encode.log', 'recording-color.json',
@@ -226,40 +317,14 @@ def fetch_result(sftp, base, run):
                  'mapped-route.json', 'demonstration-odom.json', 'demonstration-map-poses.json', 'teaching-site-map.json',
                  'map-localization.json', 'map-route-progress.json'):
         retrieve(remote_path(run, file), local / file, 64 * 1024 * 1024)
-    video_path = remote_path(run, 'teaching-replay.mp4')
-    try:
-        attrs = sftp.lstat(video_path)
-    except FileNotFoundError:
-        pass
-    else:
-        if not stat.S_ISREG(attrs.st_mode):
-            raise ValueError('板端视频不是普通文件')
-        target = local / 'teaching-replay.mp4'
-        partial = local / 'teaching-replay.download.partial'
-        stamp = local / 'teaching-replay.download.json'
-        identity = {'size': attrs.st_size, 'mtime': attrs.st_mtime}
-        if not target.is_file() or target.stat().st_size != attrs.st_size:
-            if not stamp.is_file() or json.loads(stamp.read_bytes()) != identity or (partial.exists() and partial.stat().st_size > attrs.st_size):
-                partial.write_bytes(b'')
-                save(stamp, identity)
-            offset = partial.stat().st_size if partial.exists() else 0
-            with sftp.open(video_path, 'rb') as source, partial.open('ab') as output:
-                source.seek(offset)
-                while offset < attrs.st_size:
-                    block = source.read(min(1024 * 1024, attrs.st_size - offset))
-                    if not block:
-                        raise RuntimeError('视频回收未完成，已保留续传位置')
-                    output.write(block)
-                    offset += len(block)
-            partial.replace(target)
-            stamp.unlink(missing_ok=True)
+    _fetch_replay_video(sftp, run, local)
     for entry in sftp.listdir_attr(run):
         if re.fullmatch(r"decision-[0-9]{3,}", entry.filename) and stat.S_ISDIR(entry.st_mode):
             destination = local / entry.filename
             destination.mkdir(exist_ok=True)
             for file in ("decision.json", "motion-feedback.json", "decision-model.json", "current-rgb.png", "current-depth.png",
                          "depth-metrics.json", "current-local-grid.png", "local-grid-metrics.json",
-                         "navigation-options.json", "navigation-recovery.json", "current-navigation-options.png",
+                         "navigation-options.json", "navigation-recovery.json", "navigation-progress.json", "current-navigation-options.png",
                          "local-navigation-input.npz", 'stage-check.json', 'stage-check-model.json',
                          'visual-route-match.json', 'stage-check.deepseek-request.json', 'stage-check.deepseek-reply.txt',
                          'route-belief.json', 'working-memory.json', 'scene-memory-input.json', 'navigation-binding.json', 'goal-check-model.json',
@@ -337,6 +402,7 @@ class TeachingConnection(ExitStack):
     def __init__(self, publish=True):
         super().__init__()
         self.publish = publish
+        self.release_entries = None
 
     def __enter__(self):
         previous, target = verified_inventory_target(INVENTORY, "brain")
@@ -366,7 +432,11 @@ class TeachingConnection(ExitStack):
         channel.settimeout(40)
         base = remote_path(sftp.normalize("."), ".lumina-agent")
         directory(sftp, base)
-        release = deploy(sftp, base, client=client)[0] if self.publish else None
+        release = None
+        if self.publish:
+            if self.release_entries is None:
+                self.release_entries = deployment_sources()
+            release = deploy(sftp, base, client=client, entries=self.release_entries)[0]
         return Board(client, sftp, base, release)
 
     def motion_board(self):
@@ -439,12 +509,12 @@ def start_teaching(session_id, *, site_map=None):
         receipt = {"session": session_id, "joint_sidecar": False}
         if site_map:
             receipt["site_map"] = site_map
-        save(ACTIVE, receipt)
     with TeachingConnection() as connection:
         brain = connection.brain
         command = ["capture-start", session_id]
         if receipt.get("site_map"):
             command += ["--site-map", json.dumps(receipt["site_map"], ensure_ascii=False)]
+        save(ACTIVE, receipt)
         result = brain.run(command, timeout=270)
         if result["status"] != "recording":
             raise ValueError("这次示教已结束，可以直接学习")
@@ -517,39 +587,78 @@ def _transfer_teaching_layout(brain, session, binding):
         brain.sftp.posix_rename(temporary, path)
 
 
+def stop_teaching_boards(connection, receipt, *, discard=False):
+    session = receipt["session"]
+    command = ["capture-discard" if discard else "capture-stop", session]
+    brain_command = command if discard else [*command, "--background"]
+    timeout = 40 if discard else 45
+
+    def stop_brain(on_event=None):
+        return connection.brain.run(brain_command, timeout=timeout, checked=discard, on_event=on_event)
+
+    motion = joint = None
+    if receipt["joint_sidecar"] and not discard:
+        marker_seen = threading.Event()
+        ready = threading.Event()
+
+        def receive(event):
+            if event["event"] == "capture_stop_requested":
+                marker_seen.set()
+                ready.set()
+
+        # Warm the second connection during the brain stop. The sidecar
+        # continues to record until the brain confirms its stop timestamp.
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            brain_stop = workers.submit(stop_brain, receive)
+            brain_stop.add_done_callback(lambda _: ready.set())
+            motion = connection.motion_board()
+            ready.wait()
+            if not marker_seen.is_set():
+                capture = brain_stop.result()
+                if capture["status"] not in ("captured", "finalizing"):
+                    return capture, motion, None
+            joint = motion.run(command, checked=False)
+            capture = brain_stop.result()
+    else:
+        capture = stop_brain()
+        if receipt["joint_sidecar"] and capture["status"] == "discarded":
+            motion = connection.motion_board()
+            joint = motion.run(command)
+    return capture, motion, joint
+
+
 def finish_teaching(cue, notes, external):
+    from lumina.t1_teaching_capture import capture_ready_for_learning
+
     if not cue.strip():
         raise ValueError("先填本任务的召回词")
     receipt = json.loads(ACTIVE.read_bytes())
     session = receipt["session"]
     with TeachingConnection() as connection:
         brain = connection.brain
-        capture = brain.run(["capture-stop", session], timeout=210, checked=False)
-        if receipt["joint_sidecar"]:
-            motion = connection.motion_board()
-            joint = motion.run(["capture-stop", session])
+        capture, motion, joint = stop_teaching_boards(connection, receipt)
+        if not capture_ready_for_learning(capture) and capture["status"] != "finalizing":
+            raise RuntimeError(capture.get("error", "大脑板未保存完整录制"))
+        if joint is not None:
             if joint["status"] != "captured":
                 raise RuntimeError("运控板未保存完整关节记录")
             if not receipt.get("end_sync"):
                 receipt["end_sync"] = measure_clock_pair(brain, motion)
                 save(ACTIVE, receipt)
             _transfer_joints(brain, motion, session, {"start": receipt["start_sync"], "end": receipt["end_sync"]})
-        if capture["status"] != "captured":
-            raise RuntimeError(capture.get("error", "大脑板未保存完整录制"))
         if receipt.get("site_map"):
             _transfer_teaching_layout(brain, session, receipt["site_map"])
         external_path = brain.upload_video(external) if external else None
-    from t1_dialogue_relay import relay_request
-    folder = ROOT / "runs" / f"dialogue_{session}"
-    folder.mkdir(exist_ok=True)
+        if not capture_ready_for_learning(capture):
+            # Older releases do not report the raw stop timestamp during encoding.
+            capture = brain.run(["capture-stop", session], timeout=210, checked=False)
+        if not capture_ready_for_learning(capture):
+            raise RuntimeError(capture.get("error", "大脑板未保存完整录制"))
     launch = {"run_id": session, "operation": "learn-session", "cue": cue, "notes": notes,
               "external": external_path}
-    result = relay_request(folder, session, {"action": "start", "launch": launch},
-                           ROOT / "tools/t1_dialogue_remote.py")
-    if result["status"] in ("launched", "attached"):
-        save(ACTIVE.with_name("pending-codex.json"), {"run_id": session, "operation": "learning", "cue": cue})
+    result = _start_learning_dialogue(launch)
+    if result["status"] == "awaiting_codex":
         ACTIVE.unlink(missing_ok=True)
-        result.update(status="awaiting_codex", run_id=session, windows_run=str(folder))
     return result
 
 
@@ -559,14 +668,19 @@ def mark_teaching_node(kind='auto', label=''):
         return connection.brain.run(['capture-node', session, '--kind', kind, '--label', label])
 
 
-def close_teaching():
-    """End an abandoned capture while retaining the recorded evidence."""
+def close_teaching(*, discard=False, expected_session=None):
     receipt = json.loads(ACTIVE.read_bytes())
+    session = receipt["session"]
+    if expected_session is not None and session != expected_session:
+        raise ValueError("当前录制已切换，请重新选择")
     with TeachingConnection() as connection:
-        connection.brain.run(["capture-stop", receipt["session"]], timeout=210, checked=False)
-        if receipt["joint_sidecar"]:
-            connection.motion_board().run(["capture-stop", receipt["session"]], checked=False)
+        result, _, joint = stop_teaching_boards(connection, receipt, discard=discard)
+    if discard and result["status"] != "discarded":
+        raise RuntimeError(result.get("error", "大脑板未丢弃本次录制"))
+    if joint is not None and joint["status"] != ("discarded" if discard else "captured"):
+        raise RuntimeError(joint.get("error", "运控板未结束本次录制"))
     ACTIVE.unlink(missing_ok=True)
+    return {"status": "discarded"} if discard else result
 
 
 def backup_factory_map():
@@ -611,17 +725,61 @@ def learning_operation_timeout():
     return 2 * max(timeout, 600) + 300 if timeout is not None else None
 
 
-def relearn_teaching(cue, run_id):
+def _start_learning_dialogue(launch):
     from t1_dialogue_relay import relay_request
+
+    run_id = launch["run_id"]
     folder = ROOT / "runs" / f"dialogue_{run_id}"
     folder.mkdir(exist_ok=True)
-    result = relay_request(folder, run_id,
-        {"action": "start", "launch": {"run_id": run_id, "operation": "relearn", "cue": cue}},
-        ROOT / "tools/t1_dialogue_remote.py")
+    result = relay_request(folder, run_id, {"action": "start", "launch": launch}, ROOT / "tools/t1_dialogue_remote.py")
     if result["status"] in ("launched", "attached"):
-        save(ACTIVE.with_name("pending-codex.json"), {"run_id": run_id, "operation": "learning", "cue": cue})
+        save(ACTIVE.with_name("pending-codex.json"), {"run_id": run_id, "operation": "learning", "cue": launch["cue"]})
         result.update(status="awaiting_codex", run_id=run_id, windows_run=str(folder))
     return result
+
+
+def relearn_teaching(cue, run_id, *, source_session_id=None, notes=None, discard_version=None):
+    from lumina.t1_teaching_capture import SESSION_ID
+
+    launch = {"run_id": run_id, "operation": "relearn", "cue": cue}
+    if source_session_id is not None:
+        if not SESSION_ID.fullmatch(source_session_id):
+            raise ValueError("无效的原示教会话编号")
+        launch["source_session_id"] = source_session_id
+    if notes is not None:
+        launch["notes"] = notes
+    if discard_version is not None:
+        if discard_version < 1 or source_session_id is None:
+            raise ValueError("清除旧版并重学需要正整数版本号和明确的原示教会话")
+        launch["discard_version"] = discard_version
+    return _start_learning_dialogue(launch)
+
+
+def retry_teaching(failed_run_id, new_run_id):
+    from lumina.t1_teaching_capture import SESSION_ID
+
+    if (failed_run_id == new_run_id or not SESSION_ID.fullmatch(failed_run_id)
+            or not SESSION_ID.fullmatch(new_run_id)):
+        raise ValueError("学习重试需要新的有效运行编号")
+    folder = ROOT / "runs" / f"dialogue_{failed_run_id}"
+    try:
+        terminal = json.loads((folder / "terminal.json").read_bytes())
+        request = json.loads((folder / "request.json").read_bytes())
+    except FileNotFoundError:
+        raise ValueError("找不到上次学习的请求和终态") from None
+    if (not isinstance(terminal, dict) or not isinstance(request, dict)
+            or terminal.get("status") not in ("failed", "blocked", "cancelled") or
+            request.get("operation") != "learn-session" or request.get("run_id") != failed_run_id):
+        raise ValueError("只能重试已结束且未学成的首次学习")
+    source = request.get("source_session_id", failed_run_id)
+    cue, notes, external = request.get("cue"), request.get("notes", ""), request.get("external")
+    if (not isinstance(source, str) or not SESSION_ID.fullmatch(source) or source == new_run_id
+            or not isinstance(cue, str) or not cue.strip() or not isinstance(notes, str)
+            or (external is not None and not isinstance(external, str))):
+        raise ValueError("上次学习输入无效")
+    launch = {"run_id": new_run_id, "operation": "learn-session", "source_session_id": source,
+              "cue": cue, "notes": notes, "external": external, "retry_of": failed_run_id}
+    return _start_learning_dialogue(launch)
 
 
 def read_run_events(sftp, run, offset, on_event):
@@ -701,7 +859,9 @@ def follow_teaching_run(session_id, on_event=None):
 def resume_teaching_run(on_event=None):
     pending = ACTIVE.with_name("pending-codex.json")
     if pending.is_file():
-        return {**json.loads(pending.read_bytes()), "status": "awaiting_codex"}
+        record = json.loads(pending.read_bytes())
+        folder = ROOT / "runs" / f"dialogue_{record['run_id']}"
+        return {**record, "status": "awaiting_codex", "windows_run": str(folder)}
     session = json.loads(ACTIVE_RUN.read_bytes())["session"]
     try:
         result = follow_teaching_run(session, on_event)
@@ -730,13 +890,17 @@ def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=N
 
 def cancel_teaching(session_id):
     from lumina.t1_teaching_capture import SESSION_ID
+    from t1_dialogue_relay import relay_request, saved_terminal
 
     if not SESSION_ID.fullmatch(session_id):
         raise ValueError("无效的运行编号")
     folder = ROOT / "runs" / f"dialogue_{session_id}"
+    command = {"action": "stop"}
     if (folder / "request.json").is_file():
-        from t1_dialogue_relay import relay_request
-        return relay_request(folder, session_id, {"action": "stop"}, ROOT / "tools/t1_dialogue_remote.py")
+        return relay_request(folder, session_id, command, ROOT / "tools/t1_dialogue_remote.py")
+    terminal = saved_terminal(folder, command)
+    if terminal is not None:
+        return terminal
     with TeachingConnection(publish=False) as connection:
         brain = connection.brain
         runs = remote_path(brain.base, "runs")
@@ -748,7 +912,7 @@ def cancel_teaching(session_id):
 
 def add_keepout_to_t1_profile(original):
     import yaml
-    from lumina.t1_map_board import FACTORY_KEEPOUT_TOPIC, LIVE_KEEPOUT_TOPIC
+    from lumina.t1_map_board import FACTORY_KEEPOUT_TOPIC
 
     text = original.decode("utf-8")
     expected = yaml.safe_load(text)
@@ -760,39 +924,81 @@ def add_keepout_to_t1_profile(original):
         **plugin, "filter_info_topic": "/lumina/dynamic_keepout/info"}}
     candidate = {"filters": ["factory_keepout", "lumina_keepout"],
                  "factory_keepout": {**plugin, "keepout_zones_topic": FACTORY_KEEPOUT_TOPIC},
-                 "lumina_keepout": {**plugin, "keepout_zones_topic": LIVE_KEEPOUT_TOPIC,
+                 "lumina_keepout": {**plugin, "keepout_zones_topic": "/lumina/dynamic_keepout/zones",
                                     "use_zones_from_file": False, "inflation_radius": 0.0}}
-    # Both instances need the base-class parameter even though T1 subscribes to zone paths.
-    updates = {"filters": candidate["filters"],
+    point_filter = {"filters": candidate["filters"],
                "factory_keepout": {**candidate["factory_keepout"], "filter_info_topic": "/costmap_filter_info"},
                "lumina_keepout": {**candidate["lumina_keepout"], "filter_info_topic": "/lumina/dynamic_keepout/info"}}
+    updates = {**point_filter, "lumina_keepout": {"plugin": "lumina::DynamicKeepout", "enabled": True}}
     for scope in ("local_costmap", "global_costmap"):
         parameters = expected[scope][scope]["ros__parameters"]
-        if parameters.get("global_frame") != "map" or "obstacle_layer" not in parameters.get("plugins", ()):
+        plugins = parameters.get('plugins', ())
+        if parameters.get("global_frame") != "map" or "obstacle_layer" not in plugins:
             raise ValueError(f"原厂配置的地图或障碍层与已核对的 T1 接口不一致：{scope}")
-        if all(parameters.get(name) == value for name, value in updates.items()):
-            continue
         node = document
         for component in (scope, scope, "ros__parameters"):
             node = next(value for key, value in node.value if key.value == component)
+        patch = updates
+        if scope == 'global_costmap' and 'static_layer' in plugins:
+            patch = {**updates, 'lumina_static_clear': {'plugin': 'lumina::StaticClear', 'enabled': True}}
+            static = plugins.index('static_layer')
+            if not ('inflation_layer' in plugins and static < plugins.index('obstacle_layer') < plugins.index('inflation_layer')):
+                raise ValueError('原厂静态、实时障碍与膨胀层的顺序不符')
+            if 'lumina_static_clear' not in plugins:
+                mark = next(value for key, value in node.value if key.value == 'plugins')
+                start_mark, end_mark = mark.start_mark, mark.end_mark
+                if start_mark.line != end_mark.line:
+                    raise ValueError('原厂规划层列表格式与已核对的 T1 配置不符')
+                plugins.insert(static+1, 'lumina_static_clear')
+                rendered = yaml.safe_dump(plugins, default_flow_style=True, width=1024).strip()
+                line = lines[start_mark.line]
+                lines[start_mark.line] = line[:start_mark.column] + rendered + line[end_mark.column:]
+            elif plugins.index('lumina_static_clear') != static+1:
+                raise ValueError('静态空地修正必须在原厂静态层之后')
+        if all(parameters.get(name) == value for name, value in patch.items()):
+            continue
         first_key = node.value[0][0].start_mark
         start, end = first_key.line, first_key.line
         indent = " " * first_key.column
-        if any(name in parameters for name in updates):
-            previous = candidate if "factory_keepout" in parameters else legacy
+        if any(name in parameters for name in patch):
+            previous = next((known for known in (updates, point_filter, candidate, legacy)
+                             if all(parameters.get(k) == v for k, v in known.items())), {})
             old_lines = [indent + item for item in yaml.safe_dump(previous, sort_keys=False).splitlines()]
             end += len(old_lines)
-            if (any(parameters.get(k) != v for k, v in previous.items())
-                    or [line.rstrip("\r\n") for line in lines[start:end]] != old_lines):
+            if not previous or [line.rstrip("\r\n") for line in lines[start:end]] != old_lines:
                 raise ValueError(f"原厂配置已有其他禁行设置：{scope}")
-        parameters.update(updates)
-        edits.append((start, end, [indent + item + "\n" for item in yaml.safe_dump(updates, sort_keys=False).splitlines()]))
+        parameters.update(patch)
+        edits.append((start, end, [indent + item + "\n" for item in yaml.safe_dump(patch, sort_keys=False).splitlines()]))
     for start, end, block in sorted(edits, reverse=True):
         lines[start:end] = block
     updated = "".join(lines)
     if yaml.safe_load(updated) != expected:
         raise ValueError("原厂导航配置中存在不相关的修改，未写入")
     return updated.encode("utf-8")
+
+
+def factory_nav2_sdk_packages():
+    packages = (
+        ("google-glog", "libgoogle-glog-dev_0.5.0+really0.4.0-2_arm64.deb",
+         "0404ed13bda10be1350ed3497ec3e4b19edc45e4d5ed609f2ee2fdf0861d271e"),
+        ("gflags", "libgflags-dev_2.2.2-2_arm64.deb",
+         "69ddfc2dfecc6fe318da420e887154a37f50999823cd0c10997bdc0b6152dd95"),
+    )
+    cache = ROOT / "runs/cache/factory-nav2-sdk"
+    cache.mkdir(parents=True, exist_ok=True)
+    for folder, name, expected in packages:
+        path = cache / name
+        body = path.read_bytes() if path.is_file() else b""
+        if hashlib.sha256(body).hexdigest() != expected:
+            url = f"https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/{folder}/{name}"
+            with urlopen(url, timeout=15) as response:
+                body = response.read(1024 * 1024)
+            if hashlib.sha256(body).hexdigest() != expected:
+                raise ValueError(f"板端编译依赖的校验值不符：{name}")
+            staged = cache / (name + "." + uuid4().hex)
+            staged.write_bytes(body)
+            staged.replace(path)
+        yield name, body
 
 
 def configure_factory_keepout(board):
@@ -823,8 +1029,59 @@ def configure_factory_keepout(board):
             except FileNotFoundError:
                 pass
 
+    package = "/robot/software/algorithm/nav2_costmap_2d"
+    source = remote_path(board.release, "src/native/t1_costmap")
+    build = remote_path(board.base, "factory-nav2-build-" + posixpath.basename(board.release))
+    sdk = remote_path(board.base, "factory-nav2-sdk")
+    directory(sftp, sdk)
+    extract = []
+    for name, body in factory_nav2_sdk_packages():
+        target = remote_path(sdk, name)
+        install_release_file(sftp, target, body)
+        extract.append(["dpkg-deb", "--extract", target, sdk])
+    env = "\n".join("source " + shlex.quote(path) + " >/dev/null" for path in SETUP_FILES)
+    factory_libs = ("nav2_costmap_2d", "nav2_util", "algorithm_common", "aimdk_msgs", "nav2_msgs", "nav_2d_msgs")
+    lib_path = ":".join(f"/robot/software/algorithm/{name}/lib" for name in factory_libs)
+    env += f"\nexport LD_LIBRARY_PATH={shlex.quote(lib_path)}\"${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}\""
+    configure = ["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
+                 f"-DLUMINA_SDK_INCLUDE={sdk}/usr/include"]
+    output = remote_path(build, "liblumina_t1_costmap.so")
+    steps = (*extract, configure, ["cmake", "--build", build, "--parallel", "2"], ["ldd", output])
+    shell = "set -e\n" + env + "\n" + "\n".join(map(shlex.join, steps))
+    built = execute_capture(board.client, "bash --noprofile --norc -c " + shlex.quote(shell), timeout=90)
+    if (built["exit_code"] != 0 or f"=> {package}/lib/libnav2_costmap_2d_core.so" not in built["stdout"]
+            or "=> not found" in built["stdout"]):
+        raise RuntimeError("板端栅格插件编译或链接核对失败：" + (built["stdout"] + built["stderr"])[-4000:])
+    with sftp.open(output, "rb") as compiled:
+        binary = compiled.read(8 * 1024 * 1024 + 1)
+    if not binary.startswith(b"\x7fELF") or len(binary) > 8 * 1024 * 1024:
+        raise ValueError("板端栅格插件库格式无效")
+    library = "lumina_t1_costmap_" + hashlib.sha256(binary).hexdigest()[:16]
+    install_release_file(sftp, remote_path(package, "lib", "lib" + library + ".so"), binary)
+    manifest = f"share/nav2_costmap_2d/{library}.xml"
+    xml = (f'<library path="{library}">\n'
+           '  <class type="lumina::DynamicKeepout" base_class_type="nav2_costmap_2d::Layer"/>\n'
+           '  <class type="lumina::StaticClear" base_class_type="nav2_costmap_2d::Layer"/>\n'
+           '</library>\n').encode("utf-8")
+    install_release_file(sftp, remote_path(package, manifest), xml)
+    index = remote_path(package, "share/ament_index/resource_index/nav2_costmap_2d__pluginlib__plugin/nav2_costmap_2d")
+    with sftp.open(index, "rb") as registered:
+        content = registered.read()
+    index_mode = stat.S_IMODE(sftp.lstat(index).st_mode)
+    original_entries = [line for line in content.splitlines()
+                        if not line.startswith(b"share/nav2_costmap_2d/lumina_t1_costmap_")]
+    updated_index = b"\n".join((*original_entries, manifest.encode())) + b"\n"
+    if updated_index != content:
+        install_release_file(sftp, remote_path(backup_root, "nav2_costmap_2d-plugins." +
+                                                   hashlib.sha256(content).hexdigest()), content)
+        install(index, updated_index, index_mode)
     installed = []
     try:
+        smoke = ("set -e\n" + env + "\nexport AMENT_PREFIX_PATH=" + shlex.quote(package) +
+                 '"${AMENT_PREFIX_PATH:+:$AMENT_PREFIX_PATH}"\n' + shlex.quote(remote_path(build, "check_lumina_plugin")))
+        loaded = execute_capture(board.client, "bash --noprofile --norc -c " + shlex.quote(smoke), timeout=15)
+        if loaded["exit_code"] != 0:
+            raise RuntimeError("原厂插件加载预检未通过：" + (loaded["stdout"] + loaded["stderr"])[-3000:])
         for path, (original, updated, mode) in profiles.items():
             record = {"path": path, "sha256": hashlib.sha256(updated).hexdigest(), "changed": updated != original}
             if updated != original:
@@ -841,22 +1098,109 @@ def configure_factory_keepout(board):
         for path in reversed(installed):
             original, _, mode = profiles[path]
             install(path, original, mode)
+        if updated_index != content:
+            install(index, content, index_mode)
         raise
     return records
+
+
+def configure_upper_peer(brain, motion):
+    """Install an internal SSH-only endpoint without handing a board the user's SSH password."""
+    brain_host, motion_host = "10.1.1.101", "10.1.1.100"  # Verified robot-internal interface.
+    tag = b"lumina-brain-upper-peer"
+    unit = "lumina-upper-peer.service"
+
+    def shell(board, script):
+        result = execute_capture(board.client, "bash --noprofile --norc -c " + shlex.quote(script), timeout=25)
+        if result["exit_code"]:
+            raise RuntimeError(result["stderr"].strip() or "板间上肢入口安装失败")
+
+    def read(board, path):
+        try:
+            with board.sftp.open(path, "rb") as file:
+                return file.read()
+        except FileNotFoundError:
+            return b""
+
+    def put(board, path, body, mode=0o600):
+        if read(board, path) == body:
+            return False
+        temporary = f"{path}.{uuid4().hex}.partial"
+        try:
+            with board.sftp.open(temporary, "wxb") as file:
+                file.write(body)
+            board.sftp.chmod(temporary, mode)
+            board.sftp.posix_rename(temporary, path)
+        finally:
+            try:
+                board.sftp.remove(temporary)
+            except FileNotFoundError:
+                pass
+        return True
+
+    private_key = shlex.quote(remote_path(brain.base, "upper-peer-key"))
+    shell(brain, f"umask 077; test -s {private_key} || ssh-keygen -q -t ed25519 -N '' "
+                 f"-C {tag.decode()} -f {private_key}")
+    public_key = read(brain, remote_path(brain.base, "upper-peer-key.pub")).strip()
+    if not public_key.startswith(b"ssh-ed25519 ") or not public_key.endswith(b" " + tag):
+        raise RuntimeError("大脑板板间公钥格式错误")
+    transport = motion.client.get_transport()
+    host_key = transport.get_remote_server_key()
+    put(brain, remote_path(brain.base, "upper-peer-known-hosts"),
+        f"{motion_host} {host_key.get_name()} {host_key.get_base64()}\n".encode())
+    put(brain, remote_path(brain.base, "upper-peer-client.json"),
+        json.dumps({"target": f"{transport.get_username()}@{motion_host}"}).encode())
+
+    home = motion.sftp.normalize(".")
+    ssh_dir = remote_path(home, ".ssh")
+    unit_dir = remote_path(home, ".config", "systemd", "user")
+    shell(motion, "umask 077; mkdir -p " + shlex.join([ssh_dir, unit_dir, remote_path(motion.base, "runs")]))
+    gateway = remote_path(motion.base, "upper-peer-gate.sh")
+    launcher = remote_path(motion.base, "upper-peer-server.sh")
+    gate = shlex.join(["python3", remote_path(motion.release, "tools", "t1_upper_peer_gate.py"),
+                       remote_path(motion.base, "upper-peer.sock")])
+    put(motion, gateway, ("#!/bin/bash\nexec " + gate + "\n").encode(), 0o700)
+    changed = put(motion, launcher,
+                  ("#!/bin/bash\nexec " + motion.command(["upper-peer-server"]) + "\n").encode(), 0o700)
+    changed |= put(motion, remote_path(unit_dir, unit),
+                   ("[Unit]\nDescription=Lumina upper control peer\n"
+                    "[Service]\nType=notify\nUMask=0077\nRestart=on-failure\n"
+                    f"ExecStart=/bin/bash {json.dumps(launcher)}\n"
+                    "[Install]\nWantedBy=default.target\n").encode())
+    authorized_path = remote_path(ssh_dir, "authorized_keys")
+    preserved = [line for line in read(motion, authorized_path).splitlines() if not line.endswith(b" " + tag)]
+    authorized = (f'restrict,from="{brain_host}",command="/bin/bash {gateway}" '.encode() + public_key)
+    put(motion, authorized_path, b"\n".join([*preserved, authorized]) + b"\n")
+
+    lock = shlex.quote(remote_path(motion.base, "runs", ".motion.lock"))
+    if changed:
+        shell(motion, f"flock -n {lock} bash -c " + shlex.quote(
+            f"set -e; systemctl --user daemon-reload; systemctl --user enable {unit}; systemctl --user restart {unit}"))
+    else:
+        shell(motion, f"systemctl --user enable --now {unit}")
+    receipt = brain.run(["upper-peer-probe"], timeout=20)
+    if receipt != {"status": "ready", "motion_commands_sent": False}:
+        raise RuntimeError("新板间上肢入口未通过只读握手")
+    return receipt
 
 
 def deploy_direct_control(*, dynamic_keepout=False):
     with TeachingConnection() as connection:
         receipts = {}
-        for role, board in (("brain", connection.brain), ("motion_control", connection.motion_board())):
+        motion = connection.motion_board()
+        for role, board in (("brain", connection.brain), ("motion_control", motion)):
             check = board.run(["control-check"])
             if check.get("status") != "ready" or check.get("motion_commands_sent") is not False:
                 raise RuntimeError(f"{role} 的板端控制入口未通过导入检查")
             receipts[role] = {"release": posixpath.basename(board.release), "check": check}
+        if receipts['brain']['release'] != receipts['motion_control']['release']:
+            raise RuntimeError('两块板的发布版本不一致')
+        upper_peer = configure_upper_peer(connection.brain, motion)
         keepout = configure_factory_keepout(connection.brain) if dynamic_keepout else None
-    result = {"status": "deployed", "boards": receipts}
+    result = {"status": "deployed", "boards": receipts, "upper_peer": upper_peer}
     if keepout is not None:
         result["factory_keepout_profiles"] = keepout
+        result["factory_keepout_runtime_verified"] = False
     return result
 
 

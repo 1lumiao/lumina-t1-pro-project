@@ -43,20 +43,69 @@ def status(path):
     return result
 
 
-def stop_capture(path, timeout=180):
+def learning_lock_path(recording):
+    return recording.parent / ('.learn-' + recording.name + '.lock')
+
+
+def capture_ready_for_learning(receipt):
+    state = receipt["status"]
+    stopped_ns = receipt.get("stopped_ns")
+    raw_stopped = type(stopped_ns) is int and stopped_ns > 0
+    return state == "captured" or (raw_stopped and (
+        state == "finalizing" or (state == "blocked" and receipt.get("replay_status") in ("encoding", "failed"))))
+
+
+def stop_capture(path, timeout=180, *, wait_for_video=True, on_request=None):
     if not path.is_dir():
         raise ValueError("找不到这次示教会话")
+    marker = path / "stop"
     try:
-        (path / "stop").touch(exist_ok=False)
+        marker.touch(exist_ok=False)
     except FileExistsError:
         pass
+    if on_request is not None:
+        on_request(marker.stat().st_mtime_ns)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = status(path)
-        if result["status"] not in ("starting", "recording", "finalizing"):
+        if result["status"] not in ("starting", "recording") and (
+                not wait_for_video or result["status"] != "finalizing"):
             return result
         time.sleep(0.15)
     raise RuntimeError("等待板端完成记录超时，可以再次查询这次会话")
+
+
+def discard_capture(path):
+    import fcntl
+
+    if not SESSION_ID.fullmatch(path.name) or path.resolve() != path.parent.resolve() / path.name or path.is_symlink():
+        raise ValueError("无效的示教录制目录")
+    if not path.is_dir():
+        return {"status": "discarded"}
+    with learning_lock_path(path).open("a") as learning:
+        try:
+            fcntl.flock(learning, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("这条录制正在学习") from None
+        if any((path / name).exists() for name in ("task.zip", "proposal.json")):
+            raise ValueError("这条录制已学习，不能从录制界面丢弃")
+        (path / "discard").touch()
+        stop_capture(path, timeout=25)
+        worker_lock = path / ".capture-worker.lock"
+        if not worker_lock.exists():
+            worker_lock = path.parent / ".motion.lock"
+        with worker_lock.open("a") as lock:
+            deadline = time.monotonic() + 1
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("录制进程还没退出，可再次丢弃") from None
+                    time.sleep(.05)
+            shutil.rmtree(path)
+        return {"status": "discarded"}
 
 
 def mark_capture(path):
@@ -94,9 +143,15 @@ def start_capture(workspace, session_id, script, *, joint_only=False, site_map=N
         command = [sys.executable, str(script), "--workdir", str(workspace), "capture-worker", session_id]
         if joint_only:
             command.append("--joint-only")
-        with (path / "capture-worker.log").open("xb") as log:
-            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+        try:
+            with (path / "capture-worker.log").open("xb") as log:
+                subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
+        except OSError as error:
+            pending = path / ".capture-status.tmp"
+            write_json(pending, {"status": "blocked", "updated_ns": time.time_ns(), "error": str(error)})
+            pending.replace(path / "capture-status.json")
+            raise
     elif (json.loads(binding.read_bytes()) if binding.is_file() else None) != site_map:
         raise ValueError("本次示教已绑定另一地图版本")
     deadline = time.monotonic() + 240
@@ -189,6 +244,14 @@ def joint_sample(payload, received_ns, source):
 
 
 def capture(path, joint_only):
+    import fcntl
+
+    with (path / '.capture-worker.lock').open('a') as worker_lock:
+        fcntl.flock(worker_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _record_capture(path, joint_only)
+
+
+def _record_capture(path, joint_only):
     import fcntl
 
     counts = dict.fromkeys(("rgbd", "joint", "mc", "odom", "asr", "mapping", "map_pose"), 0)
@@ -395,26 +458,21 @@ def capture(path, joint_only):
                         np.savez_compressed(path / "rgbd" / f"{name}.npz", depth_m=depth)
                         append("rgbd", {"source_ns": stamp, "received_ns": received, "source": f"{IMAGE}+{CLOUD}",
                                         "frame": profile["frame"], "file_id": name})
+                was_ready = ready
                 if joint_only:
                     ready = counts["joint"] > 0
                 else:
                     ready = counts["rgbd"] > 0 and counts["mc"] > 0 and video.count > 0 and (counts["joint"] > 0 or now - began >= 4)
                     ready = ready and (not observer or counts["map_pose"] > 0)
-                if now >= next_status:
+                if ready != was_ready or now >= next_status:
                     report("recording" if ready else "starting", **({"map_tracking": tracking} if observer else {}))
                     next_status = now + .5
                 if not ready and now - began > 17:
                     raise RuntimeError("原厂采集未就绪，收到的流：" + json.dumps(counts, ensure_ascii=False))
-        if not ready:
+        if not ready and not (path / 'discard').exists():
             raise RuntimeError("示教在必需采集流就绪前结束")
-        stop = path / "stop"
         if video:
-            report('finalizing')
             video.close()
-            marked = path / 'teaching-start'
-            video.encode(marked.stat().st_mtime_ns if marked.exists() else started,
-                         stop.stat().st_mtime_ns, heartbeat=lambda: report('finalizing'))
-        report("captured", stop_reason="requested", stopped_ns=stop.stat().st_mtime_ns)
     except Exception as error:
         report("blocked", error=str(error))
         raise
@@ -429,3 +487,25 @@ def capture(path, joint_only):
             rclpy.shutdown()
         if lock:
             lock.close()
+
+    discard = path / 'discard'
+    stop = path / 'stop'
+    stopped_ns = None
+    try:
+        stopped_ns = stop.stat().st_mtime_ns
+
+        def finalizing():
+            report('finalizing', stop_reason='requested', stopped_ns=stopped_ns, replay_status='encoding')
+
+        if video and not discard.exists():
+            finalizing()
+            marked = path / 'teaching-start'
+            video.encode(marked.stat().st_mtime_ns if marked.exists() else started,
+                         stopped_ns, heartbeat=finalizing, cancelled=discard.exists)
+        report('discarded' if discard.exists() else 'captured', stop_reason='requested', stopped_ns=stopped_ns)
+    except Exception as error:
+        if stopped_ns is not None and video and not discard.exists():
+            report('blocked', error=str(error), stopped_ns=stopped_ns, replay_status='failed')
+        else:
+            report('blocked', error=str(error))
+        raise

@@ -1,0 +1,3 @@
+<library path="lumina_t1_footprint_critic">
+  <class type="lumina::SweptFootprintCritic" base_class_type="dwb_core::TrajectoryCritic"/>
+</library>

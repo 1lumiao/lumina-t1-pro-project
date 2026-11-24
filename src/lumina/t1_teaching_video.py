@@ -3,7 +3,6 @@ import json
 import queue
 import subprocess
 import threading
-import time
 from pathlib import Path
 
 from PIL import Image
@@ -75,7 +74,7 @@ class TeachingVideo:
         if self.error:
             raise RuntimeError('连续视频记录失败：' + self.error)
 
-    def encode(self, start_ns, end_ns, heartbeat=lambda: None):
+    def encode(self, start_ns, end_ns, heartbeat=lambda: None, *, cancelled=lambda: False):
         rows = [json.loads(line) for line in (self.run / 'video-frames.jsonl').read_text().splitlines()]
         rows = [row for row in rows if start_ns <= row['source_ns'] <= end_ns]
         if len(rows) < 2:
@@ -89,18 +88,27 @@ class TeachingVideo:
                 out.write(f'duration {duration:.9f}\n')
             out.write(f"file '{rows[-1]['file']}'\n")
         target = self.run / 'teaching-replay.mp4'
+        pending = target.with_name('.teaching-replay.partial.mp4')
         with (self.run / 'video-encode.log').open('wb') as log:
             process = subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-hide_banner', '-loglevel', 'error',
                 '-f', 'concat', '-safe', '1', '-i', listing.name, '-vsync', 'vfr', '-c:v', self.config['codec'],
                 '-preset', self.config['preset'], '-b:v', self.config['bitrate'], '-pix_fmt', 'yuv420p',
-                '-movflags', '+faststart', target.name], cwd=self.run, stdout=log, stderr=log)
+                '-movflags', '+faststart', pending.name], cwd=self.run, stdout=log, stderr=log)
             while process.poll() is None:
+                if cancelled():
+                    process.kill()
+                    process.wait()
+                    pending.unlink(missing_ok=True)
+                    return
                 heartbeat()
-                time.sleep(.25)
+                try:
+                    process.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    continue
         if process.returncode:
             raise RuntimeError('视频编码失败，请查看 video-encode.log；原始高清帧已保留')
         info = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-show_format',
-                                                   '-of', 'json', str(target)]))
+                                                   '-of', 'json', str(pending)]))
         stream = next(row for row in info['streams'] if row['codec_type'] == 'video')
         metadata = {**self.snapshot(), 'source': self.config['source'], 'file': target.name,
                     'width': stream['width'], 'height': stream['height'], 'codec': stream['codec_name'],
@@ -108,5 +116,9 @@ class TeachingVideo:
                     'duration_s': float(info['format']['duration']), 'start_ns': rows[0]['source_ns'],
                     'end_ns': rows[-1]['source_ns'], 'recorded_frames': len(rows),
                     'timing': 'source timestamps; no interpolated frames'}
-        write_json(self.run / 'teaching-replay.json', metadata)
+        metadata_path = self.run / 'teaching-replay.json'
+        pending_metadata = metadata_path.with_name('.teaching-replay.tmp')
+        write_json(pending_metadata, metadata)
+        pending.replace(target)
+        pending_metadata.replace(metadata_path)
         return metadata

@@ -1,7 +1,9 @@
 """T1 visual navigation through the factory MC and odometry feedback."""
+from collections import deque
+from contextlib import ExitStack
 import json
-import itertools
 import math
+from pathlib import Path
 import time
 import threading
 from uuid import uuid4
@@ -9,24 +11,26 @@ from zipfile import ZipFile
 
 import numpy as np
 
-from .board_agent import _read_member, _save_observation, decide_step
-from .t1_stage_execution import StageExecution
+from .board_agent import _read_member, decide_step, learned_action_context
 from .t1_rgbd import decode_image, decode_xyz, project_optical_depth
-from .t1_factory_tools import BMS, LIMITS, FactoryTools
+from .t1_action_session import UPPER_TOOLS
+from .t1_factory_tools import BMS, LIMITS, FactoryTools, validate_parameters
 from .t1_motion_modes import GAITS, WBC, CUSTOM_UPPER
 from .t1_native_navigation import FactoryNavigation, observation_navigation_context
 from .t1_navigation_options import NavigationHistory
 from .t1_execution_evidence import ExecutionEvidence, parking_result
 from .t1_teaching_capture import JOINT, cancellation_file
-from .teaching_session import write_json
+from .teaching_session import ARRIVAL_SKILL_TOOLS, write_json
 
 
 IMAGE = "/percep/stereo/right"
+HANDOFF_LEFT_IMAGE = '/percep/stereo/left'
 CLOUD = "/percep/cloud"
 STATE = "/aima/mc/common/state"
 VELOCITY = "/aima/mc/locomotion/velocity"
 READ_ONLY_SERVICES = frozenset(("GetMcAction", "ObstacleCheck"))
 OBSTACLE_CHECK_HEIGHT_M = 1.35
+TASK_EXECUTION_CONFIG = Path(__file__).resolve().parents[2] / 'configs/t1_task_execution.json'
 
 
 def wait_for_future(robot, future, timeout):
@@ -37,6 +41,17 @@ def wait_for_future(robot, future, timeout):
     else:
         import rclpy
         rclpy.spin_until_future_complete(robot.node, future, timeout_sec=timeout)
+
+
+def wait_for_navigation_body(robot, on_wait):
+    try:
+        state = robot.fresh(STATE, .35)
+    except RuntimeError as error:
+        on_wait(str(error))
+        robot.wait_until_still(factory_terminal=True, timeout=None)
+        return
+    if state.is_fallen or state.is_moving:
+        raise RuntimeError('原厂机身未停稳或姿态异常')
 
 
 class ObstacleCheckError(RuntimeError):
@@ -150,32 +165,53 @@ class Robot:
             raise RuntimeError(f"原厂反馈过期或缺失：{topic}")
         return message
 
-    def observe(self, path, *, after_ns=0):
+    def observe(self, path, *, after_ns=0, timeout=10.):
         if not self.rgbd_subscribed:
             from rclpy.qos import qos_profile_sensor_data
 
             self.subscribe(IMAGE, "sensor_msgs/msg/Image", qos_profile_sensor_data)
             self.subscribe(CLOUD, "sensor_msgs/msg/PointCloud2", qos_profile_sensor_data)
             self.rgbd_subscribed = True
-        until = time.monotonic() + 10
+        until = math.inf if timeout is None else time.monotonic() + timeout
         while time.monotonic() < until:
             if self.cancelled():
                 raise InterruptedError("运行已取消")
-            self.spin(0.08)
             try:
                 image, cloud = self.fresh(IMAGE), self.fresh(CLOUD)
             except RuntimeError:
-                continue
-            stamp = stamp_ns(image)
-            age = self.node.get_clock().now().nanoseconds - stamp
-            if stamp != stamp_ns(cloud) or stamp <= after_ns or not 0 <= age <= 1_000_000_000:
-                continue
-            rgb, depth = decode_pair(image, cloud, self.profile)
-            np.savez_compressed(path, rgb=rgb, depth_m=depth, capture_ns=stamp,
-                                intrinsics=np.asarray(self.profile['intrinsics']),
-                                optical_frame=self.profile['frame'])
-            return rgb
+                pass
+            else:
+                stamp = stamp_ns(image)
+                age = self.node.get_clock().now().nanoseconds - stamp
+                if stamp == stamp_ns(cloud) and stamp > after_ns and 0 <= age <= 1_000_000_000:
+                    rgb, depth = decode_pair(image, cloud, self.profile)
+                    np.savez_compressed(path, rgb=rgb, depth_m=depth, capture_ns=stamp,
+                                        intrinsics=np.asarray(self.profile['intrinsics']),
+                                        optical_frame=self.profile['frame'])
+                    return rgb
+            self.spin(.08)
         raise RuntimeError("等待原厂同帧 RGB-D 超时")
+
+    def handoff_camera(self, output, capture_ns):
+        from PIL import Image
+
+        try:
+            image = self.fresh(HANDOFF_LEFT_IMAGE)
+        except RuntimeError:
+            return None
+        # One frame period of the existing 10 Hz stereo stream; never wait for
+        # the optional viewpoint or use its pixels for the right-eye depth.
+        if (image.header.frame_id != 'head_stereo_left'
+                or abs(stamp_ns(image) - capture_ns) > 100_000_000):
+            return None
+        meta = {key: getattr(image, key) for key in ('height', 'width', 'step', 'encoding')}
+        try:
+            rgb = decode_image(bytes(image.data), meta, self.profile.get('channel_order'))
+        except ValueError:
+            return None
+        path = output / 'current-handoff-left.jpg'
+        Image.fromarray(rgb).save(path, quality=85)
+        return path
 
     def client(self, name):
         if name not in self.clients:
@@ -308,17 +344,22 @@ class Robot:
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"发速度前未等到有效的原厂运动反馈：{error}") from error
 
-    def wait_until_still(self, *, factory_terminal=False, confirm_cancel=False):
+    def wait_until_still(self, *, factory_terminal=False, confirm_cancel=False, timeout=10.):
         released = time.monotonic()
         reference = None
-        while time.monotonic() - released < 10:
+        while timeout is None or time.monotonic() - released < timeout:
             if self.cancelled() and not confirm_cancel:
                 raise InterruptedError("运行已取消")
-            self.spin(.02)
+            try:
+                self.spin(.02)
+            except (OSError, RuntimeError):
+                reference = None
+                time.sleep(.02)
+                continue
             try:
                 state = self.fresh(STATE, .35)
                 pose = self.pose()
-            except RuntimeError:
+            except (OSError, RuntimeError):
                 reference = None
                 continue
             if state.is_fallen:
@@ -468,19 +509,26 @@ class Robot:
                 self.input_source(False)
 
 
-def execute_task(package, intrinsics, run, model, execute, limit, *, native_waypoints=False, stage_model=None,
-                 navigation_mode=None, stage_check_enabled=True, goal_check_enabled=True):
+def execute_task(package, intrinsics, run, model, execute, limit, *, native_waypoints=False,
+                 navigation_mode=None, goal_check_enabled=True):
     import rclpy
 
     if limit is not None and limit < 1:
         raise ValueError("指定的决策数上限必须为正整数")
     profile = json.loads(intrinsics.read_bytes())
+    taught_area = None
     with ZipFile(package) as archive:
         data = json.loads(_read_member(archive, "task.json", 2 * 1024 * 1024))
         from .t1_color import normalize_recorded_task
         task = normalize_recorded_task(data['task'], data.get('source_session_id', data.get('session_id', '')),
                                        data.get('image_color_profile'))
-    site_bound = data.get('teaching_map', {}).get('source') == 'selected_site_map'
+        teaching_map = data.get('teaching_map', {})
+        site_bound = teaching_map.get('source') == 'selected_site_map'
+        if site_bound and teaching_map.get('layout') and 'map/teaching-map.png' in archive.namelist():
+            from .t1_map_stop_selection import recorded_stop_area
+
+            taught_area = recorded_stop_area(teaching_map['layout'],
+                                             _read_member(archive, 'map/teaching-map.png', 4 * 1024 * 1024))
     if navigation_mode is None:
         navigation_mode = 'mapped' if site_bound else 'scene'
     if navigation_mode not in ('scene', 'mapped'):
@@ -491,6 +539,7 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
 
     mapped_data=data.get('mapped_route') if navigation_mode == 'mapped' else None
     semantic_map_stops = bool(mapped_data and mapped_data.get('schema_version') == SEMANTIC_ROUTE_VERSION)
+    absolute_map_route = site_bound and semantic_map_stops and 'native_files' in mapped_data['map']
     write_json(run / 'navigation-mode.json', {'mode': navigation_mode,
         'map_loading_requested': navigation_mode == 'mapped',
         'adaptive_stops': site_bound, 'semantic_map_stops': semantic_map_stops,
@@ -502,13 +551,25 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     steps = task["steps"]
     if not steps:
         raise ValueError("任务没有步骤")
-    stages = StageExecution(package, run)
+    execution_setup = {}
+    if execute and mapped_data:
+        settings = json.loads(TASK_EXECUTION_CONFIG.read_bytes())
+        candidate = settings.get(data['session_id'], {})
+        map_identity = mapped_data['map']
+        if (candidate.get('version') == data['version'] and candidate.get('map_id') == map_identity['map_id']):
+            execution_setup = candidate
+        elif source := data.get('source_session_id'):
+            for candidate in settings.values():
+                if (candidate.get('source_session_id') == source and candidate.get('map_id') == map_identity['map_id']
+                        and candidate.get('map_version') == map_identity.get('version')):
+                    execution_setup = {'routes': candidate.get('routes', {})}
+                    break
+    handoff_steps = {i for i, definition in enumerate(steps, 1) if definition.get('operator_handoff_confirmation') is True}
+    if execution_setup.get('handoff_step'):
+        handoff_steps.add(execution_setup['handoff_step'])
     from .grounding import learned_grounding_keywords
     grounding_keywords = learned_grounding_keywords(task)
     write_json(run / 'grounding-keywords.json', grounding_keywords)
-    write_json(run / 'stage-assessment-mode.json', {'independent_model_check': stage_check_enabled,
-               'completion_source': 'stage_check' if stage_check_enabled else 'action_decision',
-               'independent_goal_check': goal_check_enabled})
     memory = ExecutionEvidence(run)
     from .t1_scene_memory import SceneMemory
     scene_memory = SceneMemory(run)
@@ -528,8 +589,16 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     previous_navigation = None
     last_observation_ns = 0
     navigation_history = NavigationHistory()
+    navigation_resources = ExitStack()
     result = {"status": "blocked", "step": step, "motion_commands_sent": False}
     choose_map_action = getattr(model, "choose_map_action", None)
+    choose_map_stop = getattr(model, 'choose_map_stop', None)
+    upper_io = getattr(model, 'upper_io', None) if execute else None
+    upper_peer = getattr(model, 'upper_peer', None) if execute else None
+    upper_used = False
+    upper_motion_frames = 0
+    pending_actions = deque()
+    approved_map_step = None
     if choose_map_action:
         result.update(decision_source="codex_dialogue", board_model_calls=0)
 
@@ -542,22 +611,29 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             result.update(stop_confirmed=True, stopped_ns=stopped_ns)
 
     try:
+        if upper_peer and any(definition.get('action_block') for definition in steps):
+            upper_peer.warmup()
         robot = Robot(node, profile, execute, cancellation_file(run).exists)
+        if handoff_steps:
+            from rclpy.qos import qos_profile_sensor_data
+
+            robot.subscribe(HANDOFF_LEFT_IMAGE, 'sensor_msgs/msg/Image', qos_profile_sensor_data, optional=True)
         if hasattr(model, "bind_robot"):
             model.bind_robot(robot)
         skills = FactoryTools(robot)
         if native_waypoints or mapped_data:
-            native_navigation = FactoryNavigation(robot)
+            native_navigation = (FactoryNavigation(robot, resources=navigation_resources) if mapped_data and execute
+                                 else FactoryNavigation(robot))
         if mapped_data:
             from .t1_map_navigation import MapNavigation
             map_progress=MapRouteProgress(mapped_data)
             if execute:
-                mapped_navigation=MapNavigation(native_navigation,mapped_data['map'])
-                robot.spin(.4)
-                prepared=mapped_navigation.prepare()
+                mapped_navigation=MapNavigation(native_navigation,mapped_data['map'],workspace=run.parent.parent)
+                prepared = mapped_navigation.prepare(absolute_goal=True) if absolute_map_route else mapped_navigation.prepare()
                 write_json(run/'map-localization.json',prepared)
                 print(json.dumps({'event':'map_localized',**prepared},ensure_ascii=False),flush=True)
-        robot.spin(.40)
+        else:
+            robot.spin(.40)
         inventory = {
             "services": dict(node.get_service_names_and_types()),
             "topics": dict(node.get_topic_names_and_types()),
@@ -569,157 +645,204 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
         else:
             inventory["actions"] = dict(get_action_names_and_types(node))
         write_json(run / "factory-interfaces.json", inventory)
-        for index in itertools.count(1) if limit is None else range(1, limit + 1):
+        index = decision_count = 0
+        while pending_actions or approved_map_step == step or limit is None or decision_count < limit:
+            index += 1
             evidence = run / f"decision-{index:03d}"
             evidence.mkdir()
-            stage_context = None
             origin = None
-            mapped_step = map_progress is not None and steps[step - 1]['kind'] == 'navigation'
-            after_ns = max(last_observation_ns, (previous_feedback or {}).get("observe_after_ns", 0))
-            if mapped_step:
-                goals = map_progress.goals(step)
-                if not goals:
-                    raise ValueError('本导航阶段缺少地图路线')
-                map_id = mapped_data['map']['map_id']
-                if not execute:
-                    preview = {'status': 'map_route_preview', 'map_id': map_id, 'stage_goals': goals,
-                               'adaptive_stops': site_bound,
-                               'motion_commands_sent': False}
-                    write_json(evidence / 'map-route-preview.json', preview)
-                    result.update(preview)
-                    break
-                if mapped_navigation.current_map() != map_id:
-                    raise LocalizationUnavailable('原厂当前地图已改变')
-                pose = mapped_navigation.wait_localized_pose(after_ns=after_ns)
-                capture_ns = pose['stamp_ns']
-                try:
-                    state = robot.fresh(STATE)
-                except RuntimeError:
-                    state = None
-                current = {'map_pose': pose}
-                if state is not None:
-                    current.update(moving=state.is_moving, fallen=state.is_fallen)
-                write_json(evidence / 'map-pose.json', {'map_id': map_id, 'version': mapped_data['map'].get('version'),
-                                                      'pose': pose})
-                memory.observe(step, capture_ns, current)
-                mapped_pose = [pose[k] for k in ('x', 'y', 'yaw')]
-                stage_context = map_progress.assess(step, steps[step - 1], capture_ns, mapped_pose, current)
-                write_json(evidence / 'stage-check.json', stage_context)
+            queued = bool(pending_actions)
+            if queued:
+                decision = pending_actions.popleft()
+                scene_memory.record_plan(decision, current)
             else:
-                if not camera_ready:
-                    ensure_camera(run, cancelled=robot.cancelled, allow_recovery=execute)
-                    camera_ready = True
-                observation = evidence / "rgbd.npz"
-                robot.observe(observation, after_ns=after_ns)
-                with np.load(observation, allow_pickle=False) as observed:
-                    capture_ns = int(observed["capture_ns"])
-                origin = native_navigation.capture_origin(capture_ns, wait_seconds=1.) if native_navigation else None
-                navigation_grid = native_navigation.decision_grid(capture_ns, origin) if native_navigation else None
-                try:
-                    state = robot.fresh(STATE)
-                except RuntimeError:
-                    state = None
-                current = {"form": state.form_state.current_form, "action": state.action_info.action_desc,
-                           "moving": state.is_moving, "fallen": state.is_fallen} if state else None
-                if current is not None:
-                    current['upper_control'] = skills.upper_status()
-                    if execute:
+                if approved_map_step != step:
+                    decision_count += 1
+                mapped_step = map_progress is not None and steps[step - 1]['kind'] == 'navigation'
+                after_ns = max(last_observation_ns, (previous_feedback or {}).get("observe_after_ns", 0))
+                if mapped_step:
+                    goals = map_progress.goals(step)
+                    if not goals:
+                        raise ValueError('本导航阶段缺少地图路线')
+                    map_id = mapped_data['map']['map_id']
+                    if not execute:
+                        preview = {'status': 'map_route_preview', 'map_id': map_id, 'stage_goals': goals,
+                                   'adaptive_stops': site_bound,
+                                   'motion_commands_sent': False}
+                        write_json(evidence / 'map-route-preview.json', preview)
+                        result.update(preview)
+                        break
+                    if site_bound and 'native_files' in mapped_data['map']:
+                        mapped_navigation.wait_for_navigation_data(mapped_navigation.require_bound_base)
+                    elif mapped_navigation.current_map() != map_id:
+                        raise LocalizationUnavailable('原厂当前地图已改变')
+                    if absolute_map_route:
+                        try:
+                            pose = mapped_navigation.localized_pose()
+                        except LocalizationUnavailable:
+                            pose = None
+                        if pose and pose['stamp_ns'] <= after_ns:
+                            pose = None
+                    else:
+                        pose = mapped_navigation.wait_localized_pose(after_ns=after_ns)
+                    capture_ns = pose['stamp_ns'] if pose else node.get_clock().now().nanoseconds
+                    try:
+                        state = robot.fresh(STATE)
+                    except RuntimeError:
+                        state = None
+                    current = {'map_pose': pose}
+                    if state is not None:
+                        current.update(moving=state.is_moving, fallen=state.is_fallen)
+                    write_json(evidence / 'map-pose.json', {'map_id': map_id, 'version': mapped_data['map'].get('version'),
+                                                          'pose': pose})
+                    memory.observe(step, capture_ns, current)
+                    mapped_pose = [pose[k] for k in ('x', 'y', 'yaw')] if pose else None
+                    stage_context = map_progress.assess(step, steps[step - 1], capture_ns, mapped_pose)
+                    write_json(evidence / 'stage-check.json', stage_context)
+                else:
+                    if not camera_ready:
+                        ensure_camera(run, cancelled=robot.cancelled, allow_recovery=execute)
+                        camera_ready = True
+                    observation = evidence / "rgbd.npz"
+                    if execute and (upper_used or skills.upper_status().get('holding')):
+                        robot.observe(observation, after_ns=after_ns, timeout=None)
+                    else:
+                        robot.observe(observation, after_ns=after_ns)
+                    with np.load(observation, allow_pickle=False) as observed:
+                        capture_ns = int(observed["capture_ns"])
+                    origin = native_navigation.capture_origin(capture_ns, wait_seconds=1.) if native_navigation else None
+                    navigation_grid = native_navigation.decision_grid(capture_ns, origin) if native_navigation else None
+                    try:
+                        state = robot.fresh(STATE)
+                    except RuntimeError:
+                        state = None
+                    current = {"form": state.form_state.current_form, "action": state.action_info.action_desc,
+                               "moving": state.is_moving, "fallen": state.is_fallen} if state else None
+                    if current is not None and execute:
                         try:
                             x, y, yaw = robot.pose()
                         except RuntimeError:
                             current["odometry"] = None
                         else:
                             current["odometry"] = {"x_m": x, "y_m": y, "yaw_rad": yaw}
-                    try:
-                        joints = robot.fresh(JOINT, .2).joints
-                    except RuntimeError:
-                        current["upper_joint_rad"] = None
-                        current['joint_feedback'] = None
-                    else:
-                        current["upper_joint_rad"] = {row.name: row.position for row in joints
-                                                      if row.name in LIMITS and math.isfinite(row.position)}
-                        current['joint_feedback'] = {
-                            row.name: {key: value if math.isfinite(value) else None
-                                       for key in ('position', 'velocity', 'effort')
-                                       if isinstance(value := getattr(row, key, None), (int, float))}
-                            for row in joints}
+                    if upper_io and (upper_used or steps[step - 1]['kind'] == 'operation'):
+                        if current is None:
+                            current = {}
+                        upper = upper_io('observe')
+                        joint = upper.get('joint_feedback') or {}
+                        current.update(upper_joint_rad=joint.get('positions_rad') if upper.get('upper_ready') else None,
+                                       joint_feedback=joint.get('joints'), upper_ready=upper.get('upper_ready', False),
+                                       upper_feedback_source=joint.get('source'),
+                                       upper_feedback_error=upper.get('joint_error') or upper.get('error'),
+                                       upper_control=upper.get('upper_hold'))
+                    elif current is not None:
+                        current['upper_control'] = skills.upper_status()
+                        current.update(upper_joint_rad=None, joint_feedback=None)
+                        try:
+                            joints = robot.fresh(JOINT, .2).joints
+                        except RuntimeError:
+                            pass
+                        else:
+                            current["upper_joint_rad"] = {row.name: row.position for row in joints
+                                                          if row.name in LIMITS and math.isfinite(row.position)}
+                            current['joint_feedback'] = {
+                                row.name: {key: value if math.isfinite(value) else None
+                                           for key in ('position', 'velocity', 'effort')
+                                           if isinstance(value := getattr(row, key, None), (int, float))}
+                                for row in joints}
+                    if current and current.get('joint_feedback'):
                         current['joint_feedback_units'] = {'position': 'rad', 'velocity': 'rad/s', 'effort': 'Nm joint feedback, not hand contact force'}
-                if native_waypoints and origin is not None:
-                    current = current or {}
-                    current["navigation_at_image"] = observation_navigation_context(origin, previous_navigation, step)
-                memory.observe(step, capture_ns, current, evidence / 'current-rgb.png')
-                scene_memory.begin(step, len(stages.route_confirmed) if stages.step == step else 0, steps[step - 1])
-                if stages.enabled and stage_check_enabled:
-                    _save_observation(observation, evidence)
-                    stage_context = stages.assess(step, evidence / 'current-rgb.png', current, previous_feedback,
-                                                 stage_model or model, evidence, capture_ns,
-                                                 execution_context=memory.context(step),
-                                                 scene_memory=scene_memory.context(current, capture_ns))
-                    changed = scene_memory.begin(step, stage_context['completed_route_items'], steps[step - 1])
-                    scene_memory.observe(evidence / 'current-rgb.png', capture_ns, current,
-                        {**stage_context, 'scene_anchor': None} if changed else stage_context)
-                    stage_context['scene_memory_summary'] = {
-                        'label': scene_memory.anchor['label'], 'association': scene_memory.association,
-                        'scope': list(scene_memory.scope)}
-            last_observation_ns = capture_ns
-            if stage_context is not None:
-                memory.confirm(step, stage_context)
-                memory.working_memory(steps, step)
-                print(json.dumps({'event': 'stage_check', 'step': step, **stage_context}, ensure_ascii=False), flush=True)
-                if robot.cancelled():
-                    raise InterruptedError('运行已取消')
-                if execute and stage_context['exit_confirmed']:
-                    result.update(status='stage_completed', step=step, decision_count=index)
-                    step += 1
-                    previous_feedback = None
-                    if step > len(steps):
-                        result['status'] = 'completed_by_stage_confirmation'
-                        result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
-                        break
-                    continue
-            elif stages.enabled:
-                stage_context = stages.decision_context(step, capture_ns)
-                stage_context['grounding_keywords'] = grounding_keywords['steps'][step - 1]['keywords']
-            if mapped_step:
-                anchor = map_progress.next(step)
-                if choose_map_action and not semantic_map_stops:
-                    choice = choose_map_action(current, steps[step - 1], anchor, previous_feedback, evidence)
-                    write_json(evidence / "map-dialogue-decision.json", choice)
-                    if choice["action"] == "stop":
-                        result.update(status="stopped_by_dialogue", reason=choice["reason"], step=step)
-                        confirm_stop()
-                        break
-                    if choice["action"] == "observe":
-                        continue
-                selected = None
-                if site_bound and anchor is not None:
-                    selection = {'map_id': map_id, 'version': mapped_data['map']['version'], 'taught_anchor': anchor,
-                                 'target': steps[step - 1]['target'], 'arrival_heading': steps[step - 1].get('arrival_heading')}
-                    try:
-                        selected = mapped_navigation.select_learned_stop(
-                            anchor, selection, preflight_nominal=not semantic_map_stops)
-                    finally:
-                        write_json(evidence / 'map-stop-selection.json', selection)
-                decision = map_progress.decision(step, steps[step - 1], data['session_id'], data['version'],
-                                                 selected_goal=selected)
-            else:
-                decision = decide_step(package, observation, step, evidence, model, current=current,
-                                   interfaces=inventory, feedback=previous_feedback, native_waypoints=native_waypoints,
-                                   navigation_grid=navigation_grid,
-                                   navigation_radius=native_navigation.decision_radius() if native_navigation else None,
-                                   navigation_history=navigation_history, stage_context=stage_context,
-                                   working_memory=memory.working_memory(steps, step),
-                                   scene_memory=scene_memory.context(current, capture_ns),
-                                   goal_check_enabled=goal_check_enabled, task_data=data)
-                if not stage_check_enabled:
+                    if native_waypoints and origin is not None:
+                        current = current or {}
+                        current["navigation_at_image"] = observation_navigation_context(origin, previous_navigation, step)
+                    memory.observe(step, capture_ns, current, evidence / 'current-rgb.png')
+                    scene_memory.begin(step, 0, steps[step - 1])
+                last_observation_ns = capture_ns
+                if mapped_step:
+                    memory.confirm(step, stage_context)
+                    memory.working_memory(steps, step)
+                    print(json.dumps({'event': 'stage_check', 'step': step, **stage_context}, ensure_ascii=False), flush=True)
+                    if robot.cancelled():
+                        raise InterruptedError('运行已取消')
+                    anchor = map_progress.next(step)
+
+                    def map_decision_step():
+                        following = steps[step] if step < len(steps) else None
+                        return {**steps[step - 1], 'task_context': {
+                            **learned_action_context(data, step), 'goal': task['goal'],
+                            'next_step': {key: following[key] for key in ('action', 'target', 'success_condition')}
+                            if following else None}}
+
+                    if choose_map_action and not semantic_map_stops and approved_map_step != step:
+                        choice = choose_map_action(current, map_decision_step(), anchor, previous_feedback, evidence)
+                        write_json(evidence / "map-dialogue-decision.json", choice)
+                        if choice["action"] == "stop":
+                            result.update(status="stopped_by_dialogue", reason=choice["reason"], step=step)
+                            confirm_stop()
+                            break
+                        if choice["action"] == "observe":
+                            continue
+                    selected = None
+                    if site_bound and anchor is not None:
+                        selection = {'map_id': map_id, 'version': mapped_data['map']['version'], 'taught_anchor': anchor,
+                                     'target': steps[step - 1]['target'], 'arrival_heading': steps[step - 1].get('arrival_heading')}
+
+                        def waiting_for_stop(reason):
+                            if selection.get('path_wait') != reason:
+                                selection['path_wait'] = reason
+                                write_json(evidence / 'map-stop-selection.json', selection)
+
+                        def choose_stop(candidates):
+                            write_json(evidence / 'map-stop-selection.json', selection)
+                            return choose_map_stop({**current, 'map_id': map_id, 'version': selection['version']},
+                                                   map_decision_step(), anchor, candidates, evidence)
+
+                        try:
+                            selected = mapped_navigation.wait_for_navigation_data(
+                                lambda: mapped_navigation.select_learned_stop(
+                                    anchor, selection, preflight_nominal=not semantic_map_stops,
+                                    taught_area=taught_area,
+                                    choose_stop=choose_stop if semantic_map_stops and choose_map_stop else None),
+                                waiting_for_stop)
+                            selection.pop('path_wait', None)
+                        finally:
+                            write_json(evidence / 'map-stop-selection.json', selection)
+                    decision = map_progress.decision(step, steps[step - 1], data['session_id'], data['version'],
+                                                     selected_goal=selected)
+                else:
+                    current_step = steps[step - 1]
+                    next_nav = step + int(current_step['kind'] == 'operation' and step < len(steps)
+                                          and steps[step]['kind'] == 'interaction')
+                    next_saved_route = (next_nav - step + 1 if map_progress and next_nav < len(steps)
+                                        and steps[next_nav]['kind'] == 'navigation'
+                                        and map_progress.goals(next_nav + 1) else 0)
+                    stage_context = {'assessment_mode': 'decision', 'stage_number': step, 'capture_ns': capture_ns,
+                                     'contract': current_step.get('stage', {}), 'stage_kind': current_step['kind'],
+                                     'remaining_route': current_step.get('route', []),
+                                     'grounding_keywords': grounding_keywords['steps'][step - 1]['keywords']}
+                    handoff_view = None
+                    if next_saved_route and (step in handoff_steps or step + 1 in handoff_steps):
+                        stage_context['operator_handoff_confirmation'] = True
+                        handoff_view = robot.handoff_camera(evidence, capture_ns)
+                    decision = decide_step(package, observation, step, evidence, model, current=current,
+                                       interfaces=inventory, feedback=previous_feedback, native_waypoints=native_waypoints,
+                                       navigation_grid=navigation_grid,
+                                       navigation_radius=native_navigation.decision_radius() if native_navigation else None,
+                                       navigation_history=navigation_history, stage_context=stage_context,
+                                       working_memory=memory.working_memory(steps, step),
+                                       scene_memory=scene_memory.context(current, capture_ns),
+                                       goal_check_enabled=goal_check_enabled, task_data=data,
+                                       next_saved_route=next_saved_route, handoff_view=handoff_view)
                     scene_memory.observe(evidence / 'current-rgb.png', capture_ns, current,
                                          decision.get('scene_observation') or {})
-                scene_memory.record_plan(decision, current)
+                    scene_memory.record_plan(decision, current)
+                pending_actions.extend(decision.get('followups', ()))
             decision["capture_ns"] = capture_ns
+            decision['step'] = step
             decision['action_id'] = memory.plan(step, decision, capture_ns)
             write_json(evidence / "decision.json", decision)
             print(json.dumps({"event": "decision", **decision}, ensure_ascii=False), flush=True)
-            result.update(decision, decision_count=index)
+            result.update(decision, decision_count=decision_count)
             if robot.cancelled():
                 raise InterruptedError("运行已取消")
             if not execute:
@@ -728,6 +851,7 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             action = decision["action_candidate"]
             binding = decision.get('navigation_binding')
             if binding and binding['status'] != 'ready':
+                pending_actions.clear()
                 previous_feedback = {'tool': action, 'verified': False, 'dispatched': False,
                     'failure_source': 'navigation_goal_check', 'navigation_binding': binding,
                     'reason': '拟议停靠的语义或几何条件未通过，需依据当前证据修正或重新观察'}
@@ -739,48 +863,53 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             if action == "wait":
                 memory.not_dispatched(decision['action_id'], 'observing_without_robot_command')
                 result["status"] = "waiting"
-                if "reobserve_after_s" in decision["parameters"]:
-                    end = time.monotonic() + decision["parameters"]["reobserve_after_s"]
+                interval = decision['parameters'].get('reobserve_after_s')
+                if interval is not None:
+                    end = time.monotonic() + interval
                     while time.monotonic() < end:
                         if robot.cancelled():
                             raise InterruptedError("运行已取消")
                         robot.spin(min(.2, end - time.monotonic()))
                     continue
+                if ((current or {}).get('upper_control') or {}).get('holding'):
+                    continue
                 break
             if action == "confirm_step":
-                if stage_context and stage_context.get('assessment_mode') == 'decision':
-                    memory.not_dispatched(decision['action_id'], 'step_confirmed_by_action_decision')
-                    confirmation = {'exit_confirmed': True, 'capture_ns': capture_ns,
-                                    'source': 'action_decision', 'reason': decision['reason'],
-                                    'decision_id': decision['action_id'],
-                                    'available_execution_ids': [row['id'] for row in memory.context(step)['executed']]}
-                    memory.confirm(step, confirmation)
-                    print(json.dumps({'event': 'step_completed', 'step': step, **confirmation}, ensure_ascii=False), flush=True)
-                    step += 1
-                    previous_feedback = None
-                    result.update(status='step_completed', step=step - 1)
-                    if step > len(steps):
-                        result['status'] = 'completed_by_decision_confirmation'
-                        result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
-                        break
-                    continue
-                memory.not_dispatched(decision['action_id'], 'awaiting_scene_confirmation')
-                if stage_context is not None:
-                    # Stage transitions belong to the independent evidence check above.
-                    result['status'] = 'awaiting_stage_confirmation'
-                    previous_feedback = {**(previous_feedback or {}),
-                        'stage_confirmation_pending': stage_context['reason']}
-                    continue
-                raise RuntimeError('缺少独立阶段核验，不能确认任务完成')
-            if action not in ("move_base", "navigate_to_stop"):
-                robot.observe(evidence / "pre-motion-rgbd.npz")
+                if upper_peer and decision.get('approve_next_route') and step in handoff_steps:
+                    hold = (upper_io('observe').get('upper_hold') or {})
+                    if hold.get('holding') is not True or hold.get('fault'):
+                        memory.not_dispatched(decision['action_id'], 'handoff_hold_unconfirmed')
+                        pending_actions.clear()
+                        message = '运控未确认持续持位，等待本步骤重新观察'
+                        print(json.dumps({'event': 'handoff_wait', 'step': step, 'detail': message},
+                                         ensure_ascii=False), flush=True)
+                        continue
+                memory.not_dispatched(decision['action_id'], 'step_confirmed_by_action_decision')
+                confirmation = {'exit_confirmed': True, 'capture_ns': capture_ns,
+                                'source': 'action_decision', 'reason': decision['reason'],
+                                'decision_id': decision['action_id'],
+                                'available_execution_ids': [row['id'] for row in memory.context(step)['executed']]}
+                if queued and previous_feedback is not None:
+                    confirmation['receipt_action_id'] = previous_feedback['action_id']
+                memory.confirm(step, confirmation)
+                print(json.dumps({'event': 'step_completed', 'step': step, **confirmation}, ensure_ascii=False), flush=True)
+                step += 1
+                if decision.get('approve_next_route'):
+                    approved_map_step = step
+                previous_feedback = None
+                result.update(status='step_completed', step=step - 1)
+                if step > len(steps):
+                    result['status'] = 'completed_by_decision_confirmation'
+                    result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
+                    break
+                continue
             action_id = decision['action_id']
             memory.start(action_id, node.get_clock().now().nanoseconds)
             try:
                 if action == "navigate_to_stop":
                     if goal := decision.get('mapped_goal'):
                         validate_pose = None
-                        if choose_map_action or semantic_map_stops:
+                        if not site_bound and (choose_map_action or semantic_map_stops):
                             from .t1_map_extension import PoseSample, same_pose_solution
 
                             reference = PoseSample(**pose)
@@ -792,23 +921,46 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                             native_navigation.wait_idle(require_odom=True)
 
                             def before_dispatch():
-                                mapped_navigation.require_clear_learned_stop(goal)
-                                mapped_navigation.wait_localized_pose()
-                                state = robot.fresh(STATE, .35)
-                                if state.is_fallen or state.is_moving:
-                                    raise RuntimeError('原厂机身未停稳或姿态异常')
+                                def waiting_for_body(reason):
+                                    print(json.dumps({'event': 'navigation_progress', 'step': step,
+                                                      'navigation_phase': 'waiting_for_body_state', 'path_wait': reason},
+                                                     ensure_ascii=False), flush=True)
 
-                            checks = {"before_dispatch": before_dispatch}
+                                wait_for_navigation_body(robot, waiting_for_body)
+
+                            navigation_progress = None
+
+                            def report_navigation_feedback(update):
+                                nonlocal navigation_progress
+                                latest = {key: update[key] for key in ('source', 'navigation_phase', 'path_wait',
+                                          'factory_state', 'factory_description', 'stop_confirmed') if key in update}
+                                lines = update.get('controller_result', {}).get('navigation_log', {}).get('lines', [])
+                                if lines:
+                                    latest['controller_log'] = lines[-1][:300]
+                                if latest != navigation_progress:
+                                    navigation_progress = latest
+                                    write_json(evidence / 'navigation-progress.json', update)
+                                    event = {'event': 'navigation_progress', 'step': step, **latest}
+                                    print(json.dumps(event, ensure_ascii=False), flush=True)
+
+                            feedback = mapped_navigation.navigate(goal, origin,
+                                before_dispatch=before_dispatch, learned_stop=True,
+                                on_feedback=report_navigation_feedback,
+                                **({'reference_path': execution_setup['routes'][goal['id']]}
+                                   if goal['id'] in execution_setup.get('routes', {}) else {}))
                         else:
-                            checks = {}
-                        if validate_pose:
-                            checks["validate_pose"] = validate_pose
-                        feedback = mapped_navigation.navigate(goal, origin, **checks)
+                            feedback = mapped_navigation.navigate(goal, origin, validate_pose=validate_pose)
                     else:
                         feedback = native_navigation.navigate(decision["parameters"], capture_ns, origin)
+                elif upper_io and action in UPPER_TOOLS:
+                    upper_used = True
+                    feedback = upper_io('dispatch', tool=action, parameters=decision['parameters'])
+                    upper_motion_frames = max(upper_motion_frames, feedback.get('motion_frames', 0))
                 else:
                     feedback = skills.dispatch(action, decision["parameters"])
             except LearnedStopOccupied as error:
+                pending_actions.clear()
+                approved_map_step = None
                 rejected_at = node.get_clock().now().nanoseconds
                 previous_feedback = {'tool': action, 'verified': False, 'dispatched': False, 'error': str(error),
                                      'observe_after_ns': rejected_at}
@@ -845,12 +997,19 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             memory.finish(action_id, feedback, ended_ns)
             memory.working_memory(steps, step)
             previous_feedback = feedback
+            if feedback.get('verified') is not True:
+                pending_actions.clear()
+            if action in UPPER_TOOLS:
+                result['feedback'] = feedback
             if action == "navigate_to_stop" and "goal_map" in feedback:
                 previous_navigation = {"step": step, "feedback": feedback}
                 navigation_history.record(step, decision, feedback)
                 write_json(run / "navigation-history.json", navigation_history.entries)
             write_json(evidence / "motion-feedback.json", feedback)
             print(json.dumps({"event": "motion_feedback", "step": step, **feedback}, ensure_ascii=False), flush=True)
+            if feedback.get('upper_execution_failed'):
+                result.update(status='blocked', feedback=feedback, error=feedback['error'])
+                break
             if choose_map_action and robot.cancelled():
                 result.update(status="cancelled", feedback=feedback, step=step)
                 if feedback.get("stop_confirmed") is True and feedback.get("stopped_ns"):
@@ -858,12 +1017,43 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                 else:
                     confirm_stop()
                 break
-            if decision.get('mapped_goal') and not mapped_goal_accepted:
-                result.update(status='failed', feedback=feedback, error='原厂回执未确认本次地图目标到位，已保留回执')
-                break
-            if feedback.get("accepted") and not feedback.get("verified"):
-                result.update(status="awaiting_skill_feedback", feedback=feedback)
-                break
+            if decision.get('mapped_goal'):
+                if not mapped_goal_accepted:
+                    result.update(status='failed', feedback=feedback, error='原厂回执未确认本次地图目标到位，已保留回执')
+                    break
+                if map_progress.complete(step):
+                    nominal_goal = map_progress.goals(step)[-1]
+                    last_observation_ns = max(last_observation_ns, feedback['observe_after_ns'])
+                    arrival = map_progress.assess(step, steps[step - 1],
+                                                  feedback.get('arrival_stamp_ns', feedback['stopped_ns']))
+                    write_json(evidence / 'stage-check.json', arrival)
+                    memory.confirm(step, arrival)
+                    print(json.dumps({'event': 'stage_check', 'step': step, **arrival}, ensure_ascii=False), flush=True)
+                    result.update(status='stage_completed', step=step, feedback=feedback)
+                    step += 1
+                    previous_feedback = None
+                    if step > len(steps):
+                        result['status'] = 'completed_by_stage_confirmation'
+                        result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
+                        break
+                    definition = steps[step - 1]
+                    block = definition.get('action_block')
+                    if (block and definition['kind'] == 'operation' and block['trigger'] == 'verified_map_stop'
+                            and decision['mapped_goal'] == nominal_goal and feedback.get('stop_confirmed') is True):
+                        capture_ns = arrival['capture_ns']
+                        actions = []
+                        for motion in block['actions']:
+                            tool = motion['action']
+                            if tool not in ARRIVAL_SKILL_TOOLS:
+                                raise ValueError('已学动作块使用了不支持的停稳技能')
+                            validate_parameters(tool, motion['parameters'])
+                            actions.append({'action_candidate': tool, 'parameters': motion['parameters'],
+                                            'reason': motion['reason']})
+                        packet = {'event': 'action_block', 'step': step, 'source': 'learned_task',
+                                  'arrival_action_id': action_id, **block}
+                        write_json(evidence / 'next-action-block.json', packet)
+                        print(json.dumps(packet, ensure_ascii=False), flush=True)
+                        pending_actions.extend(actions)
         else:
             result["status"] = "decision_budget_exhausted"
     except InterruptedError:
@@ -874,21 +1064,51 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
         result.update(status="blocked", error=str(error), step=step)
         if choose_map_action and execute and robot:
             result["localization_fault"] = {"detail": str(error)}
-            confirm_stop()
+            if error.feedback and error.feedback.get('stop_confirmed'):
+                result.update(feedback=error.feedback, stop_confirmed=True, stopped_ns=error.feedback['stopped_ns'])
+            else:
+                confirm_stop()
     except (TypeError, ValueError, RuntimeError, OSError, AssertionError) as error:
         result.update(status="blocked", error=str(error), step=step)
     finally:
         memory.working_memory(steps, step)
-        if robot:
-            result["motion_commands_sent"] = robot.motion_frames > 0
+        if upper_used or (upper_peer and upper_peer.started):
+            try:
+                stopped = upper_io('stop')
+            except (RuntimeError, ValueError, OSError) as error:
+                stopped = {'status': 'stop_unconfirmed', 'stop_confirmed': False, 'error': str(error)}
+            result['upper_stop'] = stopped
+            if fault := (stopped.get('upper_hold') or {}).get('fault'):
+                result['upper_control_fault'] = fault
+            release = stopped.get('upper_release')
+            if release is None and stopped.get('stop_confirmed') is not True:
+                release = {'released': False, 'error': stopped.get('error') or '未收到运控板上肢收尾回执'}
+            if release is not None:
+                result['upper_release'] = release
+            upper_motion_frames = max(upper_motion_frames, stopped.get('motion_frames', 0))
+            if result['status'] == 'cancelled':
+                brain_stopped = result.get('stop_confirmed') is True or not robot.motion_frames
+                result['brain_stop_confirmed'] = brain_stopped
+                result['stop_confirmed'] = brain_stopped and stopped.get('stop_confirmed') is True
+                if result['stop_confirmed'] and stopped.get('stopped_ns'):
+                    result['stopped_ns'] = max(result.get('stopped_ns') or 0, stopped['stopped_ns'])
         if skills:
+            release = skills.finish_upper_control() if execute else None
+            if release is not None and (not release['released'] or 'upper_release' not in result):
+                result['upper_release'] = release
             skills.close()
             upper_control = skills.upper_status(audit=True)
             write_json(run / 'upper-control.json', upper_control)
             if upper_control.get('fault'):
                 result['upper_control_fault'] = upper_control['fault']
+        release = result.get('upper_release')
+        if release and not release['released'] and result['status'].startswith('completed'):
+            result.update(status='upper_release_unconfirmed', error=release['error'])
+        if robot:
+            result["motion_commands_sent"] = robot.motion_frames > 0 or upper_motion_frames > 0
         if robot and hasattr(robot, 'close_background_feedback'):
             robot.close_background_feedback()
+        navigation_resources.close()
         node.destroy_node()
         rclpy.shutdown()
     return result

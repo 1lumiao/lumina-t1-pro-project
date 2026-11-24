@@ -78,21 +78,20 @@ def test_new_teaching_keeps_required_passage_and_uses_stage_exit_not_late_contex
 def test_failed_wrong_and_old_receipts_never_skip_turn_or_complete():
     progress=MapRouteProgress(build_map_route(*example()))
     first=progress.next(1)
-    good={'verified':True,'map_id':'new-map','waypoint_id':first['id'],'observe_after_ns':100,'action_id':'A1'}
+    good={'verified':True,'map_id':'new-map','waypoint_id':first['id'],'observe_after_ns':100,'action_id':'A1',
+          'stop_confirmed':True,'position_error_m':.1,'heading_error_rad':.05}
     assert not progress.accept(1,first,{**good,'verified':False})
     assert not progress.accept(1,first,{**good,'map_id':'old'})
     assert not progress.accept(1,first,{**good,'waypoint_id':'wrong'})
     assert progress.accept(1,first,good)
     assert not progress.accept(1,first,good)
-    assert not progress.complete(1,101)
+    assert not progress.complete(1)
     while progress.next(1):
         goal=progress.next(1)
-        assert progress.accept(1,goal,{**good,'waypoint_id':goal['id']})
-    assert not progress.complete(1,100)
-    assert progress.complete(1,101)
+        goal_map = {key: goal[key] for key in ('x_m', 'y_m', 'yaw_rad')}
+        assert progress.accept(1,goal,{**good,'waypoint_id':goal['id'],'goal_map':goal_map})
+    assert progress.complete(1)
     definition={'route':[{},{}]}
-    final=progress.goals(1)[-1]
-    pose=[final[k] for k in ('x_m','y_m','yaw_rad')]
-    assert not progress.assess(1,definition,101,[*pose[:2],pose[2]+1],{'moving':False,'fallen':False})['exit_confirmed']
-    assert not progress.assess(1,definition,101,pose,{'moving':True,'fallen':False})['exit_confirmed']
-    assert progress.assess(1,definition,101,pose,{'moving':False,'fallen':False})['exit_confirmed']
+    arrival = progress.assess(1, definition, 100)
+    assert arrival['exit_confirmed'] and arrival['stop_pose_map'] == goal_map
+    assert '位置误差 0.10 m，朝向误差 0.05 rad' in arrival['reason']

@@ -3,6 +3,7 @@ import json
 import hashlib
 import io
 import math
+from functools import cached_property
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -69,46 +70,60 @@ class RouteBelief:
 
 
 class StageExecution:
-    def __init__(self, package, run):
-        with ZipFile(package) as archive:
-            data = json.loads(archive.read('task.json'))
-            self.telemetry = data.get('demonstration_telemetry', [])
-            self.alignment = data.get('telemetry_alignment')
-            source = data.get('source_session_id', data.get('session_id', ''))
-            self.legacy_color = needs_legacy_swap(source, data.get('image_color_profile'))
-            self.steps = normalize_recorded_task(data['task'], source, data.get('image_color_profile'))['steps']
-            self.references = {}
-            folder = run / 'stage-references'
-            folder.mkdir(exist_ok=True)
-            for frame in data['frames']:
-                name = frame['id']
-                # The task importer already validates IDs; never use arbitrary zip paths.
-                if not name.startswith('F') or not name[1:].isascii() or not name[1:].isdigit():
-                    raise ValueError('无效的阶段参考帧')
-                path = folder / (name + '.png')
-                raw = archive.read('frames/' + name + '.png')
-                if self.legacy_color:
-                    with Image.open(io.BytesIO(raw)) as picture:
-                        normalize_recorded_image(picture, source).save(path)
-                else:
-                    path.write_bytes(raw)
-                self.references[name] = path
+    def __init__(self, package, run, *, task_data=None, steps=None):
+        if task_data is None:
+            with ZipFile(package) as archive:
+                task_data = json.loads(archive.read('task.json'))
+        self.package = package
+        self.run = run
+        self.telemetry = task_data.get('demonstration_telemetry', [])
+        self.alignment = task_data.get('telemetry_alignment')
+        self.source = task_data.get('source_session_id', task_data.get('session_id', ''))
+        color_profile = task_data.get('image_color_profile')
+        self.legacy_color = needs_legacy_swap(self.source, color_profile)
+        self.steps = (normalize_recorded_task(task_data['task'], self.source, color_profile)['steps']
+                      if steps is None else [step.copy() for step in steps])
+        frame_ids = set()
+        for frame in task_data['frames']:
+            name = frame['id']
+            # The task importer already validates IDs; never use arbitrary zip paths.
+            if not name.startswith('F') or not name[1:].isascii() or not name[1:].isdigit():
+                raise ValueError('无效的阶段参考帧')
+            frame_ids.add(name)
+        self.frame_ids = sorted(frame_ids, key=lambda name: int(name[1:]))
         # Old task packages get the same evidence gate; never bypass it because
         # a previous learning version did not yet emit stage contracts.
         for step in self.steps:
             refs = sorted({r for p in (step, *step.get('route', [])) for r in p['evidence']
-                           if r in self.references}, key=lambda r: int(r[1:]))
+                           if r in frame_ids}, key=lambda r: int(r[1:]))
             step.setdefault('stage', {'entry_condition': '现场对应本步骤的开始位置和动作前提',
                 'entry_evidence': refs[:1], 'exit_evidence': refs[-1:],
                 'execution_instruction': step.get('vln_instruction') or step['action']})
         self.enabled = True
-        self.belief = RouteBelief(self.references)
+        self.belief = RouteBelief(self.frame_ids)
         self.step = None
         self.entered = False
         self.entered_ns = None
         self.route_confirmed = {}
         self.history = []
         self.last = None
+
+    @cached_property
+    def references(self):
+        folder = self.run / 'stage-references'
+        folder.mkdir(exist_ok=True)
+        paths = {}
+        with ZipFile(self.package) as archive:
+            for name in self.frame_ids:
+                path = folder / (name + '.png')
+                raw = archive.read('frames/' + name + '.png')
+                if self.legacy_color:
+                    with Image.open(io.BytesIO(raw)) as picture:
+                        normalize_recorded_image(picture, self.source).save(path)
+                else:
+                    path.write_bytes(raw)
+                paths[name] = path
+        return paths
 
     def stage_telemetry(self, step, contract):
         from .board_agent import demonstration_state_evidence

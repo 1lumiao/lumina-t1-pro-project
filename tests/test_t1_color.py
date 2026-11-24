@@ -45,6 +45,7 @@ class ColorTests(unittest.TestCase):
             with ZipFile(root/'task.zip','w') as z:
                 z.writestr('task.json',json.dumps(task)); z.writestr('frames/F01.png',image.getvalue())
             runtime=StageExecution(root/'task.zip',root)
+            self.assertFalse((root/'stage-references').exists())
             self.assertTrue(runtime.legacy_color)
             self.assertEqual(Image.open(runtime.references['F01']).getpixel((0,0)),(230,40,15))
 

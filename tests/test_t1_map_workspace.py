@@ -16,7 +16,7 @@ from t1_map_replay import archived_cells, replay
 
 def test_factory_costmap_uses_native_geometry_and_cost_values():
     from types import SimpleNamespace as S
-    from lumina.t1_map_board import render_factory_costmap
+    from lumina.t1_map_board import costmap_edit_readback, render_factory_costmap
 
     origin = S(position=S(x=-1.5, y=2., z=0.), orientation=S(x=0., y=0., z=0., w=1.))
     snapshot = S(header=S(frame_id="map"), metadata=S(size_x=3, size_y=2, resolution=.1, origin=origin),
@@ -26,6 +26,9 @@ def test_factory_costmap_uses_native_geometry_and_cost_values():
     with Image.open(io.BytesIO(png)) as image:
         assert list(image.getdata()) == [(226, 56, 63, 220), (143, 20, 33, 220), (255, 255, 255, 0),
                                          (255, 255, 255, 0), (239, 126, 52, 220), (144, 153, 161, 42)]
+    assert costmap_edit_readback(snapshot, Geometry(**geometry), Geometry(4, 1, .1, -1.5, 2., 0.),
+                                 {'id': 'clear', 'bounds': [0, 0, 4, 1]}) == {
+        'id': 'clear', 'outside': 1, 'costs': {0: 1, 252: 1, 255: 1}}
     snapshot.header.frame_id = "odom"
     with pytest.raises(ValueError, match="坐标系"):
         render_factory_costmap(snapshot)
@@ -85,12 +88,133 @@ def test_live_keepout_can_add_and_remove_confirmed_occupancy_without_changing_ma
     assert row["png"] == png
     _, footprint_mask = decode_keepout_mask(live_keepout_mask(row, {(1, 2): 100}, footprint_m=.05))
     assert np.argwhere(footprint_mask).tolist() == [[1, 1], [2, 0], [2, 1], [2, 2], [3, 1]]
+    assert np.argwhere(footprint_mask == 100).tolist() == [[2, 1]]
+    assert footprint_mask[2, 0] == footprint_mask[2, 2] == 99
+
+
+def test_only_confirmed_clear_movable_cells_are_sent_to_the_static_layer():
+    from lumina.t1_map_extension import static_clear_mask
+    from lumina.t1_semantic_costmap import MOVABLE, STRUCTURE
+
+    metadata, png, _ = artifact()
+    row = {'metadata': metadata, 'png': png}
+    layout = {(2, 2): 0, (2, 3): 0, (3, 2): 100, (3, 3): 0}
+    kinds = {(2, 2): MOVABLE, (2, 3): STRUCTURE, (3, 2): MOVABLE}
+    _, mask = decode_keepout_mask(static_clear_mask(row, layout, kinds))
+    assert np.argwhere(mask).tolist() == [[2, 2]]
+
+
+def test_manual_cells_persist_and_merge_into_the_live_costmap(tmp_path):
+    from t1_map_workbench import MapWorkbench
+
+    metadata, png, _ = artifact()
+    store = MapWorkspace(tmp_path / "maps.sqlite3")
+    row = store.read(store.create("实验室", "一层", "测试", metadata, png))
+    key = row["artifact"]
+    view = MapWorkbench.__new__(MapWorkbench)
+    view.db = store
+    view.keepout_footprint_m = .05
+    store.edit_grid_cells(key, "map", [(1, 0)], 0)
+    store.edit_grid_cells(key, "map", [(2, 2)], 100)
+    store.edit_grid_cells(key, "costmap", [(3, 2)], 100)
+    store.edit_grid_cells(key, "costmap", [(4, 2)], 0)
+    view.db = MapWorkspace(store.path)
+
+    assert view.db.read_layout(key) == {(1, 0): 0, (2, 2): 100}
+    view.refresh_keepout_mask(row, ("boot", key), {(4, 2): 100, (5, 3): 100})
+    mask = view.keepout_mask[1]
+    _, occupied = decode_keepout_mask(mask)
+    _, cleared = decode_keepout_mask(mask["static_clear"])
+    assert np.argwhere(occupied == 100).tolist() == [[2, 2], [2, 3], [3, 5]]
+    assert np.argwhere(cleared == 100).tolist() == [[0, 1], [2, 4]]
+    assert view.db.read(row["id"])["png"] == png
+
+
+def test_map_workbench_paints_a_stroke_and_undoes_the_last_edit(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    from types import SimpleNamespace as Event
+    import t1_map_workbench as ui
+
+    monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", tmp_path / "active-navigation.json")
+    store = MapWorkspace(tmp_path / "maps.sqlite3")
+    metadata, png, _ = artifact()
+    row = store.read(store.create("实验室", "一层", "测试", metadata, png))
+    geometry = Geometry.factory(metadata)
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        first = ui.MapWorkbench(ttk.Frame(root), store, can_start_navigation=lambda: True)
+        second = ui.MapWorkbench(ttk.Frame(root), store, can_start_navigation=lambda: True)
+        second.watched, second.boot_id = row, "boot"
+        first.display = geometry, 0, 0, 20, 20
+        first.costmap_mode.set("工作台地图")
+        first.grid_tool.set("清除占用")
+        first.pick(Event(x=30, y=90))
+        first.release_map(Event(x=30, y=90))
+        assert store.read_layout(row["artifact"]) == {(1, 0): 0}
+        assert first.nav_goal is None
+        assert first.grid_tool.get() == "查看 / 导航"
+        with Image.open(io.BytesIO(second.layout_image)) as image:
+            assert image.getpixel((1, 4)) == (254, 254, 254)
+        assert second.keepout_mask[0] == ("boot", row["artifact"])
+
+        first.display = geometry, 0, 0, 20, 20
+        first.costmap_mode.set("局部代价图")
+        first.grid_tool.set("添加占用")
+        first.pick(Event(x=50, y=70))
+        first.display = geometry, -30, -20, 10, 10
+        first.drag_map(Event(x=70, y=49))
+        assert len(first.canvas.find_withtag('grid-selection')) == 2
+        assert store.read_grid_edits(row['artifact'])[1] == {}
+        first.release_map(Event(x=70, y=49))
+        assert first.grid_tool.get() == "查看 / 导航"
+        edits = store.read_grid_edits(row["artifact"])[1]
+        assert edits == {(2, 1): 100, (3, 2): 100}
+        assert store.read_layout(row["artifact"]) == {(1, 0): 0}
+        mask_geometry, mask = decode_keepout_mask(second.keepout_mask[1])
+        u, v = map(int, mask_geometry.pixel(*geometry.world(2.5, 1.5)))
+        assert mask[v, u] == 100
+        second.costmap_mode.set("局部代价图")
+        assert second.requested_costmap_scope() == "global"
+        with Image.open(io.BytesIO(second.manual_costmap_overlay[1])) as image:
+            assert image.getpixel((2, geometry.height - 2))[3] > 0
+        first.display = geometry, 0, 0, 20, 20
+        first.grid_tool.set("清除占用")
+        first.pick(Event(x=50, y=70))
+        first.release_map(Event(x=50, y=70))
+        assert store.read_grid_edits(row["artifact"])[1][(2, 1)] == 0
+        with Image.open(io.BytesIO(second.manual_costmap_overlay[1])) as image:
+            assert image.getpixel((2, geometry.height - 2))[3] == 0
+        edit_id = second.keepout_mask[1]['edit_check']['id']
+        for scope, costs, outside in (('global', {'253': 1}, 0), ('local', {}, 1)):
+            sample = {'costmap': {'scope': scope, 'status': 'sampled', 'boot_id': 'boot', 'geometry': vars(geometry),
+                                  'stamp_ns': 1, 'age_s': .1,
+                                  'edit_readback': {'id': 'older-edit', 'costs': costs, 'outside': outside}}, 'preview': png}
+            assert second.requested_costmap_scope() == scope
+            assert not second.collect_costmap_snapshot(sample, {})
+            sample['costmap']['edit_readback']['id'] = edit_id
+            assert second.collect_costmap_snapshot(sample, {})
+        assert second.requested_costmap_scope() == 'map'
+        assert '1 格253 阻挡' in first.edit_readback_detail.get() and '1 格未覆盖' in first.edit_readback_detail.get()
+        first.db = MapWorkspace(store.path)
+        first.undo_grid_edit()
+        assert store.read_grid_edits(row['artifact'])[1] == {(2, 1): 100, (3, 2): 100}
+        assert store.undo_grid_edit(row['artifact']) is None
+        first.display = geometry, 0, 0, 20, 20
+        first.grid_tool.set('添加占用')
+        first.pick(Event(x=70, y=70))
+        first.release_map(Event(x=70, y=70))
+        first.undo_grid_edit()
+        assert (3, 1) not in store.read_grid_edits(row['artifact'])[1]
+    finally:
+        root.destroy()
 
 
 def test_t1_factory_profile_adds_keepout_to_both_costmaps_and_is_idempotent():
     import yaml
     from t1_agent_remote import add_keepout_to_t1_profile
-    from lumina.t1_map_board import FACTORY_KEEPOUT_TOPIC, LIVE_KEEPOUT_TOPIC
+    from lumina.t1_map_board import FACTORY_KEEPOUT_TOPIC
 
     original = b"""# Factory profile
 local_costmap:
@@ -117,54 +241,306 @@ global_costmap:
     legacy = original.replace(b"      global_frame: map\n", legacy_section + b"      global_frame: map\n")
     assert add_keepout_to_t1_profile(legacy) == updated
     parsed = yaml.safe_load(updated)
+    assert parsed['global_costmap']['global_costmap']['ros__parameters']['plugins'] == [
+        'static_layer', 'lumina_static_clear', 'obstacle_layer', 'inflation_layer']
+    assert parsed['local_costmap']['local_costmap']['ros__parameters']['plugins'] == ['obstacle_layer', 'inflation_layer']
     for scope in ("local_costmap", "global_costmap"):
         settings = parsed[scope][scope]["ros__parameters"]
         assert settings["filters"] == ["factory_keepout", "lumina_keepout"]
         assert settings["factory_keepout"]["keepout_zones_topic"] == FACTORY_KEEPOUT_TOPIC
-        assert settings["lumina_keepout"]["keepout_zones_topic"] == LIVE_KEEPOUT_TOPIC
-        assert settings["lumina_keepout"]["inflation_radius"] == 0.0
+        assert settings["lumina_keepout"] == {"plugin": "lumina::DynamicKeepout", "enabled": True}
         assert settings["factory_keepout"]["filter_info_topic"] == "/costmap_filter_info"
-        assert settings["lumina_keepout"]["filter_info_topic"] == "/lumina/dynamic_keepout/info"
 
 
-def test_keepout_publisher_replaces_native_points_after_each_confirmed_change(tmp_path, monkeypatch):
+def fake_occupancy_grid(**attributes):
+    from types import SimpleNamespace as S
+
+    if attributes:
+        return S(**attributes)
+    return S(header=S(frame_id='', stamp=S(sec=0, nanosec=0)),
+             info=S(width=0, height=0, map_load_time=S(sec=0, nanosec=0)), data=[])
+
+
+def test_keepout_publisher_replaces_native_grid_after_each_confirmed_change(tmp_path, monkeypatch):
     import sys
     from contextlib import ExitStack
     from types import SimpleNamespace as S
     from lumina import t1_map_board as board
 
-    monkeypatch.setitem(sys.modules, "nav_msgs.msg", S(Path=lambda: S(header=S(), poses=[])))
-    monkeypatch.setitem(sys.modules, "geometry_msgs.msg", S(PoseStamped=lambda: S(
-        header=S(), pose=S(position=S(), orientation=S()))))
+    monkeypatch.setitem(sys.modules, "nav_msgs.msg", S(OccupancyGrid=fake_occupancy_grid))
     monkeypatch.setattr(board, "geometry_matches", lambda *_: True)
+    scopes = ["local", "global", "global"]
     node = S(get_clock=lambda: S(now=lambda: S(to_msg=lambda: "now")),
-             get_subscriptions_info_by_topic=lambda _: [
+             get_subscriptions_info_by_topic=lambda topic: [
                  S(node_namespace=f"/{scope}_costmap", node_name=f"{scope}_costmap")
-                 for scope in ("local", "global")])
-    observer = S(current_id="1", identity={"map_id": "1"}, grid={}, expected={}, node=node)
+                 for scope in (scopes if topic == board.LIVE_KEEPOUT_TOPIC else ["global", "local"])])
     metadata, png, _ = artifact()
+    geometry = Geometry.factory(metadata)
+    monkeypatch.setattr(board, "grid_geometry", lambda grid: geometry)
+    base = S(header=S(frame_id="map", stamp=S(sec=0, nanosec=0)),
+             info=S(map_load_time=S(sec=0, nanosec=0)))
+    observer = S(current_id="1", identity={"map_id": "1"}, grid=base, expected={}, node=node, source_ns=37)
+    observer.matching_grid = lambda: base if observer.current_id == "1" else None
     row = {"metadata": metadata, "png": png}
     published = []
     with ExitStack() as stack:
         sync = board.LiveKeepout(observer, tmp_path / "owner.lock", stack)
         sync.publisher = S(publish=published.append)
         sync.update(live_keepout_mask(row, {(2, 3): 100}))
-        assert sync.publish() == {"status": "subscribed", "occupied_cells": 1}
+        assert sync.publish() == {"status": "subscribed", "occupied_cells": 1,
+                                  "costmap_subscribers": {"local": True, "global": True}}
+        scopes.remove("local")
+        assert sync.publish() == {"status": "waiting_for_subscribers", "occupied_cells": 1,
+                                  "costmap_subscribers": {"local": False, "global": True}}
         sync.publish()
-        assert len(published) == 1 and published[0].header.frame_id == "map"
-        point, = published[0].poses
-        geometry = Geometry.factory(metadata)
-        assert (point.pose.position.x, point.pose.position.y) == geometry.world(2.5, 3.5)
+        assert len(published) == 1 and base.header.stamp.sec == 0
+        assert published[0].info.map_load_time.nanosec == 37
+        assert published[0].data[3 * geometry.width + 2] == 100
         sync.update(live_keepout_mask(row, {(2, 3): 0}))
-        assert sync.publish() == {"status": "subscribed", "occupied_cells": 0}
-        assert len(published) == 2 and not published[-1].poses
+        scopes.append("local")
+        assert sync.publish() == {"status": "subscribed", "occupied_cells": 0,
+                                  "costmap_subscribers": {"local": True, "global": True}}
+        assert len(published) == 2 and not any(published[-1].data)
+        base.data = [0] * (geometry.height * geometry.width)
+        base.data[3 * geometry.width + 2] = 100
+        payload = live_keepout_mask(row, {})
+        payload['static_clear'] = live_keepout_mask(row, {(2, 3): 100, (1, 3): 100})
+        sync.update(payload)
+        assert sync.publish()['static_clear_cells'] == 1
+        assert published[-1].data[3 * geometry.width + 2] == 1 and published[-1].data[3 * geometry.width + 1] == 0
+        payload = live_keepout_mask(row, {(2, 3): 100})
+        payload['static_clear'] = live_keepout_mask(row, {(2, 3): 100})
+        sync.update(payload)
+        assert sync.publish()['static_clear_cells'] == 0 and published[-1].data[3 * geometry.width + 2] == 100
+        payload = live_keepout_mask(row, {(3, 3): 100}, footprint_m=geometry.resolution)
+        payload['static_clear'] = live_keepout_mask(row, {(2, 3): 100})
+        sync.update(payload)
+        assert sync.publish()['static_clear_cells'] == 1 and published[-1].data[3 * geometry.width + 2] == 98
         sync.update(live_keepout_mask(row, {(2, 3): 100}))
         assert sync.publish()["occupied_cells"] == 1
+        before_switch = len(published)
         observer.current_id = "2"
-        assert sync.publish()["status"] == "waiting_for_map" and len(published) == 4
-        assert not published[-1].poses
+        assert sync.publish()["status"] == "waiting_for_map" and len(published) == before_switch + 1
+        assert not published[-1].data and published[-1].info.width == 0
         observer.current_id = "1"
-        assert sync.publish() == {"status": "subscribed", "occupied_cells": 1}
+        assert sync.publish()["status"] == "waiting_for_map"
+        observer.source_ns += 1
+        scopes.remove("global")
+        assert sync.publish()["costmap_subscribers"] == {"global": False, "local": True}
+        scopes.append("global")
+        assert sync.publish() == {"status": "subscribed", "occupied_cells": 1,
+                                  "costmap_subscribers": {"local": True, "global": True}}
+
+
+@pytest.mark.parametrize('id_lookup_unavailable', [False, True])
+def test_same_map_preview_shutdown_preserves_the_confirmed_mask(tmp_path, monkeypatch, id_lookup_unavailable):
+    import sys
+    from contextlib import ExitStack
+    from types import SimpleNamespace as S
+    from lumina import t1_map_board as board
+
+    for name, module in {
+        'fcntl': S(LOCK_EX=1, LOCK_NB=2, flock=lambda *args: None),
+        'nav_msgs.msg': S(OccupancyGrid=fake_occupancy_grid),
+        'rclpy.qos': S(DurabilityPolicy=S(TRANSIENT_LOCAL=1), ReliabilityPolicy=S(RELIABLE=1), QoSProfile=dict),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    row = {'metadata': {'map_info': {'width': 3, 'height': 1, 'resolution': .05,
+                                     'origin': {'x': 0., 'y': 0., 'yaw': 0.}}}}
+    geometry = Geometry.factory(row['metadata'])
+    monkeypatch.setattr(board, 'grid_geometry', lambda grid: geometry)
+    base = S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)),
+             info=S(map_load_time=S(sec=0, nanosec=0)), data=[0, 100, 0])
+    messages = []
+    node = S(create_publisher=lambda *args: S(publish=messages.append),
+             get_subscriptions_info_by_topic=lambda _: [])
+    observer = S(matching_grid=lambda: base, current_id='3', identity={'map_id': '3'}, source_ns=10, node=node)
+    payload = live_keepout_mask(row, {(0, 0): 100})
+    payload['static_clear'] = live_keepout_mask(row, {(1, 0): 100})
+    with ExitStack() as stack:
+        sync = board.LiveKeepout(observer, tmp_path / 'owner.lock', stack)
+        sync.update(payload)
+        sync.publish()
+        if id_lookup_unavailable:
+            observer.current_id = None
+            observer.matching_grid = lambda: None
+            assert sync.publish()['status'] == 'waiting_for_map'
+    assert [list(message.data) for message in messages] == [[100, 1, 0]]
+
+
+@pytest.mark.parametrize('identity_first', [False, True])
+def test_saved_map_stream_revokes_both_masks_during_same_geometry_switch(tmp_path, monkeypatch, identity_first):
+    import sys
+    from collections import deque
+    from contextlib import ExitStack
+    from types import SimpleNamespace as S
+    from lumina import t1_map_board as board
+    from lumina.t1_map_workspace import native_inventory
+
+    archive = tmp_path / 'native'
+    archive.mkdir()
+    expected = {'map_path': str(archive), 'width': 4, 'height': 4, 'resolution': .05, 'origin': [0., 0., 0.]}
+    Image.fromarray(np.array([[254] * 4] * 3 + [[0, 254, 205, 254]], dtype=np.uint8)).save(archive / 'grid.pgm')
+    (archive / 'grid_map_origin.yaml').write_text(
+        'image: grid.pgm\nmode: trinary\nresolution: 0.05\norigin: [0, 0, 0]\n'
+        'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n')
+    identity = {'map_id': '3', 'native_files': native_inventory(archive)[0]}
+    base_samples = deque()
+
+    class SubscriptionHandle:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def take_message(self, _, raw):
+            assert not raw
+            return base_samples.popleft() if base_samples else None
+
+    def create_subscription(kind, topic, callback, qos, *, callback_group=None):
+        if topic == board.GLOBAL_MAP:
+            subscription = S(handle=SubscriptionHandle(), msg_type=kind, raw=False)
+            assert not callback_group.can_execute(subscription)
+            return subscription
+
+    node = S(create_subscription=create_subscription,
+             get_subscriptions_info_by_topic=lambda _: [], get_clock=lambda: S(now=lambda: S(nanoseconds=1)))
+    backend = S(node=node, boot_id=lambda: 'boot', request=lambda _: S(map_id=current_map))
+    modules = {
+        'aimdk_msgs.msg': S(SlamState=object),
+        'nav_msgs.msg': S(OccupancyGrid=fake_occupancy_grid, Odometry=object),
+        'rclpy.callback_groups': S(MutuallyExclusiveCallbackGroup=object),
+        'rclpy.qos': S(DurabilityPolicy=S(TRANSIENT_LOCAL=1), ReliabilityPolicy=S(RELIABLE=1),
+                       QoSProfile=dict, qos_profile_sensor_data=None),
+        'tf2_ros': S(Buffer=object, TransformListener=lambda *args: None),
+    }
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(board, 'resolve_factory_map', lambda _: expected)
+    monkeypatch.setattr(board, 'latest_localization_tf', lambda _: None)
+    monkeypatch.setattr(board, 'saved_pose_sample', lambda *args: ({'stamp_ns': 1}, 'mock-pose'))
+    observer = board.SavedMapObserver(backend, identity, workspace=tmp_path / 'board')
+    info = S(map_load_time=S(sec=0, nanosec=0), width=4, height=4, resolution=.05, origin=S(position=S(x=0., y=0.),
+             orientation=S(x=0., y=0., z=0., w=1.)))
+    base_data = [100, 0, -1, 0] + [0] * 12
+    messages = []
+
+    def sample(sync, map_id, source):
+        nonlocal current_map
+        current_map = map_id
+        base_samples.append((S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)),
+                               info=info, data=base_data), {'source_timestamp': source}))
+        observer.next_check = 0.
+        observer.sample()
+        return sync.publish()['status']
+
+    current_map = None
+    with ExitStack() as stack:
+        sync = board.LiveKeepout(observer, tmp_path / 'owner.lock', stack)
+        sync.publisher = S(publish=messages.append)
+        row = {'metadata': {'map_info': {'width': 4, 'height': 4, 'resolution': .05,
+                                        'origin': {'x': 0., 'y': 0., 'yaw': 0.}}}}
+        payload = live_keepout_mask(row, {(1, 0): 100})
+        payload['static_clear'] = live_keepout_mask(row, {(0, 0): 100})
+        sync.update(payload)
+        observer.binding.record(identity, 9, 10)
+        assert sample(sync, '3', 10) == 'waiting_for_subscribers'
+        assert list(messages[-1].data[:2]) == [1, 100]
+        assert sample(sync, '4' if identity_first else '3', 10 if identity_first else 20) == 'waiting_for_map'
+        assert len(messages) == (2 if identity_first else 1)
+        assert sample(sync, '4', 20) == 'waiting_for_map'
+        assert messages[-1].info.map_load_time.nanosec == 10 and not messages[-1].data
+        assert sample(sync, '3', 20) == 'waiting_for_map'
+        assert sample(sync, '3', 30) == 'waiting_for_map'
+        observer.binding.record(identity, 29, 30)
+        assert sync.publish()['status'] == 'waiting_for_subscribers'
+        assert messages[-1].info.map_load_time.nanosec == 30
+        assert list(messages[-1].data[:2]) == [1, 100]
+    assert len(messages) == 3 and not messages[1].data
+    assert list(messages[-1].data[:2]) == [1, 100]
+
+
+def test_workbench_load_closes_pose_stream_before_request():
+    from types import SimpleNamespace as S
+    from t1_map_workbench import MapConnection
+
+    calls = []
+    remote = MapConnection()
+    remote.preview_session = ['site-map-pose-stream', 'old']
+    remote.preview_channel = S(close=lambda: calls.append('close'))
+
+    def load(command, **options):
+        calls.append(command[:2])
+        return {'status': 'localizing'}
+
+    remote.connect = lambda: S(run=load)
+    assert remote.call('load', map_id='new')['status'] == 'localizing'
+    assert calls == ['close', ['site-map', 'load']]
+
+
+def test_workbench_keepout_draft_waits_for_seen_free_cells_and_explicit_save(tmp_path, monkeypatch):
+    import t1_map_workbench as ui
+    from lumina.t1_semantic_costmap import FREE, STRUCTURE
+
+    metadata, png, _ = artifact()
+    metadata, native = native_bundle(metadata)
+    geometry = Geometry.factory(metadata)
+    path = tmp_path / "maps.sqlite3"
+    db = MapWorkspace(path)
+    version = db.create("实验室", "11", "测试", metadata, png, native)
+    other_version = db.create("实验室", "11", "另一份原厂地图", {**metadata, "capture": "other"}, png, native)
+
+    def reopen(boot="boot", map_version=version):
+        view = ui.MapWorkbench.__new__(ui.MapWorkbench)
+        view.db = MapWorkspace(path)
+        view.boot_id = boot
+        view.watched = view.db.read(map_version)
+        view.row = {"artifact": "archived-preview"}
+        view.keepout_footprint_m = 0.
+        return view
+
+    view = reopen()
+    grid = np.zeros((geometry.height, geometry.width), dtype=np.int8)
+    kinds = np.full_like(grid, FREE)
+    monkeypatch.setattr(ui, "registered_layout", lambda *_: (geometry, grid, kinds))
+
+    def observe(index, *, visible=True):
+        stamp = int(index * 1_000_000_000)
+        result = {"now_ns": stamp}
+        if visible:
+            result["layout"] = {"stamp_ns": stamp, "body_xy": (0., 0.)}
+        view.observe_keepout(result)
+        return sum(value == 100 for value in view.live_keepout[1].confirmed.values())
+
+    obstacles = ([2, 3, 3], [2, 2, 3])
+    grid[obstacles], kinds[obstacles] = 100, STRUCTURE
+    assert [observe(index) for index in (1, 1.5, 2, 2.5, 3)] == [0, 0, 0, 0, 3]
+    assert view.db.read_live_keepout(view.watched["artifact"]) == {}
+    _, draft, prior = view.live_keepout
+    view.db.save_live_keepout(view.watched["artifact"], "boot", 3_000_000_000, prior, draft.confirmed)
+    view = reopen("rebooted", other_version)
+    assert observe(4, visible=False) == 0
+    view = reopen("rebooted")
+    assert getattr(view, "keepout_mask", None) is None
+    assert observe(4, visible=False) == 3
+    assert view.live_keepout[0] == ("rebooted", view.watched["artifact"])
+
+    grid[obstacles] = -1
+    assert [observe(index) for index in range(4, 7)] == [3, 3, 3]
+    grid[obstacles], kinds[obstacles] = 0, FREE
+    assert [observe(7), observe(8), observe(11, visible=False)] == [3, 3, 3]
+    assert [observe(index) for index in (12, 12, 12.5)] == [3, 3, 3]
+    grid[obstacles] = -1
+    assert observe(13) == 3
+    grid[obstacles] = 0
+    assert [observe(index) for index in (13.5, 14, 14.5)] == [3, 3, 0]
+    _, draft, prior = view.live_keepout
+    assert len(view.db.read_live_keepout(view.watched["artifact"])) == 3
+    view.db.save_live_keepout(view.watched["artifact"], "rebooted", 14_500_000_000, prior,
+                             {cell: value for cell, value in draft.confirmed.items() if value == 100})
+    view = reopen("following-boot")
+    assert observe(15, visible=False) == 0
 
 
 
@@ -599,8 +975,9 @@ def test_reconnect_distinguishes_previous_boot_from_current_load(tmp_path, monke
     workbench.action_error = S(set=lambda value: None)
     workbench.draw = workbench.draw_obstacles = lambda: None
     identity = {"map_id": "3", "native_files": {"metadata.json": "digest"}}
-    row = {"native_ready": True, "metadata": identity}
-    workbench.db = S(list=lambda: ([], {"selected": "version"}), read=lambda _: row)
+    row = {"native_ready": True, "metadata": identity, "artifact": "map-artifact"}
+    workbench.db = S(list=lambda: ([], {"selected": "version"}), read=lambda _: row,
+                     read_grid_edits=lambda _: ({}, {}))
     result = {"boot_id": "new", "selection": identity,
               "loaded": {"boot_id": "old", "identity": identity},
               "boot_restore": {"LoadState": "not-found", "ActiveState": "inactive"}}
@@ -965,14 +1342,86 @@ def test_delayed_complete_frame_keeps_ui_waiting_for_current_position():
     view.boot_id = "same-boot"
     view.pose = object()
     view.live_obstacles = object()
+    view.costmap_snapshots = {("global", "map"): object()}
+    view.last_keepout_feedback = {"status": "subscribed"}
+    feedback = []
+    view.keepout_detail = S(set=feedback.append)
     messages, events = [], []
     view.status = S(set=messages.append)
     view.pause_layout = view.draw = view.draw_obstacles = lambda: None
     view.write_blue_point_event = lambda kind, **details: events.append(kind)
     view.receive_pose({"status": "tracking", "boot_id": "same-boot", "pose": {},
+                       "keepout": {"status": "subscribed"},
                        "stream_timing": {"request_ms": 6200}})
     assert view.pose is None and view.live_obstacles is None
+    assert ("global", "map") in view.costmap_snapshots and view.last_keepout_feedback is None
+    assert feedback == ["回执已过期 · 等待新帧"]
     assert "等待当前位姿" in messages[-1] and events == ["delayed_frame"]
+
+
+def test_costmap_layers_update_independently_until_stop_and_survive_reopen(tmp_path):
+    from t1_map_workbench import MapRefresh, MapWorkbench
+
+    path = tmp_path / "maps.sqlite3"
+    db = MapWorkspace(path)
+    metadata, png, _ = artifact()
+    row = db.read(db.create("实验室", "11", "测试", metadata, png))
+    map_artifact, version = row["artifact"], row["id"]
+    global_key = ("global", map_artifact)
+    local_key = ("local", map_artifact)
+    view = MapWorkbench.__new__(MapWorkbench)
+    view.db, view.row = db, row
+    geometry = Geometry(2, 2, .05, 0., 0., 0.)
+    prior = (*global_key, geometry, b"old", 5)
+    view.costmap_snapshots = {global_key: prior}
+
+    def frame(scope, stamp, body=b"new", boot="boot"):
+        return {"costmap": {"scope": scope, "status": "sampled", "boot_id": boot,
+                           "stamp_ns": stamp, "age_s": .1, "geometry": vars(geometry)}, "preview": body}
+
+    assert not view.collect_costmap_snapshot(frame("global", 15), {})
+    assert view.costmap_snapshots == {global_key: prior}
+    view.map_refresh = MapRefresh(("boot", map_artifact), version, 10)
+    assert not view.collect_costmap_snapshot(frame("global", 10), {})
+    assert not view.collect_costmap_snapshot(frame("global", 15, boot="old-boot"), {})
+    assert view.collect_costmap_snapshot(frame("global", 15), {})
+    assert view.costmap_snapshots[global_key][3:] == (b"new", 15)
+    assert local_key not in view.costmap_snapshots
+    assert view.map_refresh.scope == "local"
+    assert view.collect_costmap_snapshot(frame("local", 16, b"local"), {})
+    assert view.collect_costmap_snapshot(frame("global", 17, b"newer"), {})
+    assert view.costmap_snapshots[global_key][3:] == (b"newer", 17)
+    assert view.costmap_snapshots[local_key][3:] == (b"local", 16)
+    view.toggle_layout()
+    assert view.map_refresh is None
+    assert not view.collect_costmap_snapshot(frame("local", 20, b"late"), {})
+    assert MapWorkspace(path).read_costmap_snapshots(map_artifact) == view.costmap_snapshots
+
+
+def test_costmap_button_accepts_one_snapshot_and_ignores_later_frames(tmp_path):
+    from types import SimpleNamespace as S
+    from t1_map_workbench import MapWorkbench
+
+    view = MapWorkbench.__new__(MapWorkbench)
+    view.row = view.watched = {"id": "v", "artifact": "a"}
+    view.boot_id, view.online, view.build, view.chat_replay = "boot", True, None, None
+    view.status = S(set=lambda text: None)
+    view.costmap_mode = S(get=lambda: "全局代价图")
+    view.draw = lambda: None
+    view.db = MapWorkspace(tmp_path / "maps.sqlite3")
+    view.db.save_costmap_snapshot = lambda *args: None
+    view.costmap_snapshots = {}
+    geometry = Geometry(2, 2, .05, 0., 0., 0.)
+    sample = {"costmap": {"scope": "global", "status": "sampled", "boot_id": "boot",
+                         "stamp_ns": 15, "age_s": .1, "geometry": vars(geometry)}, "preview": b"snapshot"}
+
+    assert view.requested_costmap_scope() == "map"
+    assert not view.collect_costmap_snapshot(sample, {})
+    view.read_costmap_once()
+    assert view.requested_costmap_scope() == "global"
+    assert view.collect_costmap_snapshot(sample, {})
+    assert view.requested_costmap_scope() == "map"
+    assert not view.collect_costmap_snapshot(sample, {})
 
 
 def test_mapping_tf_accepts_humble_single_factory_publisher_and_rejects_ambiguous_tf(monkeypatch):
@@ -1115,7 +1564,11 @@ def test_saved_map_tracks_with_fresh_factory_tf_when_loc_pose_is_silent(monkeypa
 
     slam = ("kLoc:kTracking", time.monotonic())
     tf = S(lookup_transform=lookup)
-    pose, source = board.saved_pose_sample(expected, grid, slam, None, tf, 10_000_000_000)
+    def checked_clock():
+        assert calls[-1] == ("map", "base_link", {})
+        return 10_000_000_000
+
+    pose, source = board.saved_pose_sample(expected, grid, slam, None, tf, checked_clock)
     assert source == "factory_tf"
     assert pose == {"stamp_ns": stamp, "x": .1, "y": .08, "yaw": 0.,
                     "odom_x": .2, "odom_y": .08, "odom_yaw": 0.}
@@ -1129,20 +1582,27 @@ def test_saved_map_tracks_with_fresh_factory_tf_when_loc_pose_is_silent(monkeypa
                   node=S(get_clock=lambda: S(now=lambda: S(nanoseconds=10_000_000_000))))
     assert nav.localized_pose() == pose and nav.alignment()["source_ns"] == stamp
     with pytest.raises(RuntimeError, match="重定位"):
-        board.saved_pose_sample(expected, grid, ("kLoc:kRecovering", slam[1]), None, tf, 10_000_000_000)
+        board.saved_pose_sample(expected, grid, ("kLoc:kRecovering", slam[1]), None, tf, checked_clock)
     with pytest.raises(RuntimeError, match="过期"):
-        board.saved_pose_sample(expected, grid, slam, None, tf, 12_000_000_000)
+        board.saved_pose_sample(expected, grid, slam, None, tf, lambda: 12_000_000_000)
     with pytest.raises(RuntimeError, match="栅格"):
-        board.saved_pose_sample({**expected, "width": 8}, grid, slam, None, tf, 10_000_000_000)
+        board.saved_pose_sample({**expected, "width": 8}, grid, slam, None, tf, checked_clock)
     loc = S(header=header, pose=S(pose=S(position=S(x=1., y=.08), orientation=q)))
     with pytest.raises(RuntimeError, match="不一致"):
-        board.saved_pose_sample(expected, grid, slam, loc, tf, 10_000_000_000)
+        board.saved_pose_sample(expected, grid, slam, loc, tf, checked_clock)
     for coverage in (100, -1):
         grid.data = [coverage]*30
-        assert board.saved_pose_sample(expected, grid, slam, None, tf, 10_000_000_000)[0] == pose
+        assert board.saved_pose_sample(expected, grid, slam, None, tf, checked_clock)[0] == pose
     map_x = .42
-    outside, _ = board.saved_pose_sample(expected, grid, slam, None, tf, 10_000_000_000)
+    outside, _ = board.saved_pose_sample(expected, grid, slam, None, tf, checked_clock)
     assert outside["x"] == .42
+    # Original TF diverged during factory relocalization, while tracked odometry stayed near the robot.
+    map_x = 428027342821.6424
+    for located in (None, S(header=S(frame_id="map", stamp=S(sec=8, nanosec=0)), pose=loc.pose)):
+        with pytest.raises(RuntimeError, match="栅格索引"):
+            board.saved_pose_sample(expected, grid, slam, located, tf, checked_clock)
+    with pytest.raises(board.LocalizationUnavailable, match="栅格索引"):
+        nav.localized_pose(compare_loc_pose=False)
 
 
 def test_teaching_map_page_selects_heading_before_sending_versioned_goal(tmp_path, monkeypatch):
@@ -1156,6 +1616,7 @@ def test_teaching_map_page_selects_heading_before_sending_versioned_goal(tmp_pat
     geometry = Geometry(30, 20, .1, 2., -3., math.pi / 2)
     view = ui.MapWorkbench.__new__(ui.MapWorkbench)
     view.navigation_only = True
+    view.grid_tool = S(get=lambda: "查看 / 导航")
     view.display = geometry, 20., 40., 4., 5.
     view.nav_run, view.nav_stop_pending, view.nav_stop_sent = None, False, False
     view.can_start_navigation = lambda: True
@@ -1216,6 +1677,65 @@ def test_navigation_stop_can_submit_while_start_and_pose_calls_are_pending():
     view.poll_navigation()
     assert calls == [("navigation-stop", "confirmed")]
     assert view.busy and ("navigation-start", view.nav_run) in view.nav_in_flight
+
+
+def test_navigation_stop_requested_offline_is_saved_for_reconnect(tmp_path, monkeypatch):
+    from types import SimpleNamespace as S
+    import t1_map_workbench as ui
+
+    marker = tmp_path / "active-navigation.json"
+    marker.write_text('{"session":"old-run"}', encoding="utf-8")
+    monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", marker)
+    view = ui.MapWorkbench.__new__(ui.MapWorkbench)
+    view.nav_run = "old-run"
+    view.online = False
+    view.nav_status = S(set=lambda _: None)
+    view.update_navigation_controls = lambda: None
+    view.stop_navigation()
+    assert view.nav_stop_pending
+    assert json.loads(marker.read_bytes()) == {"session": "old-run", "stop_requested": True}
+
+
+@pytest.mark.parametrize(("state", "feedback", "expected"), [
+    ("arrived", {}, "已到位 · 未收到停稳回执"),
+    ("arrived", {"stop_confirmed": True, "controller_result": {"cancel_requested": True, "cancel_accepted": False}},
+     "已到位并停稳 · 已请求取消，原厂拒绝取消"),
+    ("cancelled", {}, "已取消 · 未收到停稳回执"),
+    ("cancelled", {"stopped_ns": 1}, "已取消 · 停止已确认"),
+    ("blocked", {}, "导航未完成 · 未收到停稳回执"),
+    ("waypoint_not_reached", {"factory_state": "replaced"}, "原厂导航已被接管"),
+])
+def test_navigation_status_reports_actual_stop_evidence(tmp_path, monkeypatch, state, feedback, expected):
+    from types import SimpleNamespace as S
+    import t1_map_workbench as ui
+
+    monkeypatch.setattr(ui, "ROOT", tmp_path)
+    marker = tmp_path / "active-navigation.json"
+    marker.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", marker)
+    view = ui.MapWorkbench.__new__(ui.MapWorkbench)
+    view.nav_run = "session"
+    messages = []
+    view.nav_status = S(set=messages.append)
+    view.navigation_changed = lambda: None
+    result = {"status": state, "feedback": feedback, "start_attempted": True}
+    view.navigation_status(result)
+    assert messages == [expected]
+    assert json.loads((tmp_path / "runs/session/navigation-result.json").read_bytes()) == result
+
+
+@pytest.mark.parametrize('result,expected', [
+    ({'feedback': {'path_wait': '原厂局部跟踪中止，已停稳'}}, '原厂局部跟踪中止，已停稳'),
+    ({'path_wait': '等待原厂代价图应用本次底图'}, '等待原厂代价图应用本次底图'),
+])
+def test_navigation_wait_displays_the_reported_reason(result, expected):
+    from types import SimpleNamespace as S
+    import t1_map_workbench as ui
+
+    messages = []
+    view = S(nav_stop_pending=False, nav_stop_sent=False, nav_status=S(set=messages.append))
+    ui.MapWorkbench.navigation_status(view, {'status': 'running', 'phase': 'waiting_for_clear_path', **result})
+    assert messages == [expected]
 
 
 def test_navigation_page_can_reload_saved_map_when_localization_is_missing(tmp_path, monkeypatch):
@@ -1288,6 +1808,7 @@ def test_workbench_live_layout_writes_and_reopens_before_localization(tmp_path):
     ui.navigation_only = True
     ui.db, ui.row, ui.watched = db, row, row
     ui.layout_artifact = ui.layout_extension = ui.layout_image = None
+    ui.keepout_footprint_m = .25
     ui.boot_id, ui.layout_reference, ui.layout_pose = "boot", None, None
     ui.layout_detail = ui.status = S(set=lambda text: None)
     ui.layout_button = S(configure=lambda **kwargs: None)
@@ -1308,7 +1829,7 @@ def test_workbench_live_layout_writes_and_reopens_before_localization(tmp_path):
                     semantic_class=labels.flatten(), semantic_source=sources.flatten())
         payload = base64.b64encode(semantic_cells(factory)).decode()
         for index in range(frames):
-            stamp = start + index*500_000_000
+            stamp = start + index*1_000_000_000
             now = stamp+400_000_000
             result = {"status": "tracking", "boot_id": "boot", "now_ns": now,
                       "pose": vars(PoseSample(now, .1, .1, 0., .1, .1, 0.)),
@@ -1319,7 +1840,7 @@ def test_workbench_live_layout_writes_and_reopens_before_localization(tmp_path):
     assert db.read_layout_state(row["artifact"]) == ({}, {})
     ui.toggle_layout()
     assert ui.layout_reference is not None
-    revisit(2_500_000_000)
+    revisit(4_000_000_000)
     assert db.read_layout_state(row["artifact"])[1][(1, 2)] == MOVABLE
     assert db.read_layout_state(row["artifact"])[1][(5, 0)] == STRUCTURE
 
@@ -1329,21 +1850,25 @@ def test_workbench_live_layout_writes_and_reopens_before_localization(tmp_path):
     object_points = ((3, 2), (3, 1), (4, 1))
     for x, y in object_points:
         moved[y, x], labels[y, x] = 100, 24
-    revisit(4_000_000_000)
+    revisit(7_000_000_000)
     assert db.read_layout(row["artifact"]) == {(1, 2): 0, **{point: 100 for point in object_points}}
     assert archived_cells(ui.layout_image)[2, 3] == 100
 
     moved[2, 1] = -1  # An unobserved obstacle keeps its saved state.
     for x, y in object_points:
         moved[y, x], labels[y, x], sources[y, x] = -1, 255, 0
-    revisit(5_500_000_000)
+    revisit(10_000_000_000)
     assert archived_cells(ui.layout_image)[2, 3] == 100
 
     for x, y in object_points:
         moved[y, x] = 0
-    revisit(7_000_000_000, frames=2)
+    ui.toggle_layout()
+    revisit(13_000_000_000)
     assert archived_cells(ui.layout_image)[2, 3] == 100
-    revisit(8_000_000_000, frames=1)
+    ui.toggle_layout()
+    revisit(16_000_000_000, frames=2)
+    assert archived_cells(ui.layout_image)[2, 3] == 100
+    revisit(18_000_000_000, frames=1)
     assert archived_cells(ui.layout_image)[2, 3] == 0
     assert db.read_layout(row["artifact"]) == {(1, 2): 0}
     with db.db() as connection:
@@ -1384,6 +1909,7 @@ def test_workbench_following_pose_and_saving_beyond_original_bounds(tmp_path, mo
     ui.link_log = tmp_path / "link.jsonl"
     ui.online, ui.nav_run = True, None
     ui.can_start_navigation = lambda: True
+    ui.keepout_footprint_m = .25
     arrows = []
     ui.draw_arrow = lambda x, y, *args: arrows.append((x, y))
     ui.canvas = S(delete=lambda item: None, create_image=lambda *args, **kw: None,
@@ -1404,7 +1930,7 @@ def test_workbench_following_pose_and_saving_beyond_original_bounds(tmp_path, mo
 
     def scan(start, x, geometry, cells, *, odom_offset=0.):
         payload = base64.b64encode(cells.tobytes()).decode()
-        for stamp in (start, start+500_000_000, start+1_000_000_000):
+        for stamp in (start, start+1_000_000_000, start+2_000_000_000):
             frame(stamp, x, odom_offset=odom_offset, layout={"stamp_ns": stamp,
                   "geometry": vars(geometry), "cells": payload, "body_xy": (x, .12)})
 
@@ -1421,27 +1947,31 @@ def test_workbench_following_pose_and_saving_beyond_original_bounds(tmp_path, mo
         selected = ui.teaching_identity(row["id"])
         assert selected["version"] == row["id"] and selected["boot_id"] == "boot"
         ui.can_start_navigation = lambda: False  # Recording disables navigation and map loading.
-    scan(4_000_000_000, .38, Geometry(13, 3, .05, -.10, .05, 0.), first)
+    scan(5_000_000_000, .38, Geometry(13, 3, .05, -.10, .05, 0.), first)
     assert ui.layout_geometry.x == pytest.approx(-.10)
     assert ui.layout_geometry.width == 13
     # Reproduce the 0.54 m cumulative map/odom disagreement observed after
     # leaving the old map. Each step remains continuous in the tracking stream.
-    frame(5_500_000_000, .42, odom_offset=.18)
-    frame(6_000_000_000, .48, odom_offset=.36)
-    frame(6_500_000_000, .55, odom_offset=.54)
+    frame(7_500_000_000, .42, odom_offset=.18)
+    frame(8_000_000_000, .48, odom_offset=.36)
+    frame(8_500_000_000, .55, odom_offset=.54)
     assert ui.layout_reference is not None
     # The current window now only overlaps previously saved expansion.
     next_window = np.ones((3, 8), dtype=np.uint8)
     next_window[:, -1] = 2
-    scan(7_000_000_000, .62, Geometry(8, 3, .05, .30, .05, 0.), next_window, odom_offset=.54)
+    scan(9_000_000_000, .62, Geometry(8, 3, .05, .30, .05, 0.), next_window, odom_offset=.54)
     assert ui.pose and ui.layout_geometry.contains(ui.pose.x, ui.pose.y)
     saved = db.read_layout(row["artifact"])
     assert saved[(13, 2)] == 100 and saved[(9, 2)] == 100
     assert saved[(11, 2)] == 0
 
-    ui.receive_pose({"status": "waiting", "boot_id": "boot", "detail": "原厂正在重定位"})
-    assert ui.pose is None and ui.layout_reference is None
-    scan(8_500_000_000, .72, Geometry(8, 3, .05, .40, .05, 0.), np.ones((3, 8), dtype=np.uint8))
+    refresh = ui.map_refresh
+    ui.receive_pose({"status": "waiting", "boot_id": "boot", "detail": "原厂地图到机身的 TF 已过期"})
+    assert ui.pose is None and ui.map_refresh is refresh and refresh.observations == 0
+    scan(11_500_000_000, .72, Geometry(8, 3, .05, .40, .05, 0.), np.ones((3, 8), dtype=np.uint8),
+         odom_offset=.54)
+    assert ui.pose and ui.map_refresh is refresh and refresh.observations == 1
+    ui.toggle_layout()
     assert (15, 2) not in db.read_layout(row["artifact"])
     reopened = workbench.MapWorkbench.__new__(workbench.MapWorkbench)
     reopened.db, reopened.row, reopened.layout_artifact = MapWorkspace(path), row, None
@@ -1454,7 +1984,7 @@ def test_workbench_following_pose_and_saving_beyond_original_bounds(tmp_path, mo
 
     # The body stays still when the map pose jumps. Distinguish that
     # incoming discontinuity from a previous canvas refit during expansion.
-    frame(10_000_000_000, 1.22, odom_offset=.50)
+    frame(14_000_000_000, 1.22, odom_offset=1.04)
     assert ui.pose is None
     events = [json.loads(line) for line in ui.link_log.with_name("blue-point.jsonl").read_text(
         encoding="utf-8").splitlines()]

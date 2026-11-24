@@ -48,3 +48,47 @@ def test_nonfinite_movement_rejected_before_workspace_or_ros():
                 source_id='20261112_145900_teaching_abcdef11', reason='Bad input',
                 parameters={'forward_m': float('nan'), 'left_m': 0., 'yaw_rad': 0.})
         assert not (workspace / 'runs').exists()
+
+
+@pytest.mark.parametrize(('connection_error', 'expected_status'), [
+    (ConnectionRefusedError, 'interrupted'),
+    (TimeoutError, 'feedback_lost'),
+])
+def test_stop_preserves_intent_when_startup_relay_is_unreachable(tmp_path, monkeypatch, connection_error,
+                                                                 expected_status):
+    import time
+
+    import t1_control as control
+
+    (tmp_path / 'runs').mkdir()
+    monkeypatch.setattr(control, 'ROOT', tmp_path)
+    run_id = control.prepare_live('播报测试')['run_id']
+    folder = control.folder_for(run_id)
+    control.write_packet(folder / 'control-claimed.json', {'board': 'brain'})
+    control.write_packet(folder / 'control-progress.json', {
+        'run_id': run_id, 'status': 'connecting', 'received_ns': time.time_ns() - 61_000_000_000,
+    })
+    control.write_packet(folder / '.relay.json', {'port': 1, 'token': 'fixture'})
+
+    calls = []
+
+    def unreachable(endpoint, command, timeout):
+        calls.append(command)
+        raise connection_error('local relay did not respond')
+
+    monkeypatch.setattr(control, 'call', unreachable)
+    monkeypatch.setattr(control, 'relay_request', lambda *_: pytest.fail('relaunched the claimed session'))
+    stop = {'action': 'stop', 'id': 'a' * 32}
+    receipt = control.control_request(run_id, stop)
+
+    assert receipt['status'] == expected_status
+    assert receipt['cancel_requested'] is True
+    assert receipt['last_action']['stop_confirmed'] is False
+    assert control.read(folder / 'control-startup-stop.json') == stop
+    if expected_status == 'interrupted':
+        assert control.run_status(folder) == receipt
+        assert control.control_request(run_id, stop) == receipt
+    else:
+        assert not (folder / 'terminal.json').exists()
+        assert control.run_status(folder)['cancel_requested'] is True
+    assert calls == [stop]

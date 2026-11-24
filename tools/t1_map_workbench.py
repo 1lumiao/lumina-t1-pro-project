@@ -1,6 +1,7 @@
 """Windows workbench for independent T1 Pro site maps."""
 
 import argparse
+from dataclasses import dataclass, field
 import io
 import math
 import json
@@ -15,6 +16,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
+from weakref import WeakSet
 
 from paramiko import SSHException
 from PIL import Image, ImageTk
@@ -23,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from lumina.t1_map_extension import (GridExtension, PoseGate, PoseSample, covering_grid, live_keepout_mask, registered_layout,
-                                     render_saved_layout, same_pose_solution)
+                                     render_saved_layout, same_pose_solution, static_clear_mask)
 from lumina.t1_map_navigation import RADIUS_CONFIG
 from lumina.t1_map_workspace import (
     MAX_PREVIEW_METADATA, MAX_PREVIEW_PNG, PREVIEW_HEADER, PREVIEW_MAGIC, Geometry, MapWorkspace,
@@ -42,7 +44,8 @@ RECONNECT_MAX_S = 30
 IDLE_STATUS_INTERVAL_S = 10
 POSE_DISPLAY_TIMEOUT_S = 4
 COSTMAP_VIEWS = {"工作台地图": "map", "全局代价图": "global", "局部代价图": "local"}
-COSTMAP_LEGEND = "黄橙 代价升高 · 红 阻挡 · 灰 原厂未知 · 虚线 原厂覆盖范围"
+COSTMAP_LEGEND = "黄橙 代价升高 · 红 阻挡 · 灰 原厂未知 · 虚线 原厂覆盖范围。无颜色处显示底图。"
+GRID_TOOLS = {"查看 / 导航": None, "添加占用": 100, "清除占用": 0}
 
 
 def align_costmap_layer(body, source, target, width, height):
@@ -57,6 +60,14 @@ def align_costmap_layer(body, source, target, width, height):
     affine = (xx-x0, xy-x0, x0, yx-y0, yy-y0, y0)
     with Image.open(io.BytesIO(body)) as image:
         return image.transform((width, height), Image.Transform.AFFINE, affine, Image.Resampling.NEAREST)
+
+
+def summarize_edit_readback(readback):
+    raw = {int(value): count for value, count in readback['costs'].items()}
+    counts = (('空地', raw.get(0, 0)), ('膨胀代价', sum(count for value, count in raw.items() if 0 < value < 253)),
+              ('253 阻挡', raw.get(253, 0)), ('254 占用', raw.get(254, 0)),
+              ('未知', raw.get(255, 0)), ('未覆盖', readback['outside']))
+    return '、'.join(f'{count} 格{label}' for label, count in counts if count)
 
 
 class MapDisconnected(RuntimeError):
@@ -324,7 +335,35 @@ class MapConnection:
         return result
 
 
+@dataclass
+class GridStroke:
+    geometry: Geometry
+    display: tuple
+    layer: str
+    value: int
+    cells: set = field(default_factory=set)
+    last_cell: tuple | None = None
+
+
+@dataclass
+class MapRefresh:
+    identity: tuple
+    version: str
+    clicked_ns: int
+    observations: int = 0
+    first_stamp_ns: int = 0
+    last_stamp_ns: int = 0
+    scope: str = "global"
+    scope_started: float = field(default_factory=time.monotonic)
+
+    def next_scope(self, now):
+        self.scope = "local" if self.scope == "global" else "global"
+        self.scope_started = now
+
+
 class MapWorkbench:
+    open_views = WeakSet()
+
     def __init__(self, root, db=None, *, can_start_navigation=None, navigation_changed=None, teach_on_map=None):
         self.root = root
         self.db = db or MapWorkspace(STORE)
@@ -374,20 +413,28 @@ class MapWorkbench:
         self.map_render = None
         self.layout_artifact = self.layout_extension = self.layout_image = self.layout_geometry = None
         self.layout_reference = self.layout_pose = None
+        self.map_refresh = None
+        self.obstacle_snapshots = {}
         self.resuming_layout = False
         self.layout_saved, self.layout_types = {}, {}
         self.keepout_mask = None
+        self.live_keepout = None
         self.last_keepout_feedback = None
         radius = json.loads(RADIUS_CONFIG.read_bytes())
         self.keepout_footprint_m = radius["robot_radius_m"] + radius.get("footprint_padding_m", 0.)
         self.link_log = ROOT / "runs" / f"{time.strftime('%Y%m%d_%H%M%S')}_p1_map_workbench_{uuid4().hex[:8]}" / "link.jsonl"
-        self.layout_detail = tk.StringVar(value="定位和朝向核对后可启用自动更新")
+        self.layout_detail = tk.StringVar(value="定位和朝向核对后可手动更新")
         self.keepout_detail = tk.StringVar(value="等待禁行图同步")
         self.costmap_mode = tk.StringVar(value="全局代价图" if self.navigation_only else "工作台地图")
         self.costmap_detail = tk.StringVar()
-        self.costmap_sample = None
-        self.costmap_waiting = None
+        self.costmap_snapshots = {}
         self.costmap_render = None
+        self.costmap_read_scope = "map"
+        self.manual_costmap_overlay = None
+        self.costmap_edit = None
+        self.edit_readback_detail = tk.StringVar()
+        self.grid_tool = tk.StringVar(value=next(iter(GRID_TOOLS)))
+        self.grid_press = None
         self.next_poll = 0.
         self.status = tk.StringVar(value=("可查看已保存地图 · 点「连接元仔」获取定位" if self.navigation_only
                                          else "正在连接元仔 · 可查看已保存地图"))
@@ -396,6 +443,8 @@ class MapWorkbench:
         self.landmark_index = []
         self.interval = tk.StringVar()
         self.retention = tk.StringVar()
+        self.open_views.add(self)
+        root.bind("<Destroy>", self.unregister_view, add="+")
 
         if not self.navigation_only:
             root.title("Lumina · 元仔地图工作台")
@@ -411,6 +460,8 @@ class MapWorkbench:
             row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
         toolbar = ttk.Frame(panel)
         toolbar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(12, 12))
+        actions_bar = ttk.Frame(toolbar)
+        actions_bar.pack(fill="x")
         self.toolbar = []
         actions = (("连接元仔", self.connect),)
         if not self.navigation_only:
@@ -418,14 +469,29 @@ class MapWorkbench:
                         ("新建地图", self.start), ("保存地图", self.save), ("结束建图", self.cancel),
                         ("加载并定位", self.load), ("切回所选版本", self.select), ("删除所选旧版", self.delete))
         for label, fn in actions:
-            self.toolbar.append(self.button(toolbar, label, fn))
+            self.toolbar.append(self.button(actions_bar, label, fn))
         if self.navigation_only:
-            self.nav_load_button = self.button(toolbar, "加载并定位", self.load)
+            self.nav_load_button = self.button(actions_bar, "加载并定位", self.load)
             self.nav_load_button.state(["disabled"])
-            self.layout_button = self.button(toolbar, "确认位姿并更新地图", self.toggle_layout)
+            self.layout_button = self.button(actions_bar, "开始更新地图和代价图", self.toggle_layout)
             if teach_on_map:
-                self.button(toolbar, "在此地图示教", teach_on_map)
+                self.button(actions_bar, "在此地图示教", teach_on_map)
             self.build_chat_panel(panel)
+
+        edit_bar = ttk.Frame(toolbar)
+        edit_bar.pack(fill="x", pady=(8, 0))
+        ttk.Label(edit_bar, text="地图图层").pack(side="left", padx=(0, 6))
+        layer = ttk.Combobox(edit_bar, textvariable=self.costmap_mode, values=tuple(COSTMAP_VIEWS),
+                             state="readonly", width=12)
+        layer.pack(side="left", padx=(0, 6))
+        layer.bind("<<ComboboxSelected>>", self.select_layer)
+        self.button(edit_bar, "刷新代价图", self.read_costmap_once)
+        ttk.Separator(edit_bar, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Label(edit_bar, text="手动编辑").pack(side="left", padx=(0, 6))
+        for label in GRID_TOOLS:
+            ttk.Radiobutton(edit_bar, text=label, value=label, variable=self.grid_tool).pack(side="left", padx=(0, 8))
+        self.button(edit_bar, "撤销上一步", self.undo_grid_edit)
+        ttk.Label(toolbar, textvariable=self.edit_readback_detail, wraplength=920).pack(anchor="w")
 
         self.tree = ttk.Treeview(panel, show="tree", selectmode="browse", height=16)
         self.tree.column("#0", width=248, minwidth=200)
@@ -435,9 +501,8 @@ class MapWorkbench:
         self.canvas.grid(row=2, column=1, sticky="nsew")
         self.canvas.bind("<Configure>", lambda event: self.draw())
         self.canvas.bind("<Button-1>", self.pick)
-        if self.navigation_only:
-            self.canvas.bind("<B1-Motion>", self.drag_heading)
-            self.canvas.bind("<ButtonRelease-1>", self.release_heading)
+        self.canvas.bind("<B1-Motion>", self.drag_map)
+        self.canvas.bind("<ButtonRelease-1>", self.release_map)
         self.obstacles_panel = ttk.Frame(panel)
         ttk.Label(self.obstacles_panel, text="原厂实时障碍").pack(anchor="w")
         self.obstacles_canvas = tk.Canvas(self.obstacles_panel, width=200, height=155,
@@ -464,8 +529,11 @@ class MapWorkbench:
             self.nav_stop_button = self.button(side, "停止导航", self.stop_navigation, side="top")
             ttk.Label(side, textvariable=self.nav_status, wraplength=205).pack(anchor="w", pady=(8, 0))
             if ACTIVE_NAVIGATION.is_file():
-                self.nav_run = json.loads(ACTIVE_NAVIGATION.read_bytes())["session"]
-                self.nav_status.set("有待查看的导航 · 连接后读取板端回执")
+                record = json.loads(ACTIVE_NAVIGATION.read_bytes())
+                self.nav_run = record["session"]
+                self.nav_stop_pending = bool(record.get("stop_requested"))
+                self.nav_status.set("有待提交的停止请求 · 连接后继续" if self.nav_stop_pending
+                                    else "有待查看的导航 · 连接后读取板端回执")
         else:
             for label, mode in (("在图上新增", "point"), ("用当前可信位姿新增", "robot"), ("查看 / 编辑", "edit"),
                                 ("删除地标", "delete")):
@@ -473,13 +541,9 @@ class MapWorkbench:
             self.button(side, "同层连通关系", self.connections, side="top")
         ttk.Label(side, textvariable=self.annotation, wraplength=235).pack(fill="x", pady=14)
         if not self.navigation_only:
-            self.layout_button = self.button(side, "确认位姿并更新地图", self.toggle_layout, side="top")
+            self.layout_button = self.button(side, "开始更新地图和代价图", self.toggle_layout, side="top")
         ttk.Label(side, textvariable=self.layout_detail, wraplength=235).pack(fill="x")
         ttk.Label(side, textvariable=self.keepout_detail, wraplength=235).pack(fill="x")
-        ttk.Label(side, text="地图图层").pack(anchor="w", pady=(12, 3))
-        layer = ttk.Combobox(side, textvariable=self.costmap_mode, values=tuple(COSTMAP_VIEWS), state="readonly")
-        layer.pack(fill="x")
-        layer.bind("<<ComboboxSelected>>", self.select_layer)
         ttk.Label(side, textvariable=self.costmap_detail, wraplength=235).pack(anchor="w", pady=(4, 0))
 
         settings = ttk.Frame(panel)
@@ -520,6 +584,10 @@ class MapWorkbench:
         self.remote.close()
         self.root.destroy()
 
+    def unregister_view(self, event):
+        if event.widget is self.root:
+            self.open_views.discard(self)
+
     def refresh(self, prefer=None):
         previous = prefer or (self.row and self.row["id"])
         maps, state = self.db.list()
@@ -553,8 +621,20 @@ class MapWorkbench:
             except (ValueError, OSError):
                 pass
         if old != (self.row and self.row["id"]):
+            self.costmap_read_scope = "map"
+            self.costmap_edit = None
+            self.edit_readback_detail.set("")
             self.point = None
             self.nav_goal = self.nav_press = None
+            self.grid_press = None
+            if getattr(self, "map_refresh", None):
+                self.finish_map_refresh("已切换地图，更新已结束")
+            if self.row:
+                artifact = self.row["artifact"]
+                self.costmap_snapshots.update(self.db.read_costmap_snapshots(artifact))
+                self.show_costmap_edits(self.row, self.db.read_grid_edits(artifact)[1])
+            else:
+                self.manual_costmap_overlay = None
         self.landmarks.delete(0, "end")
         self.landmark_index = self.row["visual"]["landmarks"] if self.row else []
         for landmark in self.landmark_index:
@@ -683,12 +763,28 @@ class MapWorkbench:
             threading.Thread(target=read, daemon=True).start()
 
     def select_layer(self, event=None):
+        self.costmap_read_scope = "map"
+        self.grid_press = None
+        self.canvas.delete("grid-selection")
         self.draw_obstacles()
         self.draw()
 
+    def read_costmap_once(self):
+        if (not self.online or self.build or self.chat_replay or not self.row or not self.watched
+                or self.row["artifact"] != self.watched["artifact"]):
+            self.status.set("连接元仔并加载所选地图后可刷新原厂代价图")
+            return
+        if self.costmap_mode.get() == "工作台地图":
+            self.costmap_mode.set("全局代价图")
+            self.select_layer()
+        self.costmap_read_scope = COSTMAP_VIEWS[self.costmap_mode.get()]
+        self.draw()
+
     def draw(self):
+        if getattr(self, "grid_press", None):
+            return
         canvas = self.canvas
-        canvas.delete("all")
+        canvas.delete("map-overlay")
         self.display = None
         body = self.live_png if self.build else (self.layout_image or (self.row and self.row["png"]))
         geometry = self.live_geometry if self.build else self.layout_geometry
@@ -696,22 +792,27 @@ class MapWorkbench:
         mode = getattr(self, "costmap_mode", None)
         scope = COSTMAP_VIEWS[mode.get()] if mode and not self.build and not replaying else "map"
         sample = None
+        edits = self.manual_costmap_overlay if scope != "map" else None
         label = ""
         if scope != "map":
-            matching = self.row and self.watched and self.row["artifact"] == self.watched["artifact"]
-            if not matching:
-                label = "在元仔上加载所选地图后查看代价图"
-            elif self.costmap_sample and self.costmap_sample[:2] == (scope, self.row["artifact"]):
-                sample = self.costmap_sample
+            key = (scope, self.row["artifact"]) if self.row else None
+            sample = getattr(self, "costmap_snapshots", {}).get(key)
+            if self.costmap_read_scope == scope:
+                label = "正在读取一帧原厂代价图"
+            elif sample:
                 captured = time.strftime("%H:%M:%S", time.localtime(sample[4]/1e9))
-                label = f"原厂实时回读 · {captured}\n{COSTMAP_LEGEND}"
-            elif self.costmap_waiting and self.costmap_waiting[:2] == (scope, self.row["artifact"]):
-                label = self.costmap_waiting[2]
+                label = f"原厂代价图快照 · {captured}\n{COSTMAP_LEGEND}"
+            elif not (self.row and self.watched and self.row["artifact"] == self.watched["artifact"]):
+                label = "在元仔上加载所选地图后查看代价图"
             else:
-                label = "等待原厂代价图"
+                label = "点「刷新代价图」读取一帧"
+            if edits:
+                label += "\n紫色 手动添加"
         if mode and self.costmap_detail.get() != label:
             self.costmap_detail.set(label)
         if not body or geometry is None:
+            canvas.delete("all")
+            self.map_canvas_key = None
             canvas.create_text(canvas.winfo_width()/2, canvas.winfo_height()/2,
                                text="等待原厂扫描" if self.build else "选择地图版本", fill="#d5dce2")
             return
@@ -748,34 +849,61 @@ class MapWorkbench:
             self.map_render = body, view, width, height
         _, _, width, height = self.map_render
         left, top = (dimensions[0]-width)/2, (dimensions[1]-height)/2
-        canvas.create_image(left, top, image=self.map_photo, anchor="nw")
         sx, sy = width/g.width, height/g.height
 
         def xy(x, y):
             u, v = g.pixel(x, y)
             return left+u*sx, top+(g.height-v)*sy
 
-        if sample:
-            source, layer = sample[2:4]
-            key = (source, g, width, height)
-            if not self.costmap_render or self.costmap_render[0] is not layer or self.costmap_render[1] != key:
-                aligned = align_costmap_layer(layer, source, g, width, height)
-                self.costmap_render = layer, key, ImageTk.PhotoImage(aligned)
-            canvas.create_image(left, top, image=self.costmap_render[2], anchor="nw")
-            border = [xy(*source.world(u, v)) for u, v in (
-                (0, 0), (source.width, 0), (source.width, source.height), (0, source.height), (0, 0))]
-            canvas.create_line(*[coordinate for point in border for coordinate in point],
-                               fill="#39647b", width=2, dash=(4, 4))
+        obstacles = self.displayed_obstacles() if scope == "map" and not replaying else None
+        connections = self.row["visual"]["connections"] if not self.build else ()
+        landmarks = self.landmark_index if not self.build else ()
+        canvas_key = (self.map_photo, scope, None if sample is None else sample[2:4],
+                      edits, obstacles, landmarks, connections)
+        if getattr(self, "map_canvas_key", None) != canvas_key:
+            canvas.delete("all")
+            canvas.create_image(left, top, image=self.map_photo, anchor="nw")
+            if sample:
+                source, layer = sample[2:4]
+                key = (source, g, width, height)
+                if not self.costmap_render or self.costmap_render[0] is not layer or self.costmap_render[1] != key:
+                    aligned = align_costmap_layer(layer, source, g, width, height)
+                    self.costmap_render = layer, key, ImageTk.PhotoImage(aligned)
+                canvas.create_image(left, top, image=self.costmap_render[2], anchor="nw")
+                border = [xy(*source.world(u, v)) for u, v in (
+                    (0, 0), (source.width, 0), (source.width, source.height), (0, source.height), (0, 0))]
+                canvas.create_line(*[coordinate for point in border for coordinate in point],
+                                   fill="#39647b", width=2, dash=(4, 4))
+            if edits:
+                source, overlay = edits
+                self.manual_costmap_photo = ImageTk.PhotoImage(align_costmap_layer(overlay, source, g, width, height))
+                canvas.create_image(left, top, image=self.manual_costmap_photo, anchor="nw")
 
-        if scope == "map" and not replaying and self.live_obstacles and (saved_pose or (self.build and self.live_pose)):
-            local = Geometry(**self.live_obstacles["geometry"])
-            for row, start, end in self.live_obstacles["runs"]:
-                corners = [xy(*local.world(u, v)) for u, v in (
-                    (start, row), (end, row), (end, row+1), (start, row+1))]
-                if any(left <= x <= left+width and top <= y <= top+height for x, y in corners):
-                    clipped = [(min(left+width, max(left, x)), min(top+height, max(top, y)))
-                               for x, y in corners]
-                    canvas.create_polygon(clipped, fill="#dc682e", outline="")
+            if obstacles:
+                local = Geometry(**obstacles["geometry"])
+                for row, start, end in obstacles["runs"]:
+                    corners = [xy(*local.world(u, v)) for u, v in (
+                        (start, row), (end, row), (end, row+1), (start, row+1))]
+                    if any(left <= x <= left+width and top <= y <= top+height for x, y in corners):
+                        clipped = [(min(left+width, max(left, x)), min(top+height, max(top, y)))
+                                   for x, y in corners]
+                        canvas.create_polygon(clipped, fill="#dc682e", outline="")
+
+            rows = {row["id"]: row for row in landmarks if not row.get("review")}
+            for link in connections:
+                a, b = rows.get(link["from"]), rows.get(link["to"])
+                if a and b:
+                    p, q = a["pose"], b["pose"]
+                    canvas.create_line(*xy(p["x_m"], p["y_m"]), *xy(q["x_m"], q["y_m"]),
+                                       fill="#297d75", dash=(4, 3), arrow="both" if link["bidirectional"] else "last")
+            for item in landmarks:
+                if item.get("review"):
+                    continue
+                pose = item["pose"]
+                x, y = xy(pose["x_m"], pose["y_m"])
+                canvas.create_oval(x-5, y-5, x+5, y+5, fill="#18aa9b", outline="#203631")
+                canvas.create_text(x+8, y-9, text=item["name"], fill="#00675d", anchor="w")
+            self.map_canvas_key = canvas_key
 
         if self.build:
             if self.live_pose:
@@ -783,23 +911,9 @@ class MapWorkbench:
                 self.draw_arrow(*xy(pose["x"], pose["y"]), pose["yaw"]-g.yaw, sx, sy)
             return
         self.display = g, left, top, sx, sy
-        rows = {row["id"]: row for row in self.landmark_index if not row.get("review")}
-        for link in self.row["visual"]["connections"]:
-            a, b = rows.get(link["from"]), rows.get(link["to"])
-            if a and b:
-                p, q = a["pose"], b["pose"]
-                canvas.create_line(*xy(p["x_m"], p["y_m"]), *xy(q["x_m"], q["y_m"]),
-                                   fill="#297d75", dash=(4, 3), arrow="both" if link["bidirectional"] else "last")
-        for item in self.landmark_index:
-            if item.get("review"):
-                continue
-            pose = item["pose"]
-            x, y = xy(pose["x_m"], pose["y_m"])
-            canvas.create_oval(x-5, y-5, x+5, y+5, fill="#18aa9b", outline="#203631")
-            canvas.create_text(x+8, y-9, text=item["name"], fill="#00675d", anchor="w")
         if self.point:
             x, y = xy(*self.point)
-            canvas.create_oval(x-7, y-7, x+7, y+7, outline="#1467ba", width=2)
+            canvas.create_oval(x-7, y-7, x+7, y+7, outline="#1467ba", width=2, tags="map-overlay")
         target = chat.get("goal") if matching_chat else None
         manual_goal = getattr(self, "nav_goal", None)
         terminal = chat and chat.get("status") in ("arrived", "blocked", "stopped", "taken_over")
@@ -810,7 +924,7 @@ class MapWorkbench:
             x, y = xy(target.x, target.y)
             self.draw_arrow(x, y, target.yaw-g.yaw, sx, sy, color="#8922a4")
             # The goal remains distinguishable when the blue marker reaches it.
-            self.canvas.create_oval(x-10, y-10, x+10, y+10, outline="#8922a4", width=2)
+            self.canvas.create_oval(x-10, y-10, x+10, y+10, outline="#8922a4", width=2, tags="map-overlay")
         if saved_pose:
             x, y = xy(saved_pose.x, saved_pose.y)
             self.draw_arrow(x, y, saved_pose.yaw-g.yaw, sx, sy)
@@ -821,14 +935,15 @@ class MapWorkbench:
         dx, dy = math.cos(theta)*sx, -math.sin(theta)*sy
         length = math.hypot(dx, dy)
         x2, y2 = x+27*dx/length, y+27*dy/length
-        self.canvas.create_line(x, y, x2, y2, arrow="last", fill="white", width=7)
-        self.canvas.create_line(x, y, x2, y2, arrow="last", fill=color, width=4)
-        self.canvas.create_oval(x-5, y-5, x+5, y+5, fill=color, outline="white")
+        self.canvas.create_line(x, y, x2, y2, arrow="last", fill="white", width=7, tags="map-overlay")
+        self.canvas.create_line(x, y, x2, y2, arrow="last", fill=color, width=4, tags="map-overlay")
+        self.canvas.create_oval(x-5, y-5, x+5, y+5, fill=color, outline="white", tags="map-overlay")
 
-    def canvas_world(self, event, *, within_map):
-        if not self.display:
+    def canvas_world(self, event, *, within_map, display=None):
+        display = self.display if display is None else display
+        if not display:
             return None
-        g, left, top, sx, sy = self.display
+        g, left, top, sx, sy = display
         u, v = (event.x-left)/sx, g.height-(event.y-top)/sy
         if not within_map or (0 <= u < g.width and 0 <= v < g.height):
             return g.world(u, v)
@@ -838,6 +953,16 @@ class MapWorkbench:
         if getattr(self, "chat_replay", None):
             return
         point = self.canvas_world(event, within_map=True)
+        value = GRID_TOOLS[self.grid_tool.get()]
+        if value is not None:
+            self.nav_press = None
+            if point and self.row and not self.build:
+                geometry = Geometry.factory(self.row["metadata"])
+                if geometry.contains(*point):
+                    layer = "map" if COSTMAP_VIEWS[self.costmap_mode.get()] == "map" else "costmap"
+                    self.grid_press = GridStroke(geometry, self.display, layer, value)
+                    self.paint_grid(event)
+            return
         if getattr(self, "navigation_only", False):
             self.nav_press = None
             if point and not self.nav_run:
@@ -847,6 +972,89 @@ class MapWorkbench:
         elif point:
             self.point = point
             self.draw()
+
+    def drag_map(self, event):
+        if self.grid_press:
+            self.paint_grid(event)
+        elif self.navigation_only:
+            self.drag_heading(event)
+
+    def paint_grid(self, event):
+        stroke = self.grid_press
+        point = self.canvas_world(event, within_map=True, display=stroke.display)
+        if point is None or not stroke.geometry.contains(*point):
+            stroke.last_cell = None
+            return
+        u, v = map(math.floor, stroke.geometry.pixel(*point))
+        old_u, old_v = stroke.last_cell or (u, v)
+        stroke.last_cell = u, v
+        length = max(abs(u-old_u), abs(v-old_v))
+        cells = ([(u, v)] if not length else
+                 [(round(old_u+(u-old_u)*i/length), round(old_v+(v-old_v)*i/length)) for i in range(1, length+1)])
+        shown, left, top, sx, sy = stroke.display
+        color = "#6e2eaf" if stroke.value else "#e2f6f0"
+        for cell in cells:
+            if cell in stroke.cells:
+                continue
+            stroke.cells.add(cell)
+            x, y = cell
+            outline = [shown.pixel(*stroke.geometry.world(x+dx, y+dy))
+                       for dx, dy in ((0, 0), (1, 0), (1, 1), (0, 1))]
+            self.canvas.create_polygon([(left+a*sx, top+(shown.height-b)*sy) for a, b in outline],
+                                       fill=color, tags="grid-selection")
+
+    def release_map(self, event):
+        if self.grid_press:
+            self.paint_grid(event)
+            stroke = self.grid_press
+            self.grid_press = None
+            self.canvas.delete("grid-selection")
+            self.guard(lambda: self.edit_occupancy(stroke))
+        elif self.navigation_only:
+            self.release_heading(event)
+
+    def edit_occupancy(self, stroke):
+        row = self.row
+        cells = self.db.edit_grid_cells(row['artifact'], stroke.layer, sorted(stroke.cells), stroke.value)
+        self.grid_tool.set("查看 / 导航")
+        if cells:
+            self.sync_grid_edit(row, stroke.layer, cells, stroke.value, '添加' if stroke.value else '清除')
+        else:
+            self.draw()
+
+    def undo_grid_edit(self):
+        if not self.row:
+            return
+        if edit := self.db.undo_grid_edit(self.row['artifact']):
+            layer, cells = edit
+            self.sync_grid_edit(self.row, layer, cells, 'undo', '撤销')
+        else:
+            self.status.set('当前地图没有可撤销的编辑')
+
+    def sync_grid_edit(self, row, layer, cells, value, action):
+        artifact = row["artifact"]
+        edits = self.db.read_grid_edits(artifact)
+        occupied = self.db.read_live_keepout(artifact)
+        check = {"id": uuid4().hex, "cells": cells}
+        edit = {"artifact": artifact, "check": check, "readback": {}, "value": value}
+        for view in self.open_views:
+            if view.db.path != self.db.path:
+                continue
+            if view.row and view.row["artifact"] == artifact:
+                view.costmap_edit = edit
+                view.edit_readback_detail.set("手动修正已保存 · 等待两张原厂代价图读回")
+            if view.watched and view.watched["artifact"] == artifact:
+                view.costmap_edit = edit
+                view.refresh_keepout_mask(row, (view.boot_id, artifact), occupied, edits=edits)
+                view.keepout_detail.set("编辑已保存 · 等待原厂代价图同步")
+            if view.row and view.row["artifact"] == artifact:
+                if layer == "map":
+                    view.render_layout()
+                else:
+                    view.show_costmap_edits(row, edits[1])
+                view.draw()
+        name = "地图" if layer == "map" else "全局和局部代价图"
+        self.status.set(f"{name} · 已{action} {len(cells)} 格占用")
 
     def drag_heading(self, event):
         if self.nav_press is None or self.nav_run or math.dist(self.nav_press, (event.x, event.y)) < 3:
@@ -878,7 +1086,7 @@ class MapWorkbench:
                 or not self.pose or time.monotonic() - self.pose_at > 1):
             raise ValueError("请在「地图导航」选中并定位到示教地图，等蓝箭头稳定后开始")
         if not self.layout_reference or self.layout_reference[:2] != (self.boot_id, self.row["artifact"]):
-            raise ValueError("核对蓝箭头的位置和朝向后，点「确认位姿并更新地图」，再开始示教")
+            raise ValueError("核对蓝箭头的位置和朝向后，点「开始更新地图和代价图」，再开始示教")
         self.db.verify_local_native(self.row["metadata"])
         return {**site_map_identity(self.row), "boot_id": self.boot_id, "reference_pose": vars(self.pose)}
 
@@ -890,10 +1098,14 @@ class MapWorkbench:
                     and self.pending_action is None and (not self.busy or self.background))
 
     def update_navigation_controls(self):
-        self.nav_start_button.configure(state="normal" if self.navigation_ready() else "disabled")
-        self.nav_load_button.configure(state="normal" if self.can_reload_navigation_map() else "disabled")
-        self.nav_stop_button.configure(state="normal" if self.nav_run and not self.nav_stop_pending
-                                       and not self.nav_stop_sent else "disabled")
+        enabled = (self.navigation_ready(), self.can_reload_navigation_map(),
+                   bool(self.nav_run and not self.nav_stop_pending and not self.nav_stop_sent))
+        previous = getattr(self, "_nav_enabled", (None, None, None))
+        for button, ready, was_ready in zip(
+                (self.nav_start_button, self.nav_load_button, self.nav_stop_button), enabled, previous):
+            if ready != was_ready:
+                button.configure(state="normal" if ready else "disabled")
+        self._nav_enabled = enabled
         if self.nav_goal:
             x, y, yaw = self.nav_goal
             detail = f"目标  x {x:.2f} m  y {y:.2f} m\n朝向 {math.degrees(yaw):.1f}°"
@@ -902,11 +1114,14 @@ class MapWorkbench:
         if not self.nav_run:
             detail += ("\n核对蓝箭头与现场一致后开始。" if self.same_navigation_map() and self.pose
                        else "\n等待所选地图的原厂定位。")
-        self.nav_text.set(detail)
+        if detail != getattr(self, "_nav_control_detail", None):
+            self.nav_text.set(detail)
+            self._nav_control_detail = detail
 
     def start_navigation(self):
         if not self.navigation_ready():
             return
+        clicked_ns = time.monotonic_ns()
         x, y, yaw = self.nav_goal
         payload = site_navigation_payload(self.row, self.boot_id, self.pose, {"x_m": x, "y_m": y, "yaw_rad": yaw})
         session = new_session_id()
@@ -917,17 +1132,24 @@ class MapWorkbench:
             self.nav_status.set(f"无法保存本次导航编号 · {error}")
             return
         self.nav_run = session
+        self.nav_clicked_ns = clicked_ns
+        self.nav_timing_ms = {}
         self.nav_status.set("正在核对地图版本、定位和原厂路径")
-        self.navigation_changed()
-        self.update_navigation_controls()
         self.run_navigation("navigation-start", session, goal=payload)
+        self.update_navigation_controls()
+        self.navigation_changed()
 
     def stop_navigation(self):
         if not self.nav_run:
             return
         self.nav_stop_pending = True
         self.nav_stop_due = 0.
-        self.nav_status.set("正在请求停止本次导航…")
+        label = "正在请求停止本次导航…"
+        try:
+            save(ACTIVE_NAVIGATION, {"session": self.nav_run, "stop_requested": True})
+        except OSError as error:
+            label += f"\n本机无法保存停止请求 · {error}"
+        self.nav_status.set(label)
         self.update_navigation_controls()
 
     def navigation_stopping(self):
@@ -945,20 +1167,38 @@ class MapWorkbench:
                           "cancelled": "原厂已取消 · 正在核对停稳"}
                 phases = {"checking_localization": "正在核对地图版本与同图定位",
                           "planning": "正在请求原厂全局规划",
+                          "planning_with_footprint": "正在按机身足迹重算同一目标",
+                          "waiting_for_clear_path": (feedback.get("path_wait") or result.get("path_wait")
+                                                     or "正在等待原厂代价图"),
                           "checking_body_state": "正在核对原厂机身状态",
+                          "waiting_for_body_state": "等待新的原厂停稳反馈",
                           "waiting_for_dispatch_pose": "等待发车前的新鲜同图位姿",
                           "submitting": "正在提交目标 · 等待原厂受理",
+                          "waiting_for_follow_cancel": "正在等待本次路径受理或取消终态",
                           "executing": "原厂正在导航"}
                 self.nav_status.set(labels.get(feedback.get("factory_state"),
                                     phases.get(result.get("phase"), "正在启动板端导航进程")))
             return
-        labels = {"arrived": "已到位并停稳", "cancelled": "已取消",
+        stopped = feedback.get("stop_confirmed") is not False and bool(
+            feedback.get("stop_confirmed") or result.get("stop_confirmed") or feedback.get("stopped_ns"))
+        labels = {"arrived": "已到位并停稳" if stopped else "已到位 · 未收到停稳回执", "cancelled": "已取消",
                   "waypoint_not_reached": "未通过到位核对", "not_found": "未找到板端导航记录",
                   "blocked": "导航未完成"}
         label = labels.get(state, state)
-        if feedback.get("stop_confirmed") or result.get("stop_confirmed") or feedback.get("stopped_ns"):
-            if state == "cancelled":
+        if feedback.get("factory_state") == "replaced":
+            label = "原厂导航已被接管"
+        elif state == "cancelled":
+            if stopped:
                 label += " · 停止已确认"
+            elif result.get("start_attempted") is not False:
+                label += " · 未收到停稳回执"
+        elif state in ("waypoint_not_reached", "blocked") and result.get("start_attempted") and not stopped:
+            label += " · 未收到停稳回执"
+        controller = feedback.get("controller_result", {})
+        if controller.get("cancel_requested"):
+            accepted = controller.get("cancel_accepted")
+            label += " · 已请求取消，" + {True: "原厂接受取消", False: "原厂拒绝取消",
+                                          None: "原厂取消答复未确认"}[accepted]
         if "arrival_pose_map" in feedback:
             label += (f"\n位置误差 {feedback['position_error_m']:.2f} m"
                       f" · 朝向误差 {math.degrees(abs(feedback['heading_error_rad'])):.1f}°")
@@ -969,12 +1209,17 @@ class MapWorkbench:
         run = ROOT / "runs" / self.nav_run
         try:
             run.mkdir(parents=True, exist_ok=True)
+            if hasattr(self, "nav_clicked_ns") and self.nav_clicked_ns:
+                timing = {**self.nav_timing_ms, "terminal_received": (
+                    time.monotonic_ns() - self.nav_clicked_ns) / 1e6}
+                result = {**result, "workbench_elapsed_ms": timing}
             save(run / "navigation-result.json", result)
             ACTIVE_NAVIGATION.unlink(missing_ok=True)
         except OSError as error:
             self.nav_status.set(f"{label}\n保存结果失败 · {error}")
             return
         self.nav_run = None
+        self.nav_clicked_ns = None
         self.nav_stop_pending = self.nav_stop_sent = False
         self.nav_status.set(label)
         self.navigation_changed()
@@ -1003,12 +1248,23 @@ class MapWorkbench:
             action, session = ticket
             if session != self.nav_run:
                 continue
+            if not error and action in ("navigation-start", "navigation-status") and getattr(self, "nav_clicked_ns", None):
+                elapsed_ms = (time.monotonic_ns() - self.nav_clicked_ns) / 1e6
+                field = "launch_received" if action == "navigation-start" else "first_status_received"
+                self.nav_timing_ms.setdefault(field, elapsed_ms)
             if error:
                 self.nav_status.set(f"导航请求未返回 · {error}")
                 self.nav_poll_due = self.nav_stop_due = time.monotonic() + 1
                 self.record_link_error(error)
             elif action == "navigation-stop":
                 self.navigation_stopping()
+            elif action == "navigation-start":
+                self.nav_poll_due = 0.
+                if not self.nav_stop_pending and not self.nav_stop_sent:
+                    if result["status"] in ("launched", "attached"):
+                        self.nav_status.set("板端已接单 · 等待导航进度")
+                    else:
+                        self.nav_status.set("正在核对板端启动结果")
             elif action == "navigation-status":
                 self.guard(lambda: self.navigation_status(result))
         if not self.nav_run or not self.online:
@@ -1074,6 +1330,7 @@ class MapWorkbench:
             elif error:
                 delay = 1 if self.build else 5
                 self.pose = self.live_pose = self.live_obstacles = None
+                self.reset_costmap_feedback("连接中断 · 等待原厂回执")
                 stream_interrupted = isinstance(error, MapStreamInterrupted)
                 if stream_interrupted:
                     self.layout_extension = self.layout_artifact = None
@@ -1115,7 +1372,7 @@ class MapWorkbench:
             if self.pending_action is not None:
                 pending, self.pending_action = self.pending_action, None
                 self.run(*pending)
-        if self.live_obstacles and time.monotonic()-self.live_obstacles_at > 1:
+        if self.build and self.live_obstacles and time.monotonic()-self.live_obstacles_at > 1:
             self.live_obstacles = None
             self.draw_obstacles()
             self.draw()
@@ -1124,12 +1381,8 @@ class MapWorkbench:
             self.draw()
         if self.pose and time.monotonic()-self.pose_at > POSE_DISPLAY_TIMEOUT_S:
             self.pose = None
-            self.pause_layout()
+            self.wait_for_update_pose()
             self.status.set("定位数据刷新超时 · 等待新鲜位姿")
-            self.draw()
-        costmap = getattr(self, "costmap_sample", None)
-        if costmap and time.monotonic() >= costmap[-1]:
-            self.costmap_sample = None
             self.draw()
         if not self.busy and time.monotonic() >= self.next_poll:
             if self.check_connection:
@@ -1140,12 +1393,13 @@ class MapWorkbench:
                 metadata = self.watched["metadata"]
                 payload = {k: metadata[k] for k in ("map_id", "native_files")}
                 mask = getattr(self, "keepout_mask", None)
-                if mask and mask[0] == self.watched["artifact"]:
+                if mask and mask[0] == (self.boot_id, self.watched["artifact"]):
                     payload["keepout"] = mask[1]
-                mode = getattr(self, "costmap_mode", None)
-                if mode:
-                    matching = self.row and self.row["artifact"] == self.watched["artifact"]
-                    payload["costmap_view"] = COSTMAP_VIEWS[mode.get()] if matching and not self.chat_replay else "map"
+                refresh = getattr(self, "map_refresh", None)
+                now = time.monotonic()
+                if refresh and now - refresh.scope_started >= 3.:
+                    refresh.next_scope(now)
+                payload["costmap_view"] = self.requested_costmap_scope()
                 self.run(None, lambda: self.remote.call("pose", **payload), self.receive_pose)
             elif self.online:
                 self.run(None, lambda: self.remote.call("status"), self.connected)
@@ -1222,7 +1476,7 @@ class MapWorkbench:
         self.gate = PoseGate(max_gap_ns=6_000_000_000)
         self.pause_layout()
         self.watched = self.pose = self.live_pose = self.live_obstacles = None
-        self.costmap_sample = None
+        self.reset_costmap_feedback()
         self.draw_obstacles()
         self.draw()
         self.status.set("已连接元仔 · 选择地图加载或新建地图")
@@ -1278,6 +1532,7 @@ class MapWorkbench:
                 metadata = candidate["metadata"]
                 if candidate["native_ready"] and actual == {k: metadata[k] for k in ("map_id", "native_files")}:
                     self.watched = candidate
+                    self.restore_grid_edits(candidate)
                     row = getattr(self, "row", None)
                     if ((row and row["artifact"] != candidate["artifact"])
                             or (not row and getattr(self, "navigation_only", False))):
@@ -1500,6 +1755,11 @@ class MapWorkbench:
         self.draw()
         self.draw_obstacles()
 
+    def displayed_obstacles(self):
+        if self.build:
+            return self.live_obstacles
+        return getattr(self, "obstacle_snapshots", {}).get(self.row["artifact"]) if self.row else None
+
     def draw_obstacles(self):
         mode = getattr(self, "costmap_mode", None)
         if (mode and mode.get() != "工作台地图" and not self.build) or not (self.build or self.watched):
@@ -1508,14 +1768,15 @@ class MapWorkbench:
         self.obstacles_panel.place(in_=self.canvas, relx=1., x=-12, y=12, anchor="ne")
         canvas = self.obstacles_canvas
         canvas.delete("all")
-        if not self.live_obstacles:
-            canvas.create_text(100, 77, text="暂无新鲜实时栅格", fill="#4a555c")
+        obstacles = self.displayed_obstacles()
+        if not obstacles:
+            canvas.create_text(100, 77, text="暂无障碍快照", fill="#4a555c")
             return
-        geometry = Geometry(**self.live_obstacles["geometry"])
+        geometry = Geometry(**obstacles["geometry"])
         scale = min(196/geometry.width, 151/geometry.height)
         x = (200-geometry.width*scale)/2
         y = (155+geometry.height*scale)/2
-        for row, start, end in self.live_obstacles["runs"]:
+        for row, start, end in obstacles["runs"]:
             canvas.create_rectangle(x+start*scale, y-(row+1)*scale, x+end*scale, y-row*scale,
                                     fill="#d85129", width=0)
         pose = self.live_pose if self.build else (vars(self.pose) if self.pose else None)
@@ -1526,7 +1787,7 @@ class MapWorkbench:
             canvas.create_line(cx, cy, cx+14*math.cos(angle), cy-14*math.sin(angle),
                                fill="#005bbb", width=3, arrow="last")
             canvas.create_oval(cx-3, cy-3, cx+3, cy+3, fill="#005bbb", outline="white")
-        if not self.live_obstacles["runs"]:
+        if not obstacles["runs"]:
             canvas.create_text(100, 77, text="当前窗口未标记障碍", fill="#4a555c")
 
     def clear_build(self):
@@ -1595,6 +1856,7 @@ class MapWorkbench:
             self.db.set_loaded(row["id"])
             self.watched = row
             self.boot_id = result["boot_id"]
+            self.restore_grid_edits(row)
             self.check_connection = False
             self.refresh(row["id"])
             self.status.set("定位中 · 等待原厂跟踪和同帧 TF")
@@ -1604,46 +1866,19 @@ class MapWorkbench:
 
         self.run("正在加载所选原厂地图", load_verified, done)
 
+    def reset_costmap_feedback(self, label="等待原厂回执"):
+        self.last_keepout_feedback = None
+        if hasattr(self, "keepout_detail"):
+            self.keepout_detail.set(label)
+        refresh = getattr(self, "map_refresh", None)
+        if refresh:
+            refresh.observations = 0
+            self.layout_extension = self.layout_artifact = self.live_keepout = None
+
     def receive_pose(self, result):
-        if keepout := result.get("keepout"):
-            if keepout != self.last_keepout_feedback:
-                self.record_link("keepout_update", **keepout)
-                self.last_keepout_feedback = keepout
-            labels = {
-                "subscribed": f"原厂导航已订阅禁行更新 · {keepout.get('occupied_cells', 0)} 格",
-                "waiting_for_subscribers": "等待原厂代价图订阅禁行更新",
-                "waiting_for_map": "禁行同步等待原厂地图一致",
-                "other_writer": "已有工作台在同步禁行图",
-            }
-            self.keepout_detail.set(labels[keepout["status"]])
-        updated = False
-        mode = getattr(self, "costmap_mode", None)
-        costmap = result.get("costmap", {})
-        if mode and costmap.get("scope") == COSTMAP_VIEWS[mode.get()]:
-            if costmap["status"] == "waiting_for_map" and self.watched:
-                waiting = costmap["scope"], self.watched["artifact"], costmap["detail"]
-                updated = self.costmap_sample is not None or self.costmap_waiting != waiting
-                self.costmap_waiting = waiting
-                self.costmap_sample = None
-            elif (costmap["status"] == "sampled" and self.watched and result.get("preview")
-                  and costmap["boot_id"] == self.boot_id):
-                age = costmap["age_s"] + (result.get("stream_timing") or {}).get("request_ms", 0)/1000
-                if age < POSE_DISPLAY_TIMEOUT_S:
-                    self.costmap_waiting = None
-                    body = result["preview"]
-                    if self.costmap_sample and self.costmap_sample[3] == body:
-                        body = self.costmap_sample[3]
-                    self.costmap_sample = (costmap["scope"], self.watched["artifact"], Geometry(**costmap["geometry"]),
-                                           body, costmap["stamp_ns"],
-                                           time.monotonic()+POSE_DISPLAY_TIMEOUT_S-age)
-                    updated = True
-        if result["status"] == "unchanged":
-            if updated:
-                self.draw()
-            return
         if result.get("boot_id") and result["boot_id"] != self.boot_id:
             self.watched = self.pose = self.live_obstacles = None
-            self.costmap_sample = None
+            self.reset_costmap_feedback()
             self.pause_layout()
             self.check_connection = True
             self.status.set("已检测到元仔重启 · 正在读取开机地图")
@@ -1653,17 +1888,36 @@ class MapWorkbench:
         timing = result.get("stream_timing") or {}
         if timing.get("request_ms", 0) > POSE_DISPLAY_TIMEOUT_S * 1000:
             self.pose = self.live_obstacles = None
-            self.pause_layout()
+            self.reset_costmap_feedback("回执已过期 · 等待新帧")
+            self.wait_for_update_pose()
             self.status.set("定位帧传输延迟 · 等待当前位姿")
             self.write_blue_point_event("delayed_frame", stream_timing=timing, map_id=result.get("map_id"))
             self.draw_obstacles()
             self.draw()
             return
-        obstacles = result.get("obstacles")
-        changed_obstacles = obstacles != self.live_obstacles
-        self.live_obstacles = obstacles
-        if changed_obstacles:
-            self.live_obstacles_at = time.monotonic()
+        if keepout := result.get("keepout"):
+            if keepout != self.last_keepout_feedback:
+                self.record_link("keepout_update", **keepout)
+                self.last_keepout_feedback = keepout
+            subscribers = keepout.get("costmap_subscribers", {})
+            missing = [name for scope, name in (("global", "全局"), ("local", "局部"))
+                       if subscribers.get(scope) is False]
+            waiting = f"等待原厂{'、'.join(missing)}代价图订阅" if missing else "等待原厂代价图订阅禁行更新"
+            labels = {
+                "subscribed": f"原厂导航已订阅禁行更新 · {keepout.get('occupied_cells', 0)} 格",
+                "waiting_for_subscribers": waiting,
+                "waiting_for_map": "禁行同步等待原厂地图一致",
+                "other_writer": "已有工作台在同步禁行图",
+            }
+            detail = labels[keepout["status"]]
+            if keepout.get('static_clear_cells'):
+                detail += f" · 已发送 {keepout['static_clear_cells']} 格静态空地修正"
+            self.keepout_detail.set(detail)
+        updated = self.collect_costmap_snapshot(result, timing)
+        if result["status"] == "unchanged":
+            if updated:
+                self.draw()
+            return
         sample = PoseSample(**result["pose"]) if "pose" in result else None
         prior = self.gate.previous
         state = self.gate.check(sample, now_ns=result.get("now_ns", 0),
@@ -1684,9 +1938,10 @@ class MapWorkbench:
                                         last_render=self.last_blue_point)
         self.last_pose_state = state
         self.pose = sample if state == "localized" else None
+        changed_obstacles = False
         if not (self.resuming_layout and state == "localizing" and sample and result["status"] == "tracking"):
             self.resuming_layout = False
-            self.update_layout(result, self.pose)
+            changed_obstacles = self.collect_map_observation(result, self.pose)
         if self.pose:
             self.pose_at = time.monotonic()
             label = "定位已核对" if self.layout_reference else "原厂跟踪中"
@@ -1701,38 +1956,182 @@ class MapWorkbench:
     def pause_layout(self):
         self.layout_reference = self.layout_pose = self.layout_extension = self.layout_artifact = None
         self.resuming_layout = False
+        self.finish_map_refresh("核对蓝箭头后可开始更新")
+
+    def wait_for_update_pose(self):
+        refresh = getattr(self, "map_refresh", None)
+        if refresh:
+            refresh.observations = 0
+            self.layout_extension = self.layout_artifact = self.live_keepout = None
+            self.layout_detail.set("等待新鲜位姿 · 地图暂缓写入，代价图仍可查看")
+
+    def finish_map_refresh(self, detail):
+        self.map_refresh = None
+        self.costmap_read_scope = "map"
+        self.layout_extension = self.layout_artifact = self.live_keepout = None
         if hasattr(self, "layout_button"):
-            self.layout_button.configure(text="确认位姿并更新地图")
-            self.layout_detail.set("定位和朝向核对后可启用自动更新")
+            self.layout_button.configure(text="开始更新地图和代价图")
+            self.layout_detail.set(detail)
 
     def toggle_layout(self):
         if getattr(self, "chat_replay", None):
             return
-        if self.layout_reference:
-            self.pause_layout()
+        if getattr(self, "map_refresh", None):
+            self.finish_map_refresh("已停止更新 · 保留最后的地图和代价图")
             return
         if (self.build or self.check_connection or not self.pose or time.monotonic()-self.pose_at > 1
-                or not self.watched or not self.row or self.watched["artifact"] != self.row["artifact"]):
+                or not self.boot_id or not self.watched or not self.row or not self.row.get("native_ready")
+                or self.row.get("experiment") or self.watched["artifact"] != self.row["artifact"]):
             self.layout_detail.set("等待当前地图的新鲜位姿")
             return
-        self.db.loaded(self.watched["id"], {"boot_id": self.boot_id, "pose": vars(self.pose), "verified_by": "operator"})
-        self.layout_reference = self.boot_id, self.watched["artifact"], self.pose
+        identity = self.boot_id, self.watched["artifact"]
+        if not self.layout_reference or self.layout_reference[:2] != identity:
+            self.db.loaded(self.watched["id"], {"boot_id": self.boot_id, "pose": vars(self.pose), "verified_by": "operator"})
+            self.layout_reference = *identity, self.pose
         self.layout_pose = self.pose
-        self.layout_button.configure(text="暂停自动更新地图")
-        self.layout_detail.set("自动更新已启用")
+        mode = getattr(self, "costmap_mode", None)
+        scope = "local" if mode and COSTMAP_VIEWS[mode.get()] == "local" else "global"
+        self.map_refresh = MapRefresh(identity, self.row["id"], self.pose.stamp_ns, scope=scope)
+        self.layout_extension = self.layout_artifact = self.live_keepout = None
+        self.refresh_keepout_mask(self.watched, identity, self.db.read_live_keepout(identity[1]))
+        self.layout_button.configure(text="停止更新地图和代价图")
+        self.layout_detail.set("正在持续更新 · 等待原厂观测")
+        self.draw()
 
-    def update_layout(self, result, pose):
-        if self.layout_reference is None:
-            return
+    def collect_map_observation(self, result, pose):
+        if not self.layout_reference:
+            return False
         boot, artifact, reference = self.layout_reference
-        if (not pose or not self.watched or self.watched["artifact"] != artifact
-                or self.boot_id != boot or not same_pose_solution(self.layout_pose, pose)):
+        if (not self.watched or self.watched["artifact"] != artifact or self.boot_id != boot
+                or result.get("status") == "lost" or (pose and not same_pose_solution(self.layout_pose, pose))):
             self.pause_layout()
             self.layout_detail.set("地图更新已暂停 · 请重新核对蓝箭头")
-            return
+            return False
+        if not pose:
+            self.wait_for_update_pose()
+            return False
         self.layout_pose = pose
-        extend_only = not same_pose_solution(reference, pose)
-        self.layout_detail.set(result.get("layout_detail", "等待原厂语义栅格"))
+        refresh = getattr(self, "map_refresh", None)
+        if not refresh:
+            return False
+        observation = result.get("layout")
+        if not observation:
+            return False
+        stamp = observation["stamp_ns"]
+        now = result["now_ns"]
+        if not refresh.clicked_ns < stamp <= now <= stamp + 1_000_000_000:
+            return False
+        if refresh.observations and stamp - refresh.last_stamp_ns < 400_000_000:
+            return False
+        if refresh.observations and stamp - refresh.last_stamp_ns > 2_000_000_000:
+            self.layout_extension = self.layout_artifact = self.live_keepout = None
+            refresh.observations = 0
+        if not self.observe_layout(observation, extend_only=not same_pose_solution(reference, pose), artifact=artifact):
+            self.layout_extension = self.layout_artifact = self.live_keepout = None
+            refresh.observations = 0
+            return False
+        self.observe_keepout(result)
+        if not refresh.observations:
+            refresh.first_stamp_ns = stamp
+        refresh.last_stamp_ns = stamp
+        refresh.observations += 1
+        if refresh.observations < 3:
+            self.layout_detail.set(f"采集当前地图 · 已确认 {refresh.observations}/3 帧")
+            return False
+
+        extension = self.layout_extension
+        _, keepout, previous = self.live_keepout
+        if (stamp - refresh.first_stamp_ns < 2 * keepout.interval_ns
+                and any(value == 100 and count < keepout.confirmations for value, count, _ in keepout.evidence.values())):
+            self.layout_detail.set("采集当前地图 · 等待新障碍确认")
+            return False
+        occupied = {cell: value for cell, value in keepout.confirmed.items() if value == 100}
+        changed_layout = extension.confirmed != self.layout_saved or extension.cell_types != self.layout_types
+        if changed_layout or occupied != previous:
+            self.layout_saved, self.layout_types, saved = self.db.save_map_update(
+                artifact, boot, stamp, layout=(self.layout_saved, extension.confirmed, self.layout_types, extension.cell_types),
+                keepout=(previous, occupied))
+            extension.confirmed = self.layout_saved.copy()
+            extension.cell_types = self.layout_types.copy()
+            for cell in occupied.keys() - saved.keys():
+                keepout.confirmed.pop(cell, None)
+            keepout.confirmed.update(saved)
+            self.live_keepout = refresh.identity, keepout, saved
+            self.refresh_keepout_mask(self.watched, refresh.identity, saved)
+            if changed_layout:
+                self.render_layout()
+        obstacles = result.get("obstacles")
+        changed_obstacles = self.displayed_obstacles() != obstacles
+        if changed_obstacles:
+            self.obstacle_snapshots[artifact] = obstacles
+        self.layout_detail.set("正在持续更新 · 再点一次停止")
+        return changed_obstacles
+
+    def requested_costmap_scope(self):
+        if getattr(self, "chat_replay", None) or not self.row:
+            return "map"
+        if edit := self.pending_costmap_readback():
+            return "local" if "global" in edit["readback"] else "global"
+        manual = getattr(self, "costmap_read_scope", "map")
+        if manual != "map":
+            return manual
+        refresh = getattr(self, "map_refresh", None)
+        if refresh and self.row["id"] == refresh.version:
+            return refresh.scope
+        return "map"
+
+    def pending_costmap_readback(self):
+        edit = getattr(self, "costmap_edit", None)
+        if (edit and len(edit['readback']) < 2 and self.watched
+                and self.row['artifact'] == self.watched['artifact'] == edit['artifact']):
+            return edit
+        return None
+
+    def collect_costmap_snapshot(self, result, timing):
+        scope = self.requested_costmap_scope()
+        if scope == "map":
+            return False
+        refresh = getattr(self, "map_refresh", None)
+        if refresh and self.row["id"] != refresh.version:
+            refresh = None
+        boot, artifact = refresh.identity if refresh else (self.boot_id, self.row["artifact"])
+        costmap = result.get("costmap", {})
+        body = result.get("preview")
+        if (costmap.get("scope") != scope or costmap.get("status") != "sampled"
+                or costmap.get("boot_id") != boot or not body
+                or (refresh and costmap["stamp_ns"] <= refresh.clicked_ns)
+                or costmap["age_s"] + timing.get("request_ms", 0)/1000 >= POSE_DISPLAY_TIMEOUT_S):
+            return False
+        edit = self.pending_costmap_readback()
+        if edit:
+            readback = costmap.get('edit_readback', {})
+            if readback.get('id') != edit['check']['id']:
+                return False
+            edit['readback'][scope] = {**readback, 'stamp_ns': costmap['stamp_ns']}
+            if len(edit['readback']) == 2:
+                self.record_link('manual_edit_readback', artifact=artifact, edit=edit['check'],
+                                 value=edit['value'], scopes=edit['readback'])
+                text = '原厂同格读回 · ' + ' | '.join(
+                    f'{name} {summarize_edit_readback(edit["readback"][key])}'
+                    for key, name in (('global', '全局'), ('local', '局部')))
+                for view in self.open_views:
+                    if view.costmap_edit is edit and view.row and view.row['artifact'] == artifact:
+                        view.edit_readback_detail.set(text)
+        key = scope, artifact
+        geometry = Geometry(**costmap["geometry"])
+        prior = self.costmap_snapshots.get(key)
+        if not prior or prior[2:4] != (geometry, body):
+            self.db.save_costmap_snapshot(*key, geometry, body, costmap["stamp_ns"])
+        else:
+            geometry, body = prior[2:4]
+        self.costmap_snapshots[key] = (*key, geometry, body, costmap["stamp_ns"])
+        if getattr(self, "costmap_read_scope", "map") == scope:
+            self.costmap_read_scope = "map"
+        elif refresh:
+            refresh.next_scope(time.monotonic())
+        return True
+
+    def observe_layout(self, observation, *, extend_only, artifact):
         if artifact != self.layout_artifact:
             from t1_map_replay import archived_cells
 
@@ -1744,12 +2143,7 @@ class MapWorkbench:
             self.layout_saved, self.layout_types = self.db.read_layout_state(artifact)
             self.layout_extension.confirmed = self.layout_saved.copy()
             self.layout_extension.cell_types = self.layout_types.copy()
-        observation = result.get("layout")
-        if observation is None:
-            return
         stamp = observation["stamp_ns"]
-        if not reference.stamp_ns <= stamp <= result["now_ns"] <= stamp + 1_000_000_000:
-            return
         body = observation.get("body_xy") if extend_only else None
         if extend_only and body is None:
             self.layout_detail.set("等待续建区域的同帧机身位姿")
@@ -1767,30 +2161,81 @@ class MapWorkbench:
             self.layout_detail.set("等待与已保存地图连通的空地观测")
         elif outcome == "waiting_for_body_observation":
             self.layout_detail.set("等待机器人所在区域的空地观测")
-        elif extend_only:
-            self.layout_detail.set("正在续建新区域 · 已有地图暂保留")
-        if extension.confirmed != self.layout_saved or extension.cell_types != self.layout_types:
-            previous = self.layout_saved
-            self.layout_saved, self.layout_types = self.db.save_layout(
-                artifact, previous, extension.confirmed, self.layout_types, extension.cell_types)
-            extension.confirmed = self.layout_saved.copy()
-            extension.cell_types = self.layout_types.copy()
-            if self.layout_saved != previous:
-                self.render_layout()
-                label = "续建区域已保存" if extend_only else "已自动保存地图变化"
-                self.layout_detail.set(f"{label} · 共 {len(self.layout_saved)} 格")
+        return outcome == "observed"
 
     def render_layout(self):
         self.layout_image = self.layout_geometry = None
-        self.keepout_mask = None
         if not self.row:
             return
-        artifact = self.row["artifact"]
-        cells = self.layout_saved if artifact == self.layout_artifact else self.db.read_layout(artifact)
-        self.layout_geometry, self.layout_image = render_saved_layout(self.row, cells)
-        if self.row.get("native_ready") and not self.row.get("experiment"):
-            self.keepout_mask = artifact, live_keepout_mask(
-                self.row, cells, footprint_m=getattr(self, "keepout_footprint_m", 0.))
+        self.layout_geometry, self.layout_image = render_saved_layout(self.row, self.db.read_layout(self.row["artifact"]))
+
+    def show_costmap_edits(self, row, edits):
+        self.manual_costmap_overlay = None
+        occupied = [cell for cell, value in edits.items() if value == 100]
+        if occupied:
+            geometry = Geometry.factory(row["metadata"])
+            overlay = Image.new("RGBA", (geometry.width, geometry.height))
+            for u, v in occupied:
+                overlay.putpixel((u, geometry.height - v - 1), (110, 46, 175, 210))
+            output = io.BytesIO()
+            overlay.save(output, format="PNG")
+            self.manual_costmap_overlay = geometry, output.getvalue()
+
+    def restore_grid_edits(self, row):
+        artifact = row['artifact']
+        edits = self.db.read_grid_edits(artifact)
+        if any(edits):
+            self.refresh_keepout_mask(row, (self.boot_id, artifact), self.db.read_live_keepout(artifact), edits=edits)
+
+    def refresh_keepout_mask(self, row, identity, occupied, *, edits=None):
+        artifact = row['artifact']
+        layout, types = self.db.read_layout_state(artifact)
+        map_edits, costmap_edits = self.db.read_grid_edits(artifact) if edits is None else edits
+        manual = map_edits | costmap_edits
+        mask = live_keepout_mask(row, occupied | manual, footprint_m=self.keepout_footprint_m)
+        mask['static_clear'] = static_clear_mask(row, layout, types, edits=manual)
+        edit = getattr(self, 'costmap_edit', None)
+        if edit and edit['artifact'] == artifact:
+            mask['edit_check'] = edit['check']
+        self.keepout_mask = identity, mask
+
+    def observe_keepout(self, result):
+        record = getattr(self, "live_keepout", None)
+        row = self.watched
+        artifact = row["artifact"]
+        identity = self.boot_id, artifact
+        if not record or record[0] != identity:
+            from t1_map_replay import archived_cells
+
+            geometry = Geometry.factory(row["metadata"])
+            extension = GridExtension(geometry, archived_cells(row["png"]), update_layout=True,
+                                      min_occupied_component=3, keep_new_structures=False,
+                                      clear_interval_ns=400_000_000)
+            active = self.db.read_live_keepout(artifact)
+            extension.confirmed = active.copy()
+            record = self.live_keepout = (identity, extension, active)
+        _, extension, _ = record
+        observation = result.get("layout")
+        now = result["now_ns"]
+        if extension.start_ns is not None and now - extension.start_ns > extension.interval_ns + 1_000_000_000:
+            extension.observe(None, None, stamp_ns=0, pose_stamp_ns=0, trusted=False)
+        if observation is None or observation.get("body_xy") is None or not 0 <= now - observation["stamp_ns"] <= 1_000_000_000:
+            return
+        stamp = observation["stamp_ns"]
+        if extension.start_ns is not None and stamp-extension.start_ns < extension.clear_interval_ns:
+            return
+        patch = registered_layout(extension.geometry, observation)
+        if patch is None:
+            extension.observe(None, None, stamp_ns=0, pose_stamp_ns=0, trusted=False)
+            return
+        # Ignore measurements inside the body footprint. The registered depth
+        # frame still has to report the old obstacle cell as free to clear it.
+        u, v = extension.geometry.pixel(*observation["body_xy"])
+        radius = self.keepout_footprint_m/extension.geometry.resolution
+        body = ((x, y) for x in range(math.floor(u-radius), math.ceil(u+radius))
+                for y in range(math.floor(v-radius), math.ceil(v+radius))
+                if math.hypot(x+.5-u, y+.5-v) <= radius)
+        extension.observe(*patch, stamp_ns=stamp, pose_stamp_ns=stamp, trusted=True, dynamic=body)
 
     def delete(self):
         if self.row and not self.busy and not self.build and messagebox.askyesno("删除旧版", "删除所选地图版本？", parent=self.root):

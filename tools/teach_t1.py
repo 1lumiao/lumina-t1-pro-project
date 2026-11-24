@@ -173,12 +173,13 @@ class TeachingWindow:
         recording = self.recording
         self.recording = None
         notes, key, model = self.settings()
+        cue = self.cue.get().strip()
         self.status.set("正在结束录制，随后自动学习…")
 
         def finish():
             video = recording.stop()
             write_json(recording.run / "run.json", {"decision_source": "codex_dialogue", "mode": "local_learning"})
-            return learn_task(video, recording.run, notes, "", "codex_dialogue")
+            return learn_task(video, recording.run, notes, "", "codex_dialogue", cue=cue)
 
         self.background(finish, self.learned)
 
@@ -214,9 +215,10 @@ class TeachingWindow:
 
     def analyze(self, video, notes, key, model):
         run = self.run
+        cue = self.cue.get().strip()
         write_json(run / "run.json", {"decision_source": "codex_dialogue", "mode": "local_learning"})
         self.status.set(f"正在提取示教，等待当前 Codex 对话学习 · {run.name}")
-        self.background(lambda: learn_task(video, run, notes, "", "codex_dialogue"), self.learned)
+        self.background(lambda: learn_task(video, run, notes, "", "codex_dialogue", cue=cue), self.learned)
 
     def learned(self, draft):
         if draft is None:

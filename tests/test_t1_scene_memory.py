@@ -121,9 +121,9 @@ def test_empty_model_annotation_does_not_reject_complete_stage():
              'execution_instruction': 'Approach the visible doorway', 'execution_instruction_note': None}
     plan['steps'][0]['stage'] = stage
     session = {'frames': [{'id': 'F01', 'offset_ms': 0}], 'notes': ''}
-    parsed = parse_proposal(json.dumps(plan), session, {}, require_stages=True)
+    parsed = parse_proposal(json.dumps(plan), session, {})
     assert 'execution_instruction_note' not in parsed['steps'][0]['stage']
     assert parsed['steps'][0]['stage']['execution_instruction'] == stage['execution_instruction']
     del stage['entry_condition']
     with pytest.raises(ValueError, match='阶段需要'):
-        parse_proposal(json.dumps(plan), session, {}, require_stages=True)
+        parse_proposal(json.dumps(plan), session, {})

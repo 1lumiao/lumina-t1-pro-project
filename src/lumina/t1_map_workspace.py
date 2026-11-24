@@ -36,6 +36,24 @@ def encode(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
+def write_record(path, value):
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}")
+    try:
+        with temporary.open("x", encoding="utf-8") as output:
+            output.write(encode(value))
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(path)
+        if os.name == "posix":
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def heading(value):
     return math.atan2(math.sin(value), math.cos(value))
 
@@ -243,6 +261,21 @@ class MapWorkspace:
                 CREATE TABLE IF NOT EXISTS verified_layout(
                     artifact TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
                     cells TEXT NOT NULL, cell_types TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS live_keepout(
+                    artifact TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+                    boot_id TEXT NOT NULL, stamp_ns INTEGER NOT NULL, cells TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS costmap_snapshots(
+                    artifact TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                    scope TEXT NOT NULL, geometry TEXT NOT NULL, png BLOB NOT NULL, stamp_ns INTEGER NOT NULL,
+                    PRIMARY KEY(artifact, scope));
+                CREATE TABLE IF NOT EXISTS manual_grid_cells(
+                    artifact TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                    layer TEXT NOT NULL CHECK(layer IN ('map', 'costmap')),
+                    u INTEGER NOT NULL, v INTEGER NOT NULL, value INTEGER NOT NULL CHECK(value IN (0, 100)),
+                    PRIMARY KEY(artifact, layer, u, v));
+                CREATE TABLE IF NOT EXISTS manual_grid_undo(
+                    artifact TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+                    layer TEXT NOT NULL, previous TEXT NOT NULL);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(settings)")}
             if "previous" not in columns:
@@ -484,25 +517,115 @@ class MapWorkspace:
             return self._layout_state(db, artifact)
 
     def read_layout(self, artifact):
-        return self.read_layout_state(artifact)[0]
+        with self.db() as db:
+            return self._layout_state(db, artifact)[0] | self._manual_grid_cells(db, artifact)[0]
+
+    @staticmethod
+    def _manual_grid_cells(db, artifact):
+        rows = db.execute("SELECT layer,u,v,value FROM manual_grid_cells WHERE artifact=?", (artifact,))
+        layers = {"map": {}, "costmap": {}}
+        for row in rows:
+            layers[row["layer"]][row["u"], row["v"]] = row["value"]
+        return layers["map"], layers["costmap"]
+
+    def read_grid_edits(self, artifact):
+        with self.db() as db:
+            return self._manual_grid_cells(db, artifact)
+
+    def edit_grid_cells(self, artifact, layer, cells, value):
+        with self.db(write=True) as db:
+            map_edits, costmap_edits = self._manual_grid_cells(db, artifact)
+            current = map_edits if layer == 'map' else costmap_edits
+            previous = [(u, v, current.get((u, v))) for u, v in cells if current.get((u, v)) != value]
+            if previous:
+                self._put_grid_cells(db, artifact, layer, ((u, v, value) for u, v, _ in previous))
+                db.execute("INSERT INTO manual_grid_undo VALUES (?,?,?) ON CONFLICT(artifact) DO UPDATE SET "
+                           "layer=excluded.layer,previous=excluded.previous", (artifact, layer, encode(previous)))
+            return [(u, v) for u, v, _ in previous]
+
+    @staticmethod
+    def _put_grid_cells(db, artifact, layer, cells):
+        db.executemany("INSERT INTO manual_grid_cells VALUES (?,?,?,?,?) "
+                       "ON CONFLICT(artifact,layer,u,v) DO UPDATE SET value=excluded.value",
+                       ((artifact, layer, u, v, value) for u, v, value in cells))
+
+    def undo_grid_edit(self, artifact):
+        with self.db(write=True) as db:
+            row = db.execute("SELECT layer,previous FROM manual_grid_undo WHERE artifact=?", (artifact,)).fetchone()
+            if row is None:
+                return None
+            layer, previous = row['layer'], json.loads(row['previous'])
+            db.executemany("DELETE FROM manual_grid_cells WHERE artifact=? AND layer=? AND u=? AND v=?",
+                           ((artifact, layer, u, v) for u, v, value in previous if value is None))
+            self._put_grid_cells(db, artifact, layer, (cell for cell in previous if cell[2] is not None))
+            db.execute("DELETE FROM manual_grid_undo WHERE artifact=?", (artifact,))
+            return layer, [(u, v) for u, v, _ in previous]
+
+    def read_costmap_snapshots(self, artifact):
+        with self.db() as db:
+            rows = db.execute("SELECT scope,geometry,png,stamp_ns FROM costmap_snapshots WHERE artifact=?", (artifact,))
+            return {(r["scope"], artifact): (r["scope"], artifact, Geometry(**json.loads(r["geometry"])),
+                                             r["png"], r["stamp_ns"]) for r in rows}
+
+    def save_costmap_snapshot(self, scope, artifact, geometry, png, stamp_ns):
+        with self.db(write=True) as db:
+            db.execute("INSERT INTO costmap_snapshots VALUES (?,?,?,?,?) ON CONFLICT(artifact,scope) "
+                       "DO UPDATE SET geometry=excluded.geometry,png=excluded.png,stamp_ns=excluded.stamp_ns",
+                       (artifact, scope, encode(vars(geometry)), png, stamp_ns))
+
+    def read_live_keepout(self, artifact):
+        with self.db() as db:
+            row = db.execute("SELECT cells FROM live_keepout WHERE artifact=?", (artifact,)).fetchone()
+            return {tuple(point): 100 for point in json.loads(row["cells"])} if row else {}
+
+    def save_live_keepout(self, artifact, boot_id, stamp_ns, previous, occupied):
+        with self.db(write=True) as db:
+            return self._save_live_keepout(db, artifact, boot_id, stamp_ns, previous, occupied)
+
+    @staticmethod
+    def _save_live_keepout(db, artifact, boot_id, stamp_ns, previous, occupied):
+        row = db.execute("SELECT boot_id,stamp_ns,cells FROM live_keepout WHERE artifact=?", (artifact,)).fetchone()
+        current = {tuple(point) for point in json.loads(row["cells"])} if row else set()
+        # The map owns confirmed cells. Boot IDs only scope the order of sensor samples.
+        if row and row["boot_id"] == boot_id and row["stamp_ns"] >= stamp_ns:
+            return dict.fromkeys(current, 100)
+        current.difference_update(previous.keys() - occupied.keys())
+        current.update(occupied.keys() - previous.keys())
+        db.execute("INSERT INTO live_keepout VALUES (?,?,?,?) ON CONFLICT(artifact) DO UPDATE SET "
+                   "boot_id=excluded.boot_id,stamp_ns=excluded.stamp_ns,cells=excluded.cells",
+                   (artifact, boot_id, stamp_ns, encode(sorted(current))))
+        return dict.fromkeys(current, 100)
 
     def save_layout(self, artifact, previous, cells, previous_types=None, cell_types=None):
         with self.db(write=True) as db:
-            current, types = self._layout_state(db, artifact)
-            for point in previous.keys() - cells.keys():
-                if current.get(point) == previous[point]:
-                    current.pop(point)
-            current.update({point: value for point, value in cells.items() if previous.get(point) != value})
-            for point, kind in (cell_types or {}).items():
-                if (previous_types or {}).get(point) != kind and types.get(point) != STRUCTURE:
-                    types[point] = kind
-            # A simultaneous writer with newer wall evidence takes precedence.
-            current = {point: value for point, value in current.items()
-                       if value != 0 or types.get(point) != STRUCTURE}
-            db.execute("INSERT INTO verified_layout VALUES (?,?,?) ON CONFLICT(artifact) "
-                       "DO UPDATE SET cells=excluded.cells,cell_types=excluded.cell_types",
-                       (artifact, encode(sorted(current.items())), encode(sorted(types.items()))))
-            return current, types
+            return self._save_layout(db, artifact, previous, cells, previous_types, cell_types)
+
+    def _save_layout(self, db, artifact, previous, cells, previous_types, cell_types):
+        current, types = self._layout_state(db, artifact)
+        for point in previous.keys() - cells.keys():
+            if current.get(point) == previous[point]:
+                current.pop(point)
+        current.update({point: value for point, value in cells.items() if previous.get(point) != value})
+        for point, kind in (cell_types or {}).items():
+            if (previous_types or {}).get(point) != kind and types.get(point) != STRUCTURE:
+                types[point] = kind
+        # A simultaneous writer with newer wall evidence takes precedence.
+        current = {point: value for point, value in current.items()
+                   if value != 0 or types.get(point) != STRUCTURE}
+        db.execute("INSERT INTO verified_layout VALUES (?,?,?) ON CONFLICT(artifact) "
+                   "DO UPDATE SET cells=excluded.cells,cell_types=excluded.cell_types",
+                   (artifact, encode(sorted(current.items())), encode(sorted(types.items()))))
+        return current, types
+
+    def save_map_update(self, artifact, boot_id, stamp_ns, *, layout, keepout):
+        with self.db(write=True) as db:
+            row = db.execute("SELECT boot_id,stamp_ns,cells FROM live_keepout WHERE artifact=?", (artifact,)).fetchone()
+            if row and row["boot_id"] == boot_id and row["stamp_ns"] >= stamp_ns:
+                cells, types = self._layout_state(db, artifact)
+                return cells, types, {tuple(point): 100 for point in json.loads(row["cells"])}
+            cells, types = self._save_layout(db, artifact, *layout)
+            occupied = self._save_live_keepout(db, artifact, boot_id, stamp_ns, *keepout)
+            return cells, types, occupied
 
     def configure(self, seconds, keep):
         if seconds < 0 or (keep is not None and keep < 0):

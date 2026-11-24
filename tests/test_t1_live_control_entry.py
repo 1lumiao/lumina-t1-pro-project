@@ -88,7 +88,8 @@ def test_observation_route_uses_brain_and_old_terminal_cannot_reopen(tmp_path):
         assert len(opened) == 1
 
 
-def test_release_uses_both_boards_with_a_non_motion_smoke_check():
+@pytest.mark.parametrize("dynamic_keepout", [False, True])
+def test_release_uses_both_boards_with_a_non_motion_smoke_check(dynamic_keepout):
     import t1_agent_remote as remote
     checks = []
 
@@ -106,11 +107,16 @@ def test_release_uses_both_boards_with_a_non_motion_smoke_check():
         def motion_board(self):
             return self.board("motion_control")
 
-    with patch.object(remote, "TeachingConnection", Connection):
-        receipt = remote.deploy_direct_control()
+    with (patch.object(remote, "TeachingConnection", Connection),
+          patch.object(remote, "configure_upper_peer", return_value={"status": "ready", "motion_commands_sent": False}),
+          patch.object(remote, "configure_factory_keepout", return_value=[])):
+        receipt = remote.deploy_direct_control(dynamic_keepout=dynamic_keepout)
     assert receipt["status"] == "deployed"
     assert list(receipt["boards"]) == ["brain", "motion_control"]
+    assert receipt["upper_peer"]["motion_commands_sent"] is False
     assert checks == [("brain", ["control-check"]), ("motion_control", ["control-check"])]
+    if dynamic_keepout:
+        assert receipt["factory_keepout_runtime_verified"] is False
 
 
 def test_startup_reader_allows_a_longer_first_packet_then_restores_running_timeout():
@@ -257,3 +263,92 @@ def test_chat_pose_rejects_a_delayed_complete_frame_like_the_map_workbench():
         link.call.return_value = {"status": "tracking", "stream_timing": {"request_ms": 4100}}
         result = robot.pose({"map_id": "3"}, 0)
     assert result == {"status": "waiting", "detail": "定位帧传输延迟 · 等待当前位姿"}
+@pytest.mark.parametrize("plugin_loads", [False, True])
+def test_dynamic_costmap_deploy_prechecks_plugin_before_configuring_factory(tmp_path, monkeypatch, plugin_loads):
+    import t1_agent_remote as remote
+
+    class LocalSftp:
+        def path(self, name):
+            return tmp_path / name.lstrip("/")
+
+        def lstat(self, name):
+            return self.path(name).lstat()
+
+        def mkdir(self, name, mode):
+            self.path(name).mkdir(mode=mode)
+
+        def open(self, name, mode):
+            return self.path(name).open(mode)
+
+        def putfo(self, stream, name, **kwargs):
+            self.path(name).write_bytes(stream.read())
+
+        def chmod(self, name, mode):
+            self.path(name).chmod(mode)
+
+        def posix_rename(self, source, target):
+            self.path(source).replace(self.path(target))
+
+        rename = posix_rename
+
+        def remove(self, name):
+            self.path(name).unlink()
+
+    sftp = LocalSftp()
+    algorithm = "/robot/software/algorithm"
+    package = f"{algorithm}/nav2_costmap_2d"
+    index = sftp.path(package + "/share/ament_index/resource_index/nav2_costmap_2d__pluginlib__plugin/nav2_costmap_2d")
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"share/nav2_costmap_2d/costmap_plugins.xml\n")
+    (tmp_path / package.lstrip("/") / "lib").mkdir()
+    (tmp_path / package.lstrip("/") / "share/nav2_costmap_2d").mkdir()
+    config = tmp_path / algorithm.lstrip("/") / "nav2_bringup/share/nav2_bringup/config"
+    config.mkdir(parents=True)
+    profiles = [config / f"nav2_t1_{scope}.yaml" for scope in ("dog", "wheel")]
+    original = b"".join(f"{scope}_costmap:\n  {scope}_costmap:\n    ros__parameters:\n"
+                        "      global_frame: map\n      plugins: [obstacle_layer, inflation_layer]\n".encode()
+                        for scope in ("global", "local"))
+    for path in profiles:
+        path.write_bytes(original)
+    sftp.path("/agent").mkdir()
+    compiled = sftp.path("/agent/factory-nav2-build-release/liblumina_t1_costmap.so")
+    monkeypatch.setattr(remote, "factory_nav2_sdk_packages", lambda: [("sdk.deb", b"development headers")])
+
+    def execute(client, command, **kwargs):
+        assert all(path.read_bytes() == original for path in profiles)
+        if "--build" in command:
+            assert "dpkg-deb" in command
+            compiled.parent.mkdir()
+            compiled.write_bytes(b"\x7fELF test artifact")
+            return {"exit_code": 0, "stdout": f"=> {package}/lib/libnav2_costmap_2d_core.so", "stderr": ""}
+        assert "check_lumina_plugin" in command and b"lumina_t1_costmap_" in index.read_bytes()
+        return {"exit_code": 0 if plugin_loads else 1, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(remote, "execute_capture", execute)
+    board = SimpleNamespace(base="/agent", release="/agent/releases/release", client=None, sftp=sftp)
+    if plugin_loads:
+        assert all(item["changed"] for item in remote.configure_factory_keepout(board))
+        assert all(b"lumina::DynamicKeepout" in path.read_bytes() for path in profiles)
+    else:
+        with pytest.raises(RuntimeError, match="加载预检"):
+            remote.configure_factory_keepout(board)
+        assert all(path.read_bytes() == original for path in profiles)
+        assert index.read_bytes() == b"share/nav2_costmap_2d/costmap_plugins.xml\n"
+
+
+
+
+def test_terminal_control_without_a_guard_does_not_wait_for_remote_process_exit():
+    from contextlib import ExitStack
+    from t1_control import SSHSession
+
+    session = SSHSession.__new__(SSHSession)
+    closed = []
+    session.resources = ExitStack()
+    session.resources.callback(closed.append, "resources")
+    session.writer = SimpleNamespace(channel=SimpleNamespace(shutdown_write=lambda: closed.append("eof")))
+    session.reader = SimpleNamespace(channel=SimpleNamespace(exit_status_ready=lambda: pytest.fail("terminal receipt already received")))
+    session.guard_write = None
+    session.acknowledged_terminal = True
+    session.close()
+    assert closed == ["eof", "resources"]

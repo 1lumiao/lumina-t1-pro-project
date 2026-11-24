@@ -3,7 +3,6 @@
   "model": "codex_dialogue",
   "wire_api": "dialogue_mailbox",
   "timeout_seconds": null,
-  "stage_check_enabled": false,
   "goal_check_enabled": false,
   "ace_grounding_enabled": false,
   "role": "All project model reasoning is supplied by the current Codex conversation",

@@ -255,10 +255,13 @@ class FactoryMapBackend:
                 'status': result.header.status.value, 'message': result.header.message})
         return result
 
-    def observe(self):
+    def observe(self, *, until_state=False):
         end = time.monotonic() + 1.
-        while time.monotonic() < end:
-            self.ros.spin_once(self.node, timeout_sec=.1)
+        while not (until_state and self.state):
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                break
+            self.ros.spin_once(self.node, timeout_sec=min(.1, remaining))
         return self.state
 
     def wait_for(self, predicate):
@@ -305,7 +308,7 @@ class FactoryMapBackend:
         root=Path(__file__).resolve().parents[2]
         robot=Robot(self.node,json.loads((root/'configs/t1_agent_rgbd.json').read_bytes()),False)
         native=FactoryNavigation(robot)
-        mapped=MapNavigation(native,identity)
+        mapped=MapNavigation(native,identity,workspace=getattr(self, 'workspace', None))
         robot.spin(.4)
         mapped.prepare()
         return mapped.alignment()
@@ -318,4 +321,5 @@ def teaching_map_command(workspace, run, action):
     with (workspace / 'runs/.mapping.lock').open('a') as lock:
         flock(lock, LOCK_EX | LOCK_NB)
         with FactoryMapBackend() as backend:
+            backend.workspace = workspace
             return TeachingMap(run, backend, workspace / 'data/maps/factory').command(action)

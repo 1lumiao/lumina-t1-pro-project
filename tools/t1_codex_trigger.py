@@ -91,19 +91,27 @@ def current_target(api, uia):
     if len(main) != 1:
         raise RuntimeError("无法唯一识别当前对话页面，未发送")
     document = main[0]
-    modes = [element.CurrentName for element in elements(api, document, uia.UIA_ButtonControlTypeId, uia)]
-    if not any("Codex" in label and ("当前模式" in label or "current mode" in label.lower()) for label in modes):
-        raise RuntimeError("当前页面没有处于 Codex 模式，未发送")
     editors = [element for element in elements(api, document, uia.UIA_EditControlTypeId, uia)
                if element.CurrentIsEnabled and not element.CurrentIsOffscreen]
     if len(editors) != 1:
         raise RuntimeError("无法唯一识别 Codex 输入框，未发送")
-    models = [label for label in modes if re.match(r"^(GPT-|o\d)", label) and len(label) < 70]
-    return document, editors[0], {"window": hwnd, "title": document.CurrentName,
+    editor = editors[0]
+    buttons = [element.CurrentName or "" for element in elements(api, document, uia.UIA_ButtonControlTypeId, uia)]
+    mode = [label for label in buttons if "当前模式" in label or "current mode" in label.casefold()]
+    if mode:
+        codex_page = any(re.search(r"\bCodex\b", label, re.IGNORECASE) for label in mode)
+    else:
+        # Current desktop builds expose the composer name instead of a mode button.
+        name = " ".join((editor.CurrentName or "").split()).casefold()
+        codex_page = name in ("和 codex 一起工作", "work with codex")
+    if not codex_page:
+        raise RuntimeError("无法核验当前页面是 Codex 对话，未发送")
+    models = [label for label in buttons if re.match(r"^(GPT-|o\d)", label) and len(label) < 70]
+    return document, editor, {"window": hwnd, "title": document.CurrentName,
         "model_label": models[0] if len(models) == 1 else None,
         "thread_id": resolve_thread(document.CurrentName),
         "desktop_executable": str(desktop_executable),
-        "document_id": list(document.GetRuntimeId()), "composer_id": list(editors[0].GetRuntimeId())}
+        "document_id": list(document.GetRuntimeId()), "composer_id": list(editor.GetRuntimeId())}
 
 
 def capture_target():
@@ -209,8 +217,11 @@ def trigger(folder, run_id, operation, target=None, *, verification=False, sende
         "首个 next 同时登记接收。按返回的 request.instructions、task、必要附件和实际回执做本轮决策，"
         "无需重读请求文件、源码、SDK 或历史日志。用 dialogue reply --request-id ... --response-json ... --wait 24 "
         "提交一份 JSON 并读下一次回执。按原运行编号跟进到终态，不要重新发起。"
+        "示教动作决策用请求中给出的动作块格式，一次返回按现有证据能决定的连续动作。"
         "以包内 execute 为本趟运动标记，学习和预览不授权运动。"
-        "执行中只更新工作台，终态按实际回执简短回复。")
+        "执行中只更新工作台。终态按实际回执简短回复，分别说明上肢控制状态和物品交接结果。"
+        "用户报告已经放到手上时保留这个现场事实。持位中断或步骤未完成时，交接结果按现场证据表述，"
+        "缺少证据就说交接未核验。")
     try:
         target = target or capture_target()
         packet["target"] = target

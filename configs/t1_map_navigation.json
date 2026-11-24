@@ -1,5 +1,6 @@
 {
   "robot_radius_m": 0.25,
   "footprint_padding_m": 0.0,
+  "wheel_footprint_soft_cost_scale": 2.0,
   "taught_stop_search_radius_m": 0.60
 }

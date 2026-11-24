@@ -50,20 +50,17 @@ class UpperHold:
                 began = time.monotonic()
                 with self.lock:
                     if self.target is not None:
+                        self.check()
+                        if self.stop_event.is_set():
+                            return
                         if self.cancelled():
                             raise InterruptedError('取消或外部接管')
+                        sending = time.monotonic()
                         if previous is not None:
-                            gap = began - previous
-                            self.max_gap_s = max(self.max_gap_s, gap)
-                            # Original application 100 ms deadline; factory watchdog is 200 ms.
-                            if gap > .10:
-                                raise RuntimeError('上肢发帧延迟超限')
-                        self.check()
-                        if time.monotonic() - began > .10:
-                            raise RuntimeError('上肢反馈检查延迟超限')
+                            self.max_gap_s = max(self.max_gap_s, sending - previous)
                         self.publish(*self.target)
                         self.frames += 1
-                        previous = time.monotonic()
+                        previous = sending
                     else:
                         previous = None
                 self.stop_event.wait(max(0., .01 - (time.monotonic() - began)))

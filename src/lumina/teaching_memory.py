@@ -7,7 +7,7 @@ import zipfile
 from contextlib import closing
 
 
-def _cue(value):
+def normalize_cue(value):
     value = unicodedata.normalize("NFKC", value).strip().casefold()
     if not value:
         raise ValueError("请输入召回词")
@@ -21,19 +21,27 @@ def _connect(path):
         cue TEXT NOT NULL, version INTEGER NOT NULL, session_id TEXT NOT NULL, draft TEXT NOT NULL,
         PRIMARY KEY (cue, version), UNIQUE (cue, session_id)
     )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS retired_tasks (
+        cue TEXT NOT NULL, version INTEGER NOT NULL, session_id TEXT NOT NULL, source_session_id TEXT NOT NULL,
+        PRIMARY KEY (cue, version), UNIQUE (cue, session_id)
+    )""")
     return connection
 
 
 def save_memory(path, cue, draft, *, prepare=None):
-    cue = _cue(cue)
+    cue = normalize_cue(cue)
     with closing(_connect(path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute("SELECT version FROM tasks WHERE cue = ? AND session_id = ?",
                                       (cue, draft["session_id"])).fetchone()
         if existing:
             return existing[0]
-        version = connection.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM tasks WHERE cue = ?",
-                                     (cue,)).fetchone()[0]
+        if connection.execute("SELECT 1 FROM retired_tasks WHERE cue = ? AND session_id = ?",
+                              (cue, draft["session_id"])).fetchone():
+            raise ValueError("该示教任务版本已清除，请用新的学习编号")
+        version = connection.execute("""SELECT COALESCE(MAX(version), 0) + 1 FROM (
+            SELECT version FROM tasks WHERE cue = ? UNION ALL SELECT version FROM retired_tasks WHERE cue = ?
+        )""", (cue, cue)).fetchone()[0]
         if prepare:
             prepare(version)
         connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)",
@@ -41,16 +49,64 @@ def save_memory(path, cue, draft, *, prepare=None):
         return version
 
 
-def recall_memory(path, cue):
-    cue = _cue(cue)
+def recall_memory(path, cue, *, source_session_id=None):
+    cue = normalize_cue(cue)
     if not path.is_file():
         raise ValueError("还没有已保存的任务记忆")
     with closing(_connect(path)) as connection:
-        row = connection.execute("SELECT version, draft FROM tasks WHERE cue = ? ORDER BY version DESC LIMIT 1",
-                                 (cue,)).fetchone()
-    if row is None:
-        raise ValueError("没有找到这个召回词对应的任务")
-    return row[0], json.loads(row[1])
+        rows = connection.execute("SELECT version, draft FROM tasks WHERE cue = ? ORDER BY version DESC", (cue,))
+        for version, payload in rows:
+            draft = json.loads(payload)
+            if source_session_id is None or draft.get("source_session_id", draft["session_id"]) == source_session_id:
+                return version, draft
+    raise ValueError("没有找到这个召回词对应的任务")
+
+
+def reusable_action_blocks(path, cue):
+    if not path.is_file():
+        return []
+    with closing(_connect(path)) as connection:
+        rows = connection.execute('''SELECT cue, version, session_id, draft FROM tasks AS candidate
+            WHERE cue != ? AND version = (SELECT MAX(version) FROM tasks WHERE cue = candidate.cue)
+            ORDER BY cue''', (normalize_cue(cue),))
+        return [{'cue': other, 'version': version, 'session_id': session, 'step': index,
+                 'action': step['action'], 'target': step['target'], 'block': step['action_block']}
+                for other, version, session, payload in rows
+                for index, step in enumerate(json.loads(payload)['task'].get('steps', ()), 1) if step.get('action_block')]
+
+
+def retire_memory(path, cue, version, *, source_session_id):
+    """Remove one learned draft and retain its identity to block stale task packages."""
+    cue = normalize_cue(cue)
+    if not path.is_file():
+        raise ValueError("还没有已保存的任务记忆")
+    with closing(_connect(path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        retired = connection.execute("SELECT session_id, source_session_id FROM retired_tasks WHERE cue = ? AND version = ?",
+                                     (cue, version)).fetchone()
+        if retired:
+            session_id, source = retired
+        else:
+            row = connection.execute("SELECT session_id, draft FROM tasks WHERE cue = ? AND version = ?",
+                                     (cue, version)).fetchone()
+            if row is None:
+                raise ValueError("找不到指定要清除的任务版本")
+            session_id, payload = row
+            source = json.loads(payload).get("source_session_id", session_id)
+        if source != source_session_id:
+            raise ValueError("指定任务版本与所选原示教录制不一致")
+        if not retired:
+            connection.execute("INSERT INTO retired_tasks VALUES (?, ?, ?, ?)", (cue, version, session_id, source))
+            connection.execute("DELETE FROM tasks WHERE cue = ? AND version = ?", (cue, version))
+        return session_id
+
+
+def memory_is_retired(path, cue, session_id):
+    if not path.is_file():
+        return False
+    with closing(_connect(path)) as connection:
+        return connection.execute("SELECT 1 FROM retired_tasks WHERE cue = ? AND session_id = ?",
+                                  (normalize_cue(cue), session_id)).fetchone() is not None
 
 
 def export_memory(destination, run, cue, version, draft):
@@ -66,8 +122,10 @@ def export_memory(destination, run, cue, version, draft):
     available = {row["id"]: row for row in session["frames"]}
     if not needed <= available.keys():
         raise ValueError("缺少任务引用的示教画面")
-    package = {"schema_version": 1, "cue": _cue(cue), "version": version,
+    package = {"schema_version": 1, "cue": normalize_cue(cue), "version": version,
                "session_id": draft["session_id"], "task": draft["task"], "frames": []}
+    if draft.get('evidence_coverage'):
+        package['evidence_coverage'] = draft['evidence_coverage']
     if draft.get("source_session_id"):
         package["source_session_id"] = draft["source_session_id"]
     # Preserve intermediate measured movements even when the model only cites
@@ -83,7 +141,7 @@ def export_memory(destination, run, cue, version, draft):
         package['teaching_map'] = session['teaching_map']
         if session['teaching_map'].get('navigation_ready'):
             package['mapped_route'] = json.loads((run/'mapped-route.json').read_bytes())
-    if "notes" in references:
+    if session.get("notes"):
         package["notes"] = session["notes"]
     content = io.BytesIO()
     with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED) as archive:

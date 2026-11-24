@@ -24,46 +24,29 @@ from PIL import Image
 from .t1_factory_map import MAP_ID
 from .t1_map_extension import PoseSample, decode_keepout_mask, same_pose_solution
 from .t1_map_navigation import (
-    COSTMAP_NODES, GLOBAL_MAP, LOCALIZATION, SLAM, FactoryMapRequestRejected, LocalizationUnavailable, MapNavigation,
-    geometry_matches, latest_localization_tf, planar_pose, require_free_goal, resolve_factory_map, saved_pose_sample,
+    COSTMAP_NODES, GLOBAL_MAP, LIVE_KEEPOUT_TOPIC, LOCALIZATION, SLAM, FactoryBaseReader, FactoryMapRequestRejected, FactoryPathUnavailable,
+    LocalizationUnavailable, MapLoadBinding, MapNavigation,
+    bound_costmap_service, geometry_matches, keepout_message, keepout_publisher, latest_localization_tf,
+    planar_pose, read_factory_navigation_grid, resolve_factory_map, saved_pose_sample,
 )
 from .t1_map_workspace import (
-    MAX_PREVIEW_METADATA, MAX_PREVIEW_PNG, PREVIEW_HEADER, PREVIEW_MAGIC, Geometry, digest, encode, heading, native_inventory, render_grid,
+    MAX_PREVIEW_METADATA, MAX_PREVIEW_PNG, PREVIEW_HEADER, PREVIEW_MAGIC, Geometry, digest, encode, heading, native_inventory, render_grid, write_record,
 )
 from .t1_mapped_route import rigid_alignment, transform_pose
 from .t1_native_navigation import GRID, FactoryNavigation, fresh_base_odometry, stamp_ns, yaw_of
 from .t1_rgbd import decode_image
 from .t1_teaching_capture import cancellation_file
 from .t1_teaching_map import FactoryMapBackend, TeachingMap
-from .t1_visual_runtime import IMAGE, STATE, Robot
+from .t1_visual_runtime import IMAGE, Robot, wait_for_navigation_body
 
 
 MAPPING_CAMERA_TOPICS = ("/percep/stereo/left", "/percep/stereo/right")
 MAPPING_POSE_TOPICS = (LOCALIZATION, "/odometry", "/map_loop_kf_odom", "/keyframe_pose")
 FACTORY_KEEPOUT_TOPIC = "/keepout_zones"
-LIVE_KEEPOUT_TOPIC = "/lumina/dynamic_keepout/mask"
 
 
 def report_progress(detail):
     print(encode({"event": "site_map_progress", "detail": detail}), flush=True)
-
-
-def write_record(path, value):
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}")
-    try:
-        with temporary.open("x", encoding="utf-8") as output:
-            output.write(encode(value))
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(path)
-        if os.name == "posix":
-            directory = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 class SiteMapping(TeachingMap):
@@ -376,9 +359,9 @@ def serve_mapping_preview(workspace, session, commands, wire):
         serve_preview_samples(backend, commands, wire, sample)
 
 
-def localization(backend, identity, profile, *, cancelled=lambda: False):
+def localization(backend, identity, profile, *, cancelled=lambda: False, workspace=None, resources=None):
     robot = Robot(backend.node, profile, False, cancelled)
-    mapped = MapNavigation(FactoryNavigation(robot), identity)
+    mapped = MapNavigation(FactoryNavigation(robot, resources=resources), identity, workspace=workspace)
     mapped.expected = resolve_factory_map(identity["map_id"])
     return mapped
 
@@ -406,8 +389,9 @@ def run_site_navigation(workspace, run, payload, profile):
         raise ValueError("起点参考位姿无效")
     identity = {k: payload[k] for k in ("map_id", "native_files")}
     goal = {"id": run.name, **target, "yaw_rad": heading(target["yaw_rad"])}
+    began_ns = time.monotonic_ns()
     result = {"run_id": run.name, "map_id": identity["map_id"], "version": version,
-              "frame": "map", "boot_id": payload["boot_id"], "goal": target}
+              "frame": "map", "boot_id": payload["boot_id"], "goal": target, "board_elapsed_ms": {}}
     write_record(run / "navigation-request.json", payload)
     cancelled = cancellation_file(run).exists
     mapped = None
@@ -428,6 +412,7 @@ def run_site_navigation(workspace, run, payload, profile):
                                             "trigger": trigger if trigger is not None else snapshot()}
 
     def record_phase(phase):
+        result["board_elapsed_ms"].setdefault(phase, (time.monotonic_ns() - began_ns) / 1e6)
         result["phase"] = phase
         result["start_attempted"] = bool(mapped and mapped.robot.motion_frames)
         write_record(run / "navigation-progress.json", result)
@@ -440,19 +425,21 @@ def run_site_navigation(workspace, run, payload, profile):
             flock(motion, LOCK_EX | LOCK_NB)
             if cancelled():
                 raise InterruptedError("导航已取消")
-            with FactoryMapBackend(latched_build_state=True) as backend:
+            with FactoryMapBackend(latched_build_state=True) as backend, ExitStack() as resources:
                 if payload["boot_id"] != backend.boot_id():
                     raise RuntimeError("元仔已重启，请重新核对定位和目标")
-                state = backend.observe()
+                mapped = localization(backend, identity, profile, cancelled=cancelled, workspace=workspace,
+                                      resources=resources)
+                state = backend.observe(until_state=True)
                 if state.get("stage") == 1 and state.get("state") == 1:
                     raise RuntimeError("原厂正在建图")
-                mapped = localization(backend, identity, profile, cancelled=cancelled)
                 verify_identity(mapped, identity)
                 mapped.native.wait_idle(require_odom=True)
-                if mapped.current_map() != mapped.map_id:
-                    detail = "原厂当前地图已改变"
-                    record_fault(detail)
-                    raise LocalizationUnavailable(detail)
+                def wait_for_costmap(reason):
+                    result["path_wait"] = reason
+                    record_phase("waiting_for_clear_path")
+
+                mapped.wait_for_navigation_data(mapped.require_bound_base, wait_for_costmap)
                 result["costmap_radius"] = mapped.configure_radius()
 
                 def validate_pose(pose):
@@ -469,39 +456,54 @@ def run_site_navigation(workspace, run, payload, profile):
                     previous = current
 
                 try:
-                    pose = mapped.wait_localized_pose()
+                    pose = mapped.wait_localized_pose(timeout=0.)
                 except LocalizationUnavailable as error:
-                    record_fault(str(error))
-                    raise
-                validate_pose(pose)
-                result["start_pose"] = pose
+                    pose = None
+                    result['start_pose_error'] = str(error)
+                else:
+                    validate_pose(pose)
+                    result['start_pose'] = pose
                 record_phase("planning")
-                mapped.verify_factory_path(goal)
+                navigate = mapped.navigate
+                options = {}
+
+                try:
+                    path = mapped.wait_for_navigation_data(lambda: mapped.verify_factory_path(goal), wait_for_costmap)
+                    options["preflight_path"] = path
+                except FactoryPathUnavailable as error:
+                    result["original_plan_rejection"] = str(error)
+                    navigate = mapped.navigate_with_footprint
+                result.pop("path_wait", None)
                 record_phase("checking_body_state")
                 mapped.native.wait_idle(require_odom=True)
 
                 def before_dispatch():
+                    def waiting_for_body(reason):
+                        result["path_wait"] = reason
+                        record_phase("waiting_for_body_state")
+
                     result["phase"] = "checking_body_state"
-                    require_free_goal(mapped.robot.latest.get(GLOBAL_MAP, (None, 0))[0], mapped.expected, goal)
-                    state = mapped.robot.fresh(STATE, .35)
-                    if state.is_fallen or state.is_moving:
-                        raise RuntimeError("原厂机身未停稳或姿态异常")
+                    wait_for_navigation_body(mapped.robot, waiting_for_body)
+                    result.pop("path_wait", None)
+                    result.pop("feedback", None)
                     record_phase("submitting")
 
                 def on_feedback(feedback):
                     result["feedback"] = feedback.copy()
                     if feedback.get("localization_fault"):
-                        record_fault(feedback["localization_fault"])
+                        record_fault(feedback["localization_fault"], feedback.get("localization_trigger"))
                         if feedback.get("stop_confirmed"):
                             result["localization_fault"]["after_stop"] = snapshot()
                         record_phase("localization_fault")
                     else:
-                        record_phase("settling" if feedback.get("factory_state") else "executing")
+                        record_phase(feedback.get("navigation_phase") or
+                                     ("settling" if feedback.get("factory_state") else "executing"))
 
                 record_phase("waiting_for_dispatch_pose")
+                pose_check = validate_pose if pose is not None or 'preflight_path' not in options else None
                 try:
-                    feedback = mapped.navigate(goal, validate_pose=validate_pose, before_dispatch=before_dispatch,
-                                               on_feedback=on_feedback)
+                    feedback = navigate(goal, validate_pose=pose_check, before_dispatch=before_dispatch,
+                                        on_feedback=on_feedback, **options)
                 except LocalizationUnavailable as error:
                     record_fault(str(error))
                     if result.get("feedback", {}).get("stop_confirmed") and "after_stop" not in result["localization_fault"]:
@@ -526,11 +528,12 @@ def run_site_navigation(workspace, run, payload, profile):
     result["start_attempted"] = bool(mapped and mapped.robot.motion_frames)
     if trace:
         result["localization_trace"] = list(trace)
+    result["board_elapsed_ms"]["terminal"] = (time.monotonic_ns() - began_ns) / 1e6
     return result
 
 
-def localize(backend, identity, profile, *, boot=False):
-    mapped = localization(backend, identity, profile)
+def localize(backend, identity, profile, *, boot=False, workspace=None):
+    mapped = localization(backend, identity, profile, workspace=workspace)
     verify_identity(mapped, identity)
     if boot:
         report_progress("双目与点云已就绪 · 等待原厂导航待命")
@@ -603,25 +606,29 @@ class SemanticGridStream:
 class SavedMapObserver:
     """Read the loaded map and its factory pose on an established ROS session."""
 
-    def __init__(self, backend, identity, semantic=None):
+    def __init__(self, backend, identity, semantic=None, *, workspace=None):
         from aimdk_msgs.msg import SlamState
         from nav_msgs.msg import OccupancyGrid, Odometry
-        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+        from rclpy.qos import qos_profile_sensor_data
         from tf2_ros import Buffer, TransformListener
 
         self.backend, self.identity = backend, identity
         self.node = backend.node
         self.expected = resolve_factory_map(identity["map_id"])
         self.boot = backend.boot_id()
+        self.binding = MapLoadBinding(workspace, self.boot) if workspace is not None else None
+        self.source_ns = 0
+        self.id_source_ns = 0
         self.current_id = None
         self.next_check = 0.
         self.file_stats = None
+        self.expected_cells = None
+        self.checked_grid = self.verified_grid = None
         self.grid = self.located = self.slam = self.obstacle_grid = None
         node = backend.node
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
-        latched = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        node.create_subscription(OccupancyGrid, GLOBAL_MAP, lambda message: setattr(self, "grid", message), latched)
+        self.base_reader = FactoryBaseReader(node)
         node.create_subscription(Odometry, LOCALIZATION, lambda message: setattr(self, "located", message),
                                  qos_profile_sensor_data)
         node.create_subscription(SlamState, SLAM, self.receive_slam, qos_profile_sensor_data)
@@ -636,27 +643,71 @@ class SavedMapObserver:
     def receive_obstacles(self, message):
         self.obstacle_grid = message
 
+    def refresh_base(self):
+        message, source = self.base_reader.poll()
+        if source > self.source_ns:
+            self.grid, self.source_ns = message, source
+            self.next_check = 0.
+
     def receive_slam(self, message):
         self.slam = message.state_msg, time.monotonic()
 
+    def matching_grid(self):
+        if (self.current_id != self.identity["map_id"] or self.expected_cells is None
+                or not 0 < self.source_ns == self.id_source_ns):
+            return None
+        grid = self.grid
+        if grid is not self.checked_grid:
+            self.checked_grid = grid
+            self.verified_grid = grid if (grid is not None and geometry_matches(grid, self.expected)
+                                          and np.array_equal(grid.data, self.expected_cells)) else None
+        if self.verified_grid is not None and (self.binding is None or self.binding.accepts(
+                self.identity, self.expected, self.verified_grid, self.source_ns)):
+            return self.verified_grid
+        return None
+
+    def check_identity(self):
+        root = Path(self.expected["map_path"])
+        stats = {}
+        for name in self.identity["native_files"]:
+            path = root / name
+            if not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError("原厂文件路径超出所选地图目录")
+            info = path.stat()
+            stats[name] = info.st_size, info.st_mtime_ns, info.st_ino
+        if stats != self.file_stats:
+            if native_inventory(root)[0] != self.identity["native_files"]:
+                raise ValueError("板端原厂地图与所选版本的文件哈希不同")
+            self.expected_cells = read_factory_navigation_grid(root, include_cells=True)["cells"]
+            self.checked_grid = self.verified_grid = None
+            self.file_stats = stats
+        source = self.source_ns
+        self.current_id = self.backend.request("GetCurrentMap").map_id
+        self.id_source_ns = source
+
     def sample(self):
-        if time.monotonic() >= self.next_check:
-            root = Path(self.expected["map_path"])
-            stats = {}
-            for name in self.identity["native_files"]:
-                path = root / name
-                if not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError("原厂文件路径超出所选地图目录")
-                info = path.stat()
-                stats[name] = info.st_size, info.st_mtime_ns, info.st_ino
-            if stats != self.file_stats:
-                if native_inventory(root)[0] != self.identity["native_files"]:
-                    raise ValueError("板端原厂地图与所选版本的文件哈希不同")
-                self.file_stats = stats
-            self.current_id = self.backend.request("GetCurrentMap").map_id
+        try:
+            self.refresh_base()
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            self.current_id = None
+            return {"status": "waiting", "detail": str(error), "boot_id": self.boot}
+        if self.source_ns != self.id_source_ns or time.monotonic() >= self.next_check:
+            try:
+                self.check_identity()
+                self.refresh_base()
+            except (OSError, RuntimeError, ValueError) as error:
+                self.current_id = None
+                self.next_check = time.monotonic() + 1
+                return {"status": "waiting", "detail": str(error), "boot_id": self.boot}
             self.next_check = time.monotonic() + 1
         if self.current_id != self.identity["map_id"]:
             return {"status": "lost", "detail": "原厂当前地图已切换", "boot_id": self.boot}
+        try:
+            same_map = self.matching_grid() is not None
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            return {"status": "waiting", "detail": str(error), "boot_id": self.boot}
+        if not same_map:
+            return {"status": "waiting", "detail": "等待本次原厂地图加载和底图同期", "boot_id": self.boot}
         now = self.backend.node.get_clock().now().nanoseconds
         stamp = stamp_ns(self.obstacle_grid) if self.obstacle_grid is not None else 0
         if 0 < stamp <= now <= stamp + 1_000_000_000:
@@ -675,9 +726,11 @@ class SavedMapObserver:
         if self.obstacles is not None:
             report["obstacles"] = {**self.obstacles, "stamp_ns": stamp}
         try:
-            pose, source = saved_pose_sample(self.expected, self.grid, self.slam, self.located, self.tf, now)
+            pose, source = saved_pose_sample(self.expected, self.grid, self.slam, self.located, self.tf,
+                                            lambda: self.backend.node.get_clock().now().nanoseconds)
         except RuntimeError as error:
             return {**report, "status": "waiting", "detail": str(error)}
+        now = max(now, pose["stamp_ns"])
         if self.semantic is not None:
             grid = self.semantic.latest
             if not self.semantic.process or self.semantic.process.poll() is not None:
@@ -755,28 +808,45 @@ class LiveKeepout:
     def __init__(self, observer, lock_path, stack):
         self.observer, self.lock_path, self.stack = observer, lock_path, stack
         self.pending = None
+        self.static_clear = None
+        self.cleared_cells = 0
         self.publisher = None
         self.published_cells = None
         self.published_base = None
-        self.listeners = set()
+        self.published_source = 0
+        self.edit_published_ns = 0
+        self.edit_check = None
+        self.retired_source = 0
+        self.mask = None
+        self.listeners = {}
 
     def update(self, payload):
-        self.pending = decode_keepout_mask(payload)
+        occupied = decode_keepout_mask(payload)
+        static_clear = decode_keepout_mask(payload['static_clear']) if 'static_clear' in payload else None
+        self.pending, self.static_clear = occupied, static_clear
+        if payload.get('edit_check') != self.edit_check:
+            self.edit_check = payload.get('edit_check')
+            self.edit_published_ns = 0
         self.published_cells = None
 
     def publish(self):
         if self.pending is None:
             return None
         observer = self.observer
-        if (observer.current_id != observer.identity["map_id"] or observer.grid is None
-                or not geometry_matches(observer.grid, observer.expected)):
-            self.published_cells = None
+        try:
+            base = observer.matching_grid()
+        except (OSError, RuntimeError, ValueError, KeyError):
+            base = None
+        if base is None or observer.source_ns <= self.retired_source:
+            if (self.published_source > self.retired_source and observer.current_id
+                    and observer.current_id != observer.identity["map_id"]):
+                self.publisher.publish(keepout_message(self.published_source))
+                self.retired_source = self.published_source
+                self.published_cells = None
             return {"status": "waiting_for_map"}
         node = observer.node
         if self.publisher is None:
             from fcntl import LOCK_EX, LOCK_NB, flock
-            from nav_msgs.msg import OccupancyGrid
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
             self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             lock = self.lock_path.open("a")
@@ -786,29 +856,55 @@ class LiveKeepout:
                 lock.close()
                 return {"status": "other_writer"}
             self.stack.callback(lock.close)
-            qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
-                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
-            self.publisher = node.create_publisher(OccupancyGrid, LIVE_KEEPOUT_TOPIC, qos)
-        listeners = {f"{entry.node_namespace.rstrip('/')}/{entry.node_name}"
-                     for entry in node.get_subscriptions_info_by_topic(LIVE_KEEPOUT_TOPIC)}
-        base = observer.grid
-        if self.published_cells is None or base is not self.published_base or listeners - self.listeners:
-            from nav_msgs.msg import OccupancyGrid
-
-            source, cells = self.pending
+            self.publisher = keepout_publisher(node)
+        listeners = {}
+        for entry in node.get_subscriptions_info_by_topic(LIVE_KEEPOUT_TOPIC):
+            name = f"{entry.node_namespace.rstrip('/')}/{entry.node_name}"
+            listeners[name] = listeners.get(name, 0) + 1
+        new_listeners = any(count > self.listeners.get(name, 0) for name, count in listeners.items())
+        changed = self.published_cells is None or base is not self.published_base
+        if changed:
+            if observer.source_ns != self.published_source:
+                self.edit_published_ns = 0
             target = grid_geometry(base)
             row, col = np.indices((target.height, target.width))
-            x, y = source.pixel(*target.world(col + .5, row + .5))
-            x, y = np.floor(x).astype(int), np.floor(y).astype(int)
-            inside = (x >= 0) & (x < source.width) & (y >= 0) & (y < source.height)
-            raster = np.zeros((target.height, target.width), dtype=np.int8)
-            raster[inside] = cells[y[inside], x[inside]]
-            mask = OccupancyGrid(header=base.header, info=base.info, data=array("b", raster.tobytes()))
-            self.publisher.publish(mask)
-            self.published_cells, self.published_base = int(np.count_nonzero(raster)), base
+            world = target.world(col + .5, row + .5)
+
+            def projected(value):
+                source, cells = value
+                x, y = (np.floor(axis).astype(int) for axis in source.pixel(*world))
+                inside = (x >= 0) & (x < source.width) & (y >= 0) & (y < source.height)
+                raster = np.zeros((target.height, target.width), dtype=np.int8)
+                raster[inside] = cells[y[inside], x[inside]]
+                return raster
+
+            raster = projected(self.pending)
+            self.published_cells = int(np.count_nonzero(raster == 100))
+            self.cleared_cells = 0
+            if self.static_clear is not None:
+                original = np.asarray(base.data).reshape(target.height, target.width)
+                clear = (projected(self.static_clear) == 100) & (original == 100) & (raster != 100)
+                # A cleared cell may still lie in the margin of a different obstacle.
+                raster[clear] = np.where(raster[clear] == 99, 98, 1)
+                self.cleared_cells = int(np.count_nonzero(clear))
+            self.mask = array("b", raster.tobytes())
+            self.published_base = base
+            self.published_source = observer.source_ns
+        if changed or new_listeners:
+            message = keepout_message(observer.source_ns, base=base, cells=self.mask)
+            self.publisher.publish(message)
+            if self.edit_check and not self.edit_published_ns:
+                self.edit_published_ns = stamp_ns(message)
         self.listeners = listeners
-        return {"status": "subscribed" if set(COSTMAP_NODES) <= listeners else "waiting_for_subscribers",
-                "occupied_cells": self.published_cells}
+        # StaticClear and DynamicKeepout each subscribe in the global node.
+        # Older raster plugins do not subscribe to the bound mask topic.
+        costmap_subscribers = {scope: listeners.get(name, 0) >= minimum
+                               for name, scope, minimum in zip(COSTMAP_NODES, ("global", "local"), (2, 1))}
+        state = {"status": "subscribed" if all(costmap_subscribers.values()) else "waiting_for_subscribers",
+                 "occupied_cells": self.published_cells, "costmap_subscribers": costmap_subscribers}
+        if self.static_clear is not None:
+            state['static_clear_cells'] = self.cleared_cells
+        return state
 
 
 def render_factory_costmap(snapshot):
@@ -830,6 +926,20 @@ def render_factory_costmap(snapshot):
     return asdict(geometry), body.getvalue()
 
 
+def costmap_edit_readback(snapshot, geometry, base, check):
+    if 'cells' in check:
+        cols, rows = np.asarray(check['cells'], dtype=int).T
+    else:
+        left, bottom, right, top = check['bounds']
+        cols, rows = np.meshgrid(np.arange(left, right), np.arange(bottom, top))
+    x, y = (np.floor(axis).astype(int) for axis in geometry.pixel(*base.world(cols + .5, rows + .5)))
+    covered = (x >= 0) & (x < geometry.width) & (y >= 0) & (y < geometry.height)
+    indices = y[covered] * geometry.width + x[covered]
+    values, counts = np.unique(np.frombuffer(bytes(snapshot.data), dtype=np.uint8)[indices], return_counts=True)
+    return {'id': check['id'], 'outside': int(covered.size - np.count_nonzero(covered)),
+            'costs': {int(value): int(count) for value, count in zip(values, counts)}}
+
+
 class LiveCostmapView:
     """Sample the factory costmap service without blocking the pose stream."""
 
@@ -839,6 +949,7 @@ class LiveCostmapView:
         self.clients = {}
         self.future = None
         self.next_request = 0.
+        self.last_source = 0
 
     def select(self, scope):
         if scope not in ("map", "global", "local"):
@@ -847,16 +958,21 @@ class LiveCostmapView:
             if self.future is not None:
                 self.future.cancel()
             self.scope, self.future, self.next_request = scope, None, 0.
+            self.last_source = 0
 
-    def receive(self, report):
+    def receive(self, report, keepout=None):
         if self.scope == "map":
             return b""
         observer = self.observer
-        if (observer.current_id != observer.identity["map_id"] or observer.grid is None
-                or not geometry_matches(observer.grid, observer.expected)):
+        try:
+            base = observer.matching_grid()
+        except (OSError, RuntimeError, ValueError, KeyError):
+            base = None
+        if base is None:
             if self.future is not None:
                 self.future.cancel()
                 self.future = None
+            self.last_source = 0
             report["costmap"] = {"scope": self.scope, "status": "waiting_for_map",
                                  "detail": "原厂底图与所选地图未对齐" if observer.grid is not None else "等待原厂底图"}
             return b""
@@ -864,24 +980,37 @@ class LiveCostmapView:
 
         node = observer.node
         if self.scope not in self.clients:
-            self.clients[self.scope] = node.create_client(GetCostmap, f"/{self.scope}_costmap/get_costmap")
+            self.clients[self.scope] = node.create_client(GetCostmap, bound_costmap_service(self.scope))
         client = self.clients[self.scope]
         now = time.monotonic()
         if self.future is not None and self.future.done():
-            response = self.future.result()
+            try:
+                response = self.future.result()
+            except (RuntimeError, OSError):
+                response = None
             self.future = None
             if response is not None:
                 stamp = stamp_ns(response.map)
+                source = response.map.metadata.map_load_time
+                applied = source.sec * 1_000_000_000 + source.nanosec
                 age_ns = node.get_clock().now().nanoseconds - stamp
-                if stamp and 0 <= age_ns <= 4_000_000_000:
+                if applied == observer.source_ns and stamp and 0 <= age_ns <= 1_000_000_000:
                     try:
                         geometry, png = render_factory_costmap(response.map)
                     except (ValueError, OSError):
                         pass
                     else:
                         if len(png) <= MAX_PREVIEW_PNG:
+                            self.last_source = applied
                             report["costmap"] = {"scope": self.scope, "status": "sampled", "geometry": geometry,
                                                  "stamp_ns": stamp, "age_s": age_ns/1e9, "boot_id": observer.boot}
+                            if (keepout and keepout.edit_published_ns and report["keepout"]["status"] == "subscribed"
+                                    and keepout.published_source == applied):
+                                updated = response.map.metadata.update_time
+                                if updated.sec * 1_000_000_000 + updated.nanosec >= keepout.edit_published_ns:
+                                    report["costmap"]["edit_readback"] = costmap_edit_readback(
+                                        response.map, Geometry(**geometry), grid_geometry(keepout.published_base),
+                                        keepout.edit_check)
                             return png
         if now >= self.next_request:
             if self.future is not None:
@@ -890,12 +1019,15 @@ class LiveCostmapView:
             if client.service_is_ready():
                 self.future = client.call_async(GetCostmap.Request())
             self.next_request = now + 1.
+        if self.last_source != observer.source_ns:
+            report["costmap"] = {"scope": self.scope, "status": "waiting_for_map",
+                                 "detail": "等待原厂代价图应用本次底图"}
         return b""
 
 
 def serve_saved_map_pose(identity, commands, wire, *, workspace):
     with FactoryMapBackend() as backend, SemanticGridStream() as semantic, ExitStack() as stack:
-        observer = SavedMapObserver(backend, identity, semantic)
+        observer = SavedMapObserver(backend, identity, semantic, workspace=workspace)
         keepout = LiveKeepout(observer, workspace / "data/maps/workbench/.keepout.lock", stack)
         costmap = LiveCostmapView(observer)
         previous = None
@@ -905,14 +1037,14 @@ def serve_saved_map_pose(identity, commands, wire, *, workspace):
             report, previous = next_saved_pose(observer, previous)
             if state := keepout.publish():
                 report["keepout"] = state
-            return report, costmap.receive(report)
+            return report, costmap.receive(report, keepout)
 
         serve_preview_samples(backend, commands, wire, sample, update_keepout=keepout.update,
                               select_costmap=costmap.select)
 
 
-def observed_pose(backend, identity):
-    observer = SavedMapObserver(backend, identity)
+def observed_pose(backend, identity, *, workspace=None):
+    observer = SavedMapObserver(backend, identity, workspace=workspace)
     backend.observe()
     return observer.sample()
 
@@ -1156,7 +1288,7 @@ def run_map_command(workspace, action, payload, profile):
             if action == "photo":
                 return take_photo(backend, exports, profile)
             if action == "pose":
-                return observed_pose(backend, payload)
+                return observed_pose(backend, payload, workspace=workspace)
             if action == "configure-radius":
                 mapped = localization(backend, payload, profile)
                 verify_identity(mapped, payload)
@@ -1192,7 +1324,7 @@ def run_map_command(workspace, action, payload, profile):
                 if state.get("stage") == 1 and state.get("state") == 1:
                     raise RuntimeError("原厂正在建图，暂不能加载所选版本")
                 try:
-                    result = localize(backend, payload, profile, boot=action == "restore")
+                    result = localize(backend, payload, profile, boot=action == "restore", workspace=workspace)
                 except (RuntimeError, ValueError, OSError) as error:
                     if action == "restore":
                         write_record(stage, {"boot_id": boot, "stage": "failed", "error": str(error)})

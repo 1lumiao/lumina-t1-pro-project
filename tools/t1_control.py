@@ -99,12 +99,15 @@ def run_status(folder):
     snapshot = read(folder / "control-progress.json")
     if snapshot:
         connecting = snapshot["status"] == "connecting"
+        stopping_at_startup = connecting and (folder / "control-startup-stop.json").is_file()
+        if stopping_at_startup:
+            snapshot["cancel_requested"] = True
         if time.time_ns() - snapshot["received_ns"] > (60 if connecting else LEASE_S) * 1e9:
             return {**snapshot, "status": "feedback_lost",
                     "error": "固定工具回传超时，等待会话确认",
                     "last_action": {**(snapshot.get("last_action") or {}), "stop_confirmed": False}}
-        if connecting and (folder / "control-startup-stop.json").is_file():
-            return {**snapshot, "status": "stopping", "cancel_requested": True}
+        if stopping_at_startup:
+            return {**snapshot, "status": "stopping"}
         return snapshot
     delivery = read(folder / "codex-trigger.json")
     if delivery.get("status") != "received":
@@ -114,24 +117,26 @@ def run_status(folder):
 
 
 class SSHSession:
-    def __init__(self, context):
+    def __init__(self, context, *, board=None):
         from chat_t1 import use_existing_release
 
         self.resources = ExitStack()
         self.guard = None
         self.guard_write = None
         self.acknowledged_terminal = False
+        self.io_lock = threading.Lock()
         try:
-            connection = self.resources.enter_context(TeachingConnection(publish=False))
-            board = connection.brain
-            use_existing_release(board, verify=True)
-            if context["board"] == "motion_control":
-                self.guard_write, guard_read = self.channel(board, ["control-lock"])
-                if self.receive(guard_read).get("status") != "locked":
-                    raise RuntimeError("未取得大脑板原厂动作互斥")
-                self.guard = guard_read.channel
-                board = connection.motion_board()
+            if board is None:
+                connection = self.resources.enter_context(TeachingConnection(publish=False))
+                board = connection.brain
                 use_existing_release(board, verify=True)
+                if context["board"] == "motion_control":
+                    self.guard_write, guard_read = self.channel(board, ["control-lock"])
+                    if self.receive(guard_read).get("status") != "locked":
+                        raise RuntimeError("未取得大脑板原厂动作互斥")
+                    self.guard = guard_read.channel
+                    board = connection.motion_board()
+                    use_existing_release(board, verify=True)
             self.board = board
             self.transfer_lock = threading.Lock()
             self.run_id = context["run_id"]
@@ -183,12 +188,13 @@ class SSHSession:
         raise RuntimeError("板端未返回控制回执，请核对本次发布和板端日志")
 
     def request(self, command):
-        if self.guard and (self.guard.closed or self.guard.exit_status_ready()):
-            raise RuntimeError("大脑板动作互斥已丢失")
-        self.send(self.writer, command)
-        result = self.receive(self.reader)
-        self.acknowledged_terminal = result.get("status") in TERMINAL
-        return result
+        with self.io_lock:
+            if self.guard and (self.guard.closed or self.guard.exit_status_ready()):
+                raise RuntimeError("大脑板动作互斥已丢失")
+            self.send(self.writer, command)
+            result = self.receive(self.reader)
+            self.acknowledged_terminal = result.get("status") in TERMINAL
+            return result
 
     def observations(self, observation, folder):
         name = observation["observation_id"]
@@ -219,15 +225,27 @@ class SSHSession:
         try:
             self.writer.channel.shutdown_write()
             deadline = time.monotonic() + LEASE_S
-            while self.acknowledged_terminal and time.monotonic() < deadline:
+            while self.guard_write and self.acknowledged_terminal and time.monotonic() < deadline:
                 if self.reader.channel.exit_status_ready():
-                    if self.guard_write and self.reader.channel.recv_exit_status() == 0:
+                    if self.reader.channel.recv_exit_status() == 0:
                         self.guard_write.write(b"release\n")
                         self.guard_write.flush()
                     break
                 time.sleep(.05)
         finally:
             self.resources.close()
+
+    def terminal_snapshot(self):
+        remote = self.board.base + '/runs/' + self.run_id + '/control-terminal.json'
+        with self.transfer_lock, self.board.sftp.open(remote, 'rb') as stream:
+            data = stream.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise ValueError('运控终态文件超出允许大小')
+        result = json.loads(data)
+        if (result.get('run_id') != self.run_id or result.get('mode') != 'live'
+                or result.get('status') not in TERMINAL):
+            raise ValueError('板端运控终态和本趟不匹配')
+        return result
 
 
 class ControlRelay:
@@ -341,6 +359,13 @@ class ControlRelay:
             self.session.close()
 
 
+def undelivered_control(folder, state, delivery):
+    return (state.get("status") == "awaiting_codex" and delivery.get("status") == "delivery_failed"
+            and not (delivery.get("queue_message_id") or delivery.get("received_thread_id"))
+            and not (state.get("active") or state.get("last_action"))
+            and not (folder / "control-claimed.json").exists())
+
+
 def control_request(run_id, command):
     # The operator can issue stop on the workbench even while the model is busy.
     folder = folder_for(run_id)
@@ -365,6 +390,8 @@ def control_request(run_id, command):
             state = run_status(folder)
             if state["status"] in TERMINAL:
                 return state
+            if command.get("unsubmitted_only") and not undelivered_control(folder, state, read(folder / "codex-trigger.json")):
+                raise RuntimeError("票据状态已变化，不能按未投递关闭")
             if not claim.exists():
                 state.update(status="cancelled", cancel_requested=True, no_execution_started=True,
                              received_ns=time.time_ns())
@@ -377,7 +404,9 @@ def control_request(run_id, command):
                     if not REQUEST_ID.fullmatch(command.get("id", "")):
                         raise ValueError("停止请求需要唯一编号")
                     write_packet(marker, command)
-                return {**state, "status": "stopping", "cancel_requested": True}
+                # Keep the startup fence even if we need to check the stale relay below.
+                if state["status"] != "feedback_lost":
+                    return {**state, "status": "stopping", "cancel_requested": True}
     auto = context.get("board") == "auto"
     if auto and action == "modify":
         intent_path = folder / "control-intent.json"
@@ -438,7 +467,7 @@ def control_request(run_id, command):
 
 def wait_for_receipt(folder, state, wait):
     deadline = time.monotonic() + min(max(0., wait), 45.)
-    while state["status"] in ("connecting", "tool_received", "executing", "revising", "stopping"):
+    while state["status"] in ("connecting", "tool_received", "executing", "revising", "stopping", "finishing"):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -468,8 +497,8 @@ def main(argv):
             args.add_argument("--reason", required=True)
         if action == "modify":
             args.add_argument("cue")
-        if action in ("next", "status", "dispatch"):
-            args.add_argument("--wait", type=float, default=0.)
+        if action in ("next", "status", "dispatch", "finish"):
+            args.add_argument("--wait", type=float, default=24. if action == "finish" else 0.)
         if action == "next":
             args.add_argument("--tool", choices=DIRECT_TOOLS, help="Warm the board for the intended tool")
     args = parser.parse_args(argv)
@@ -507,7 +536,7 @@ def main(argv):
         if action == "modify":
             command["cue"] = args.cue
         result = control_request(args.run_id, command)
-        if action == "dispatch":
+        if action in ("dispatch", "finish"):
             result = wait_for_receipt(folder_for(args.run_id), result, args.wait)
     print(json.dumps(result, ensure_ascii=False))
     return int(result.get("status") == "rejected")

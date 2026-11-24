@@ -110,13 +110,27 @@ def serve(folder, executor, *, watch_terminal=False):
             info.unlink(missing_ok=True)
 
 
+def saved_terminal(folder, command):
+    try:
+        result = json.loads((folder / "terminal.json").read_bytes())
+    except FileNotFoundError:
+        return None
+    if (command["action"] == "start"
+            and json.loads((folder / "request.json").read_bytes()) != command["launch"]):
+        raise ValueError("该运行编号已绑定到另一项任务")
+    return result
+
+
 def relay_request(folder, run_id, command, entry):
+    result = saved_terminal(folder, command)
+    if result is not None:
+        return result
     endpoint = ensure_worker(folder, [sys.executable, str(entry), "_relay", run_id])
     timeout = max(90., float(command.get("wait", 0)) + 60.)
     try:
         return call(endpoint, command, timeout)
     except (OSError, HTTPException) as error:
-        terminal = folder / "terminal.json"
-        if terminal.is_file():
-            return json.loads(terminal.read_bytes())
+        result = saved_terminal(folder, command)
+        if result is not None:
+            return result
         raise RuntimeError("本机转发连接中断。用同一运行编号继续查询；原动作未自动重发") from error

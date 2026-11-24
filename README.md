@@ -2,7 +2,7 @@
 
 目标为启元 T1「元仔」从一次示教自动拆解任务、为导航段生成 VLN 指令，并保存可重启恢复的任务记忆。示教解析、学习、重学和任务中的模型判断统一交给当前本机 Codex 对话；Windows 转发观测和回复，板端采集、同图定位并使用原厂规划、避障和技能执行。以后通过语音或对话召回任务。具体任务由示教决定，「88」视频里的跑腿路线是应用示例。执行技能优先采用原厂能力。
 
-- [当前对话控制问题与下轮接续（2026-11-19）](docs/HANDOFF_CONTROL.md)
+- [Codex 控制与地图核验交接](docs/HANDOFF_CONTROL.md)
 - [Codex 真机直接控制](docs/TEACHING_WORKBENCH.md#codex-直接控制)
 - [项目实施计划](docs/PROJECT_PLAN.md)
 - [最近交接、当前状态与下一步](docs/STATUS.md)
@@ -10,7 +10,10 @@
 - [主动倾听开发交接](docs/ACTIVE_LISTENING_HANDOFF.md)
 - [本机 Codex 示教学习与任务执行](docs/TEACHING_WORKBENCH.md#本机-codex-对话执行)
 - [示教工作台启动与检查](docs/TEACHING_WORKBENCH.md)
-- [视频内容与时间证据](runs/20261109_p3_agent_preview_001/evidence.md)
+- [地图工作台与原厂导航](docs/T1_MAP_WORKBENCH.md)
+- [Isaac Sim 示教导航仿真](docs/STATUS.md#2026-11-24-p1p3-4080-写实-rgb-d-导航仿真)
+- [T1 Pro 和 Q1 真人舞步仿真](docs/HUMAN_DANCE_SIM.md)
+- 视频内容与时间证据（本地项目路径 `runs/20261109_p3_agent_preview_001/evidence.md`）
 - [原 BUMBLE 论文复现计划（历史）](docs/history/PROJECT_PLAN_BUMBLE_20261110.md)
 - [旧项目复用清单](docs/REUSE_INVENTORY.md)
 - [源码与资产审阅](docs/SOURCE_AUDIT.md)

@@ -200,21 +200,33 @@ class MapRouteProgress:
         self.receipts.setdefault(step, []).append({**feedback, 'taught_anchor_id': anchor['id']})
         return True
 
-    def complete(self, step, capture_ns):
-        receipts = self.receipts.get(step, [])
-        return bool(self.goals(step) and self.next(step) is None and receipts
-                    and capture_ns > receipts[-1]['observe_after_ns'])
+    def complete(self, step):
+        return bool(self.receipts.get(step)) and self.next(step) is None
 
-    def assess(self, step, definition, capture_ns, current_pose, state):
+    def assess(self, step, definition, capture_ns, current_pose=None):
         final = self.goals(step)[-1]
         receipts = self.receipts.get(step, [])
-        selected = (receipts[-1].get('goal_map') or final) if receipts and self.next(step) is None else final
-        error=math.hypot(current_pose[0]-selected['x_m'],current_pose[1]-selected['y_m'])
-        yaw_error=abs(angle(current_pose[2]-selected['yaw_rad']))
-        complete=self.complete(step,capture_ns) and error<=.35 and yaw_error<=.25 \
-            and state is not None and state.get('moving') is False and state.get('fallen') is False
+        complete = self.complete(step)
+        if complete:
+            arrival = receipts[-1]
+            selected = arrival['goal_map']
+            error, yaw_error = arrival['position_error_m'], abs(arrival['heading_error_rad'])
+            description = '原厂导航回执已确认同图到点、朝向和停稳'
+        elif current_pose is not None:
+            selected = final
+            x, y, yaw = current_pose
+            error = math.hypot(x - selected['x_m'], y - selected['y_m'])
+            yaw_error = abs(angle(yaw - selected['yaw_rad']))
+            description = f"本图定位 x={x:.2f} m，y={y:.2f} m，航向 {yaw:.2f} rad"
+        else:
+            selected = final
+            error = yaw_error = None
+            description = '等待原厂以当前位置规划地图目标'
         done=self.index.get(step,0)
         target_type = '示教停靠点' if self.route.get('schema_version') == SEMANTIC_ROUTE_VERSION else '示教路线目标'
+        reason = f"已完成 {done}/{len(self.goals(step))} 个{target_type}"
+        if error is not None:
+            reason += f"，位置误差 {error:.2f} m，朝向误差 {yaw_error:.2f} rad"
         return {'stage_number':step,'phase':'exit_confirmed' if complete else 'running',
             'entry_confirmed':True,'exit_confirmed':complete,'capture_ns':capture_ns,
             'verification_source':'factory_map_localization_and_ordered_navigation_receipts',
@@ -222,8 +234,8 @@ class MapRouteProgress:
             'destination': definition.get('target'), 'arrival_heading': definition.get('arrival_heading'),
             'stop_pose_map': {key: selected[key] for key in ('x_m', 'y_m', 'yaw_rad')},
             'completed_route_items':len(definition.get('route',[])) if complete else 0,
-            'current_description':f"本图定位 x={current_pose[0]:.2f} m，y={current_pose[1]:.2f} m，航向 {current_pose[2]:.2f} rad",
-            'reason':f"已完成 {done}/{len(self.goals(step))} 个{target_type}，位置误差 {error:.2f} m，朝向误差 {yaw_error:.2f} rad",
+            'current_description':description,
+            'reason':reason,
             'matched_reference':final['reference_frame'] if complete else None,
             'visible_evidence':[],'conflicts':[],'completion_blockers':[],
             'execution_ids':[r['action_id'] for r in self.receipts.get(step,[])],
@@ -232,9 +244,6 @@ class MapRouteProgress:
     def decision(self, step, definition, session_id, version, *, selected_goal=None):
         goal = selected_goal or self.next(step)
         result={'session_id':session_id,'task_version':version,'step':step,'stage_purpose':'execute'}
-        if goal is None:
-            return {**result,'action_candidate':'wait','parameters':{'reobserve_after_s':.2},
-                    'reason':'地图路线已执行，等待动作后的新定位与停稳状态'}
         if 'anchor_id' in goal:
             reason = '依据当前代价地图选择示教目的地的停靠位姿 ' + goal['anchor_id']
         elif self.route.get('schema_version') == SEMANTIC_ROUTE_VERSION:
@@ -246,5 +255,6 @@ class MapRouteProgress:
             'reason':reason,
             'navigation_intent':{'target':definition['target'],'expected_view':definition['success_condition'],
                 'arrival_heading':definition.get('arrival_heading'),
-                'strategy':'按示教记录的位置与朝向，由原厂全局导航规划及避障'},
+                'strategy': ('Lumina 以代价图和足迹规划备用路径，由原厂跟踪及避障'
+                             if goal.get('footprint_replan') else '按示教记录的位置与朝向，由原厂全局导航规划及避障')},
             'navigation_binding':None}

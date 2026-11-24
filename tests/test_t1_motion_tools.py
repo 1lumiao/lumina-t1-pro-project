@@ -25,6 +25,31 @@ def test_t1_mode_catalog_covers_public_table():
     factory.validate_parameters("set_motion_mode", {"mode": "QUADRUPED_MIMIC", "motion": "QUAD_MIMIC_GREET"})
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_observation_waits_only_for_a_new_matching_pair(tmp_path, monkeypatch, available):
+    stamp = 1_000_000_020
+    image = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=20)))
+    old_cloud = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=19)))
+    batches = {runtime.IMAGE: image, runtime.CLOUD: image if available else old_cloud}
+    waits = []
+
+    def spin(duration):
+        waits.append(duration)
+        batches[runtime.CLOUD] = image
+
+    robot = SimpleNamespace(rgbd_subscribed=True, cancelled=lambda: False, fresh=batches.__getitem__, spin=spin,
+                            node=SimpleNamespace(get_clock=lambda: SimpleNamespace(
+                                now=lambda: SimpleNamespace(nanoseconds=stamp))),
+                            profile={"intrinsics": [1, 1, 0, 0], "frame": "right"})
+    rgb, depth = np.zeros((1, 1, 3), dtype=np.uint8), np.ones((1, 1))
+    monkeypatch.setattr(runtime, "decode_pair", lambda *args: (rgb, depth))
+    destination = tmp_path / "observation.npz"
+    assert Robot.observe(robot, destination, after_ns=stamp - 1) is rgb
+    assert waits == ([] if available else [.08])
+    with np.load(destination) as observation:
+        assert observation["capture_ns"] == stamp
+
+
 def test_backward_and_sideways_keep_signed_velocity_and_odom():
     calls = []
     poses = iter(((0., 0., 0.), (-.08, .05, 0.)))
@@ -196,9 +221,14 @@ def test_observation_uses_pair_strictly_after_stop(monkeypatch):
         assert runtime.stamp_ns(image) == runtime.stamp_ns(cloud) == 10_001
         return np.zeros((4, 4, 3), np.uint8), np.ones((4, 4), np.float32)
 
+    def fresh(topic):
+        if clock.frame is None:
+            raise RuntimeError(f"原厂反馈过期或缺失：{topic}")
+        return clock.frame
+
     monkeypatch.setattr(runtime, "decode_pair", decode)
     robot = SimpleNamespace(
-        spin=spin, fresh=lambda topic: clock.frame, cancelled=lambda: False, rgbd_subscribed=True,
+        spin=spin, fresh=fresh, cancelled=lambda: False, rgbd_subscribed=True,
         profile={'intrinsics': [[4, 0, 2], [0, 4, 2], [0, 0, 1]], 'frame': 'head_stereo_right'},
         node=SimpleNamespace(get_clock=lambda: SimpleNamespace(
             now=lambda: SimpleNamespace(nanoseconds=10_100))),
@@ -240,15 +270,10 @@ def test_selects_native_mode_and_waits_for_stable_completion(monkeypatch):
         return SimpleNamespace(form_state=SimpleNamespace(current_form=1), action_info=info,
                                is_fallen=False, is_moving=False)
 
-    def call(name, request=None):
-        assert name == "GetMcAction"
-        return (object() if request is None else
-                SimpleNamespace(header=SimpleNamespace(code=0), info=state().action_info))
-
     robot = SimpleNamespace(
         message=lambda kind: SimpleNamespace(**ACTION_IDS), spin=lambda dt: setattr(clock, "t", clock.t + dt),
         fresh=lambda *args: state(), owner=lambda: "", check_obstacles=lambda *args, **kwargs: None,
-        call=call, cancelled=lambda: False,
+        cancelled=lambda: False,
     )
     tools = factory.FactoryTools(robot)
     monkeypatch.setattr(tools, "battery", lambda: None)
@@ -263,8 +288,44 @@ def test_selects_native_mode_and_waits_for_stable_completion(monkeypatch):
     assert clock.t >= 10.25
 
 
+def test_stationary_upper_handoff_uses_the_same_release_path_without_clearance_poll():
+    state = SimpleNamespace(
+        action_info=SimpleNamespace(action_desc=CUSTOM_UPPER, status=SimpleNamespace(value=100)),
+        form_state=SimpleNamespace(current_form=2), is_fallen=False, is_moving=False,
+    )
+    events = []
+
+    def call(name, request=None):
+        assert name == "SetMcAction"
+        if request is None:
+            return SimpleNamespace(command=SimpleNamespace(action=SimpleNamespace(value=0)))
+        events.append(request.command.action.value)
+        state.action_info.action_desc = WBC
+        return SimpleNamespace(response=SimpleNamespace(
+            header=SimpleNamespace(code=0), state=SimpleNamespace(value=1)))
+
+    robot = SimpleNamespace(
+        cancelled=lambda: False, motion_frames=0, call=call,
+        fresh=lambda *args: state, message=lambda kind: SimpleNamespace(**ACTION_IDS),
+        spin=lambda duration: events.append(duration),
+    )
+    tools = factory.FactoryTools(robot)
+    tools.battery = lambda: None
+    tools.upper_control_active = True
+    tools.upper_hold = SimpleNamespace(pause=lambda: events.append("paused"))
+    tools.upper_session_home = dict.fromkeys(factory.LIMITS, 0.)
+
+    result = tools.set_motion_mode(WBC)
+    assert result == {"verified": True, "mode": WBC, "requested_mode": WBC, "form": 2, "motion": None}
+    assert events == ["paused", ACTION_IDS[WBC]]
+    assert tools.upper_session_home is None
+    assert not tools.upper_control_active
+
+
 @pytest.mark.parametrize('finish', ['return', 'hold'])
-def test_multijoint_pose_emits_six_commands_holds_and_ramps_torque_to_zero(monkeypatch, finish):
+@pytest.mark.parametrize('initial_state', ['ready', 'moving', 'transition', 'missing', 'tracking_error',
+                                           'scheduling_gap', 'feedback_gap'])
+def test_multijoint_pose_emits_six_commands_holds_and_ramps_torque_to_zero(monkeypatch, finish, initial_state):
     names = tuple(factory.LIMITS)
     first, second = names[:2]
     targets = {first: {"delta_rad": .09, "effort_nm": .6}, second: {"position_rad": -.12, "effort_nm": -.4}}
@@ -289,27 +350,43 @@ def test_multijoint_pose_emits_six_commands_holds_and_ramps_torque_to_zero(monke
     def publish(frame):
         frames.append((clock.t, frame))
         for joint in frame.joints:
-            last[joint.name] = {"position": joint.position, "effort": joint.effort}
+            position = joint.position * .4 if initial_state == 'tracking_error' and joint.name == first else joint.position
+            last[joint.name] = {"position": position, "effort": joint.effort}
 
     publisher = SimpleNamespace(publish=publish, get_subscription_count=lambda: 1)
     state = SimpleNamespace(action_info=SimpleNamespace(action_desc=WBC, status=SimpleNamespace(value=100)),
-                            is_fallen=False, is_moving=False)
+                            form_state=SimpleNamespace(current_form=2), is_fallen=False, is_moving=False)
+    ready_at = 10.22 if initial_state in ('moving', 'transition', 'missing') else 10.0
+
+    def fresh(*_):
+        pending = clock.t < ready_at - 1e-9
+        if pending and initial_state == 'missing':
+            raise RuntimeError('原厂反馈过期或缺失')
+        state.is_moving = pending and initial_state == 'moving'
+        state.action_info.status.value = 200 if pending and initial_state == 'transition' else 100
+        return state
+
+    def spin(dt):
+        clock.t += dt + (.105 if initial_state == 'scheduling_gap' and len(frames) == 1 else 0.)
+
     robot = SimpleNamespace(
-        spin=lambda dt: setattr(clock, "t", clock.t + dt), cancelled=lambda: False, fresh=lambda *args: state,
+        spin=spin, cancelled=lambda: False, fresh=fresh,
         node=SimpleNamespace(create_publisher=lambda *args: publisher,
                              get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: clock.t))),
         motion_frames=0, sequence=0,
-        call=lambda name, request=None: (object() if request is None else
-                                         SimpleNamespace(header=SimpleNamespace(code=0), info=state.action_info)),
     )
     tools = factory.FactoryTools(robot)
     monkeypatch.setattr(tools, "battery", lambda: None)
-    monkeypatch.setattr(tools, "state", lambda: state)
-    monkeypatch.setattr(tools, "prepare_motion", lambda *args: None)
-    monkeypatch.setattr(tools, "joints", lambda full=False, **kwargs: dict(last) if full else
-                        {name: value["position"] for name, value in last.items()})
+    def joints(full=False, **kwargs):
+        if full:
+            if initial_state == 'feedback_gap' and len(frames) == 1:
+                clock.t += .105
+            return dict(last)
+        return {name: value['position'] for name, value in last.items()}
+
+    monkeypatch.setattr(tools, 'joints', joints)
     monkeypatch.setattr(tools, "set_action", modes.append)
-    monkeypatch.setattr(tools, "await_mode", lambda mode, form: setattr(state.action_info, "action_desc", mode))
+    monkeypatch.setattr(tools, "await_mode", lambda mode, form, **_: setattr(state.action_info, "action_desc", mode))
     class Hold:
         target = None
         def require_healthy(self): pass
@@ -320,7 +397,21 @@ def test_multijoint_pose_emits_six_commands_holds_and_ramps_torque_to_zero(monke
                     'target_positions_rad': self.target[0] if self.target else None}
     holder = Hold()
     monkeypatch.setattr(tools, '_enable_upper_hold', lambda: setattr(tools, 'upper_hold', holder))
-    result = tools.upper_pose(**params)
+    physical = {"right_shoulder_roll": targets[first], "right_shoulder_pitch": targets[second]}
+    result = tools.dispatch("upper_pose", {**params, "targets": physical})
+    assert frames[0][0] == pytest.approx(ready_at)
+    assert tuple(result["target_positions_rad"]) == names
+    assert all(joint.position == 0. for _, frame in frames for joint in frame.joints if joint.name.startswith("FR_"))
+    if initial_state == 'tracking_error':
+        assert not result['verified'] and not result['target_reached'] and not result['hold_verified']
+        assert result['observed_positions_rad'][first] == pytest.approx(.036)
+        assert result['holding'] is (finish == 'hold')
+        if finish == 'hold':
+            assert holder.target[0][first] == pytest.approx(.09)
+            assert modes == [ACTION_IDS[CUSTOM_UPPER]]
+        else:
+            assert result['returned'] and modes == [ACTION_IDS[CUSTOM_UPPER], ACTION_IDS[WBC]]
+        return
     if finish == 'hold':
         assert modes == [ACTION_IDS[CUSTOM_UPPER]]
         assert result['holding'] and not result['returned']
@@ -328,12 +419,16 @@ def test_multijoint_pose_emits_six_commands_holds_and_ramps_torque_to_zero(monke
         assert holder.target[0][first] == pytest.approx(.09)
         assert tools.upper_session_home == dict.fromkeys(names, 0.)
         # A second model decision changes the existing pose, without a hidden home leg.
-        result = tools.upper_pose({second: {'delta_rad': .03}}, .1, 0.)
-        assert not result['returned'] and len(modes) == 1
+        result = tools.dispatch('upper_pose', {'targets': {second: {'delta_rad': .03}}, 'max_velocity_rad_s': .1})
+        assert result['holding'] and result['hold_s'] == 0 and not result['returned'] and len(modes) == 1
         assert last[first]['position'] == pytest.approx(.09)
         assert last[second]['position'] == pytest.approx(-.09)
         assert holder.target[1][first] == .6
+        release_start = len(frames)
         result = tools.upper_release(.1)
+        home_frames = [stamp for stamp, frame in frames[release_start:]
+                       if all(joint.position == 0. and joint.effort == 0. for joint in frame.joints)]
+        assert home_frames[-1] - home_frames[0] < .24
         assert result['released'] and not holder.snapshot()['holding']
         assert tools.upper_session_home is None
     assert modes == [ACTION_IDS[CUSTOM_UPPER], ACTION_IDS[WBC]]
@@ -375,3 +470,43 @@ def test_tts_completion_requires_current_trace_and_playback_terminal_state(monke
                             spin=lambda dt: pending[0](events.pop(0)))
     result = factory.FactoryTools(robot).speak("你好")
     assert result["verified"] and not events and destroyed == pending
+
+
+
+@pytest.mark.parametrize(("joint", "raw_joint"), [
+    ("right_shoulder_pitch", "FL_HIP_PITCH_Joint"),
+    ("left_shoulder_pitch", "FR_HIP_PITCH_Joint"),
+    ("FR_HIP_PITCH_Joint", "FR_HIP_PITCH_Joint"),
+])
+def test_upper_physical_side_resolves_at_factory_dispatch(joint, raw_joint):
+    from lumina.t1_action_session import DIRECT_TOOLS, validate_dispatch
+
+    tools = factory.FactoryTools(SimpleNamespace(cancelled=lambda: False))
+    sent = []
+
+    def pose(targets, max_velocity_rad_s, hold_s, finish="hold"):
+        sent.append((targets, max_velocity_rad_s, hold_s, finish))
+        return {"target_positions_rad": {raw_joint: .9}}
+
+    tools.upper_pose = pose
+    params = {"joint": joint, "delta_rad": .3, "max_velocity_rad_s": .4, "finish": "return"}
+    validate_dispatch({"tool": "upper_joint", "parameters": params})
+    result = tools.dispatch("upper_joint", params)
+    assert result["joint"] == raw_joint
+    pose_params = {"targets": {joint: {"delta_rad": .3}}, "max_velocity_rad_s": .4, "hold_s": 5.}
+    validate_dispatch({"tool": "upper_pose", "parameters": pose_params})
+    tools.dispatch("upper_pose", pose_params)
+    assert sent == [({raw_joint: {"delta_rad": .3}}, .4, 0, "return"),
+                    ({raw_joint: {"delta_rad": .3}}, .4, 5., "hold")]
+    if joint != raw_joint:
+        assert DIRECT_TOOLS["upper_pose"]["physical_joint_aliases"][joint] == raw_joint
+
+
+def test_conflicting_alias_and_raw_targets_are_rejected_before_dispatch():
+    tools = factory.FactoryTools(SimpleNamespace(cancelled=lambda: False))
+    tools.upper_pose = lambda **_: pytest.fail("dispatched two targets for the same motor")
+    with pytest.raises(ValueError, match="重复"):
+        tools.dispatch("upper_pose", {
+            "targets": {"right_shoulder_pitch": {"delta_rad": .1}, "FL_HIP_PITCH_Joint": {"delta_rad": .2}},
+            "max_velocity_rad_s": .2, "hold_s": 0.,
+        })

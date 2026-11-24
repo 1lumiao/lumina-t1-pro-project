@@ -7,7 +7,7 @@ import pytest
 
 from lumina.t1_upper_hold import UpperHold
 from lumina.t1_visual_runtime import Robot, wait_for_future
-from lumina.t1_factory_tools import validate_parameters
+from lumina.t1_factory_tools import FactoryTools, LIMITS, validate_parameters
 from lumina.t1_motion_modes import CUSTOM_UPPER
 
 
@@ -25,8 +25,10 @@ def test_holds_during_model_wait_and_handoff_never_replays_old_target():
         hold.set_target({'arm': .4}, {'arm': .2})
         until(lambda: len(frames) >= 3)
         # The task thread is waiting, as during an HTTP model request.
-        time.sleep(.04)
-        assert len(frames) >= 5
+        time.sleep(.55)
+        during_wait = len(frames)
+        until(lambda: len(frames) > during_wait)
+        assert hold.snapshot()['holding']
         hold.pause()
         boundary = len(frames)
         time.sleep(.025)
@@ -41,7 +43,38 @@ def test_holds_during_model_wait_and_handoff_never_replays_old_target():
     assert len(frames) == count and not hold.snapshot()['holding']
 
 
-@pytest.mark.parametrize('cause', ['cancel', 'mode_changed', 'stale_feedback'])
+def test_factory_hold_keeps_publishing_when_joint_feedback_expires():
+    state = SimpleNamespace(is_fallen=False,
+        action_info=SimpleNamespace(action_desc=CUSTOM_UPPER, status=SimpleNamespace(value=100)),
+        form_state=SimpleNamespace(current_form=2))
+    robot = SimpleNamespace(latest={'/aima/mc/common/state': (state, 0)}, cancelled=lambda: False,
+        start_background_feedback=lambda: None, motion_frames=0,
+        node=SimpleNamespace(get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: 1))))
+    tools = FactoryTools(robot)
+    frames = []
+    tools.arm_publisher = SimpleNamespace(publish=frames.append)
+    tools.arm_command_kinds = (lambda: SimpleNamespace(header=SimpleNamespace(), joints=[]), SimpleNamespace)
+
+    def lost_joints(**_):
+        raise RuntimeError('iceoryx 原厂关节反馈接收过期')
+
+    tools.joints = lost_joints
+    tools._enable_upper_hold()
+    try:
+        target = {name: index * .05 for index, name in enumerate(LIMITS)}, dict.fromkeys(LIMITS, 0.)
+        tools.upper_hold.set_target(*target)
+        until(lambda: len(frames) >= 3 or tools.upper_hold.error is not None)
+        assert tools.upper_status()['fault'] is None
+        assert tools.upper_status()['holding'] and not robot.cancelled()
+        assert len(frames) >= 3
+        for frame in frames:
+            assert {joint.name: joint.position for joint in frame.joints} == target[0]
+            assert all(joint.velocity == 0. and joint.effort == 0. for joint in frame.joints)
+    finally:
+        tools.close()
+
+
+@pytest.mark.parametrize('cause', ['cancel', 'mode_changed', 'stale_mode_status'])
 def test_fault_discards_target_and_requires_new_session(cause):
     trigger = threading.Event()
     frames = []
@@ -65,14 +98,44 @@ def test_fault_discards_target_and_requires_new_session(cause):
         hold.close()
 
 
-def test_slow_feedback_check_does_not_publish_stale_command():
+@pytest.mark.parametrize('delay', [.105, .205])
+def test_hold_records_frame_gap_without_inventing_a_fault(delay):
     frames = []
-    hold = UpperHold(lambda *args: frames.append(args), lambda: time.sleep(.11), lambda: False)
+
+    def check():
+        if len(frames) == 1:
+            time.sleep(delay)
+
+    hold = UpperHold(lambda *args: frames.append(args), check, lambda: False)
     try:
         hold.set_target({'arm': .4}, {'arm': 0.})
+        until(lambda: len(frames) >= 3)
+        audit = hold.snapshot()
+        assert audit['holding'] and audit['fault'] is None
+        assert delay <= audit['max_publish_gap_s']
+    finally:
+        hold.close()
+
+
+def test_cancel_during_feedback_stops_before_next_publish():
+    frames = []
+    entered, release, cancelled = threading.Event(), threading.Event(), threading.Event()
+
+    def check():
+        entered.set()
+        release.wait(timeout=1)
+
+    hold = UpperHold(lambda *args: frames.append(args), check, cancelled.is_set)
+    try:
+        hold.set_target({'arm': .4}, {'arm': 0.})
+        assert entered.wait(timeout=1)
+        cancelled.set()
+        release.set()
         until(lambda: hold.error is not None)
         assert not frames
+        assert '取消或外部接管' in hold.error
     finally:
+        release.set()
         hold.close()
 
 

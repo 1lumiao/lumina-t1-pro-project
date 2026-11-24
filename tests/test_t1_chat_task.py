@@ -137,6 +137,53 @@ def test_stop_supersedes_pending_replacement(running_task):
     assert [name for name, _, _ in robot.calls] == ["start", "stop", "stop", "status"]
 
 
+def test_later_dispatch_cannot_be_stopped_by_older_timestamp(running_task):
+    task, robot = running_task
+    task.request_stop("takeover")
+    robot.receipt.pop("localization_fault")
+    robot.receipt.update(status="blocked", phase="submitting", start_attempted=True,
+                         feedback={"stop_confirmed": False, "stopped_ns": 20})
+    task.poll()
+    assert task.state["status"] == "stop_unconfirmed"
+    assert task.state["stop_confirmed"] is False and task.state["intent"] == "takeover"
+
+
+def test_operator_stop_summary_reports_arrival_when_factory_refused_cancel(running_task):
+    task, robot = running_task
+    task.request_stop("stop")
+    robot.receipt.pop("localization_fault")
+    robot.receipt.update(status="arrived", feedback={
+        "factory_state": "arrived", "verified": True, "stop_confirmed": True, "stopped_ns": 20,
+        "controller_result": {"cancel_requested": True, "cancel_accepted": False, "action_status": 4},
+    })
+    task.poll()
+    summary = task.summary()
+    assert summary["receipt"]["status"] == "arrived" and summary["receipt"]["operator_intent"] == "stop"
+    assert summary["message"] == "已到位并停稳 · 已请求取消，原厂拒绝取消"
+
+
+def test_changed_goal_can_resume_same_task_after_safe_navigation_failure(running_task):
+    task, robot = running_task
+    task.row["metadata"]["map_info"] = {"width": 20, "height": 20, "resolution": .1,
+                                         "origin": {"x": 0., "y": 0., "yaw": 0.}}
+    robot.receipt.pop("localization_fault")
+    robot.receipt.update(status="blocked", phase="planning", start_attempted=False,
+                         error="原厂未找到路径")
+    task.poll()
+    assert task.state["status"] == "blocked"
+
+    goal = (.7, .8, .6)
+    operate(task, SimpleNamespace(action="modify", goal=goal, landmark=None, yaw_rad=None, note=None))
+    assert task.state["status"] == "paused"
+    assert [name for name, _, _ in robot.calls] == ["start", "status"]
+
+    operate(task, SimpleNamespace(action="resume", confirmed_localization=False))
+    assert task.state["status"] == "running"
+    action, run_id, request = robot.calls[-1]
+    assert (action, run_id) == ("start", "native-1")
+    assert request["goal"]["goal"] == {"x_m": .7, "y_m": .8, "yaw_rad": .6}
+
+
 def test_recover_active_chat_task_without_mixing_live_and_replay(tmp_path):
     import json
 

@@ -1,4 +1,6 @@
 """Use the factory saved-map loader, localization and global navigation service."""
+from contextlib import contextmanager
+from copy import deepcopy
 import json
 import math
 import time
@@ -9,8 +11,10 @@ import numpy as np
 
 from .t1_factory_map import MAP_ID
 from .t1_mapped_route import angle, rigid_alignment
-from .t1_map_workspace import Geometry, heading
-from .t1_map_stop_selection import stop_candidates, stop_cost
+from .t1_map_workspace import Geometry, heading, native_inventory, write_record
+from .t1_map_stop_selection import (
+    cell_cost, path_footprint_collision, plan_clearance_route, stop_candidates, stop_cost,
+)
 from .t1_native_navigation import yaw_of, stamp_ns
 
 LOCALIZATION = '/loc_pose'
@@ -20,14 +24,89 @@ POSITION_TOLERANCE_M = .35
 HEADING_TOLERANCE_RAD = .25
 COSTMAP_NODES = ("/global_costmap/global_costmap", "/local_costmap/local_costmap")
 RADIUS_CONFIG = Path(__file__).resolve().parents[2] / "configs/t1_map_navigation.json"
+LIVE_KEEPOUT_TOPIC = "/lumina/dynamic_keepout/mask_v4"
+
+
+class FactoryBaseReader:
+    """Keep the grid and DDS source stamp together on the board's Humble build."""
+
+    def __init__(self, node):
+        from nav_msgs.msg import OccupancyGrid
+        from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+
+        class PollOnly(MutuallyExclusiveCallbackGroup):
+            def can_execute(self, entity):
+                return False
+
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        # Humble's executor discards MessageInfo. The subscription still uses
+        # the owner node's lifetime and only this reader takes its samples.
+        self.subscription = node.create_subscription(OccupancyGrid, GLOBAL_MAP, lambda message: None,
+                                                     qos, callback_group=PollOnly())
+        self.latest = None, 0
+
+    def poll(self):
+        sub = self.subscription
+        with sub.handle:
+            taken = sub.handle.take_message(sub.msg_type, sub.raw)
+        if taken is not None:
+            grid, info = taken
+            source = info['source_timestamp']
+            if source > self.latest[1]:
+                self.latest = grid, source
+        return self.latest
+
+
+def keepout_publisher(node):
+    from nav_msgs.msg import OccupancyGrid
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+
+    qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                     durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    return node.create_publisher(OccupancyGrid, LIVE_KEEPOUT_TOPIC, qos)
+
+
+def keepout_message(source_ns, *, base=None, cells=None):
+    from nav_msgs.msg import OccupancyGrid
+
+    message = OccupancyGrid() if base is None else OccupancyGrid(
+        header=deepcopy(base.header), info=deepcopy(base.info), data=cells)
+    message.header.frame_id = "map"
+    message.header.stamp.sec, message.header.stamp.nanosec = divmod(time.time_ns(), 1_000_000_000)
+    message.info.map_load_time.sec, message.info.map_load_time.nanosec = divmod(source_ns, 1_000_000_000)
+    return message
+
+
+def bound_costmap_service(scope):
+    return f"/{scope}_costmap/{scope}_costmap/lumina_bound_costmap"
 
 
 class LocalizationUnavailable(RuntimeError):
     """The factory map and localization samples are unavailable or inconsistent."""
 
+    def __init__(self, message, *, feedback=None):
+        super().__init__(message)
+        self.feedback = feedback
+
+
+class FutureLocalizationSample(LocalizationUnavailable):
+    def __init__(self, stamp_ns, now_ns):
+        super().__init__(f"原厂地图到机身的 TF 时间超前 {(stamp_ns-now_ns)/1e6:.0f} ms")
+        self.stamp_ns, self.now_ns = stamp_ns, now_ns
+
 
 class FactoryPathUnavailable(RuntimeError):
     """The planner replied, but this candidate did not yield an acceptable path."""
+
+
+class FactoryPathClearanceUnavailable(FactoryPathUnavailable):
+    """The returned path overlaps an obstacle or does not have footprint clearance."""
+
+
+class MapCostmapUnavailable(RuntimeError):
+    """A fresh costmap for the selected map is not yet available."""
 
 
 class LearnedStopOccupied(RuntimeError):
@@ -74,7 +153,7 @@ def latest_localization_tf(buffer):
     return samples
 
 
-def saved_pose_sample(expected, grid, slam, located, tf, now):
+def saved_pose_sample(expected, grid, slam, located, tf, now_ns):
     from rclpy.time import Time
     from tf2_ros import TransformException
 
@@ -87,9 +166,10 @@ def saved_pose_sample(expected, grid, slam, located, tf, now):
         stamp = stamp_ns(transform)
         if stamp <= 0:
             raise RuntimeError("原厂地图到机身的 TF 无有效时间戳")
+        now = now_ns()
         age = now - stamp
         if age < 0:
-            raise RuntimeError(f"原厂地图到机身的 TF 时间超前 {-age/1e6:.0f} ms")
+            raise FutureLocalizationSample(stamp, now)
         if age > 1_000_000_000:
             raise RuntimeError(f"原厂地图到机身的 TF 已过期 · {age/1e6:.0f} ms")
         odom = tf.lookup_transform("odom", "base_link", Time(nanoseconds=stamp)).transform
@@ -99,6 +179,11 @@ def saved_pose_sample(expected, grid, slam, located, tf, now):
     o = planar_pose(odom.translation, odom.rotation)
     if p is None or o is None:
         raise RuntimeError("原厂 TF 位姿无效")
+    # The factory costmap conversion uses signed int cell indices, also for points outside the saved map.
+    geometry = Geometry(expected['width'], expected['height'], expected['resolution'], *expected['origin'])
+    index_limit = 1 << 31
+    if any(not -index_limit <= cell < index_limit for cell in geometry.pixel(*p[:2])):
+        raise RuntimeError("原厂定位 TF 超出导航栅格索引范围")
     source = "factory_tf"
     if located is not None and 0 <= now-stamp_ns(located) <= 1_000_000_000:
         if located.header.frame_id != "map":
@@ -121,18 +206,25 @@ def saved_pose_sample(expected, grid, slam, located, tf, now):
             **dict(zip(("odom_x", "odom_y", "odom_yaw"), o))}, source
 
 
+def require_global_grid(geometry, expected):
+    if (geometry.width != expected["width"] or geometry.height != expected["height"]
+            or abs(geometry.resolution - expected["resolution"]) >= 1e-6
+            or math.hypot(geometry.x - expected["origin"][0], geometry.y - expected["origin"][1]) >= .002
+            or abs(angle(geometry.yaw - expected["origin"][2])) >= .002):
+        raise RuntimeError("等待所选地图的有效原厂全局代价图")
+
+
 def require_free_goal(grid, expected, goal):
-    if grid is None or not geometry_matches(grid, expected):
-        raise RuntimeError("等待所选地图的原厂导航栅格")
-    g = Geometry(expected["width"], expected["height"], expected["resolution"], *expected["origin"])
-    x, y = (math.floor(v) for v in g.pixel(goal["x_m"], goal["y_m"]))
-    if not (0 <= x < g.width and 0 <= y < g.height):
+    geometry, costs = grid
+    require_global_grid(geometry, expected)
+    x, y = (math.floor(v) for v in geometry.pixel(goal["x_m"], goal["y_m"]))
+    if not (0 <= x < geometry.width and 0 <= y < geometry.height):
         raise ValueError("目标超出原厂导航栅格范围")
-    if len(grid.data) != g.width * g.height or grid.data[y*g.width+x] != 0:
-        raise ValueError("目标必须落在原厂导航栅格的已知空地")
+    if not 0 <= costs[y, x] < 254:
+        raise ValueError("目标必须落在原厂有效代价图的已知空地")
 
 
-def read_factory_navigation_grid(root):
+def read_factory_navigation_grid(root, *, include_cells=False):
     import yaml
     from PIL import Image
 
@@ -142,7 +234,16 @@ def read_factory_navigation_grid(root):
         raise ValueError("导航栅格路径不在原厂地图目录内")
     with Image.open(raster) as image:
         width, height = image.size
-    return {"width": width, "height": height, "resolution": float(grid["resolution"]), "origin": grid["origin"]}
+        result = {"width": width, "height": height, "resolution": float(grid["resolution"]), "origin": grid["origin"]}
+        if include_cells:
+            if grid.get("mode", "trinary") != "trinary":
+                raise ValueError("原厂底图编码无法核对")
+            pixels = np.asarray(image.convert("L"))[::-1] / 255.
+            probability = pixels if grid["negate"] else 1. - pixels
+            result["cells"] = np.select(
+                (probability > grid["occupied_thresh"], probability < grid["free_thresh"]),
+                (100, 0), default=-1).astype(np.int8).ravel()
+    return result
 
 
 def resolve_factory_map(map_id):
@@ -155,17 +256,77 @@ def resolve_factory_map(map_id):
     return {"map_id": map_id, "map_path": str(root), **read_factory_navigation_grid(root)}
 
 
+class MapLoadBinding:
+    """Share the factory load fence across the loader, pose stream and navigation worker."""
+
+    def __init__(self, workspace, boot_id):
+        self.path = workspace / "data/maps/workbench/navigation-base.json"
+        self.boot_id = boot_id
+        self.unique_sample = None
+
+    def read(self):
+        try:
+            record = json.loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return None
+        return record if record["boot_id"] == self.boot_id else None
+
+    def record(self, identity, started_ns, source_ns=0):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        key = {k: identity[k] for k in ("map_id", "native_files") if k in identity}
+        write_record(self.path, {"boot_id": self.boot_id, "identity": key,
+                                 "started_ns": started_ns, "source_ns": source_ns})
+
+    def accepts(self, identity, expected, grid, source_ns):
+        record = self.read()
+        if record is not None:
+            key = {k: identity[k] for k in ("map_id", "native_files") if k in identity}
+            return record["identity"] == key and record["started_ns"] < source_ns == record["source_ns"]
+        if source_ns <= 0:
+            return False
+        # An already loaded factory map can be adopted when exactly one
+        # saved map can have produced its geometry and cells.
+        if self.unique_sample is not None and self.unique_sample[0] is grid:
+            return self.unique_sample[1]
+        root = Path(expected["map_path"])
+        for candidate in root.parent.iterdir():
+            if candidate == root or not (candidate / "metadata.json").is_file():
+                continue
+            other = read_factory_navigation_grid(candidate)
+            if geometry_matches(grid, other):
+                other = read_factory_navigation_grid(candidate, include_cells=True)
+                if np.array_equal(grid.data, other["cells"]):
+                    self.unique_sample = grid, False
+                    return False
+        self.unique_sample = grid, True
+        return True
+
+
+def factory_boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+
+
 class MapNavigation:
-    def __init__(self, native, identity):
-        from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
+    def __init__(self, native, identity, *, workspace=None):
+        from rclpy.qos import qos_profile_sensor_data
         self.native, self.robot, self.identity = native, native.robot, identity
         self.map_id = identity['map_id']
         self.clients = {}
         self.expected = None
+        self.base_sample = None, 0
+        self.binding = MapLoadBinding(workspace, factory_boot_id()) if workspace is not None else None
         self.robot.subscribe(LOCALIZATION, 'nav_msgs/msg/Odometry', qos_profile_sensor_data)
         self.robot.subscribe(SLAM, 'aimdk_msgs/msg/SlamState', qos_profile_sensor_data)
-        self.robot.subscribe(GLOBAL_MAP, 'nav_msgs/msg/OccupancyGrid', QoSProfile(depth=1,
-            reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.base_reader = FactoryBaseReader(self.robot.node)
+
+    def poll_base(self):
+        reader = getattr(self, 'base_reader', None)
+        if reader is not None:
+            sample = reader.poll()
+            if sample is not self.base_sample:
+                self.base_sample = sample
+                self.robot.latest[GLOBAL_MAP] = sample[0], time.monotonic()
+        return getattr(self, 'base_sample', (None, 0))
 
     def request(self, kind, service, configure=None):
         from rosidl_runtime_py.utilities import get_service
@@ -192,13 +353,16 @@ class MapNavigation:
     def current_map(self):
         return self.request('GetCurrentMap','/aimdk_5Fmsgs/srv/GetCurrentMap').map_id
 
-    def localized_pose(self):
+    def localized_pose(self, *, compare_loc_pose=True):
+        self.poll_base()
         grid = self.robot.latest.get(GLOBAL_MAP, (None, 0))[0]
         slam, received = self.robot.latest.get(SLAM, (None, 0))
-        located = self.robot.latest.get(LOCALIZATION, (None, 0))[0]
+        located = self.robot.latest.get(LOCALIZATION, (None, 0))[0] if compare_loc_pose else None
         try:
             return saved_pose_sample(self.expected, grid, (slam.state_msg, received) if slam else None,
-                                     located, self.native.tf, self.robot.node.get_clock().now().nanoseconds)[0]
+                                     located, self.native.tf, lambda: self.robot.node.get_clock().now().nanoseconds)[0]
+        except FutureLocalizationSample:
+            raise
         except RuntimeError as error:
             raise LocalizationUnavailable(str(error)) from error
 
@@ -233,22 +397,37 @@ class MapNavigation:
             self.robot.spin(min(.08, remaining))
 
     def costmap_request(self, service_type, service, request):
+        return self.costmap_requests(service_type, {service: request})[service]
+
+    def costmap_requests(self, service_type, requests):
+        from contextlib import ExitStack
         from .t1_visual_runtime import wait_for_future
 
-        client = self.robot.node.create_client(service_type, service)
-        try:
-            if not client.wait_for_service(timeout_sec=5.):
-                raise RuntimeError("原厂代价地图服务未就绪 · " + service)
-            future = client.call_async(request)
-            wait_for_future(self.robot, future, 5.)
-            response = future.result() if future.done() else None
-            if response is None:
-                raise RuntimeError("原厂代价地图服务未返回 · " + service)
-            return response
-        finally:
-            self.robot.node.destroy_client(client)
+        node = self.robot.node
+        with ExitStack() as resources:
+            clients = {}
+            for service in requests:
+                client = clients[service] = node.create_client(service_type, service)
+                resources.callback(node.destroy_client, client)
+            futures = {}
+            deadline = time.monotonic() + 5.
+            for service, client in clients.items():
+                if not client.wait_for_service(timeout_sec=max(0., deadline - time.monotonic())):
+                    raise RuntimeError("原厂代价地图服务未就绪 · " + service)
+                futures[service] = client.call_async(requests[service])
+            responses = {}
+            deadline = time.monotonic() + 5.
+            for service, future in futures.items():
+                if not future.done():
+                    wait_for_future(self.robot, future, max(0., deadline - time.monotonic()))
+                response = future.result() if future.done() else None
+                if response is None:
+                    raise RuntimeError("原厂代价地图服务未返回 · " + service)
+                responses[service] = response
+            return responses
 
-    def verify_radius_footprints(self, radius):
+    @contextmanager
+    def watch_radius_footprints(self, radius):
         from geometry_msgs.msg import PolygonStamped
         from rclpy.qos import qos_profile_sensor_data
 
@@ -256,6 +435,7 @@ class MapNavigation:
 
         def receive(node, message):
             points = message.polygon.points
+            samples.pop(node, None)
             if message.header.frame_id != "map" or len(points) < 3:
                 return
             x = sum(p.x for p in points) / len(points)
@@ -264,23 +444,27 @@ class MapNavigation:
             if all(math.isfinite(r) and abs(r - radius) <= .001 for r in radii):
                 samples[node] = {"min_vertex_radius_m": min(radii), "max_vertex_radius_m": max(radii)}
 
-        subscriptions = [
-            self.robot.node.create_subscription(PolygonStamped, node.rsplit("/", 1)[0]+"/published_footprint",
-                                                lambda msg, target=node: receive(target, msg), qos_profile_sensor_data)
-            for node in COSTMAP_NODES
-        ]
+        subscriptions = []
         try:
-            deadline = time.monotonic() + 5.
-            while len(samples) < len(COSTMAP_NODES) and time.monotonic() < deadline:
-                if self.robot.cancelled():
-                    raise InterruptedError("运行已取消")
-                self.robot.spin(.1)
-            if len(samples) != len(COSTMAP_NODES):
-                raise RuntimeError("未收到两张原厂代价地图更新后的足迹")
-            return samples
+            for node in COSTMAP_NODES:
+                subscriptions.append(self.robot.node.create_subscription(
+                    PolygonStamped, node.rsplit("/", 1)[0] + "/published_footprint",
+                    lambda msg, target=node: receive(target, msg), qos_profile_sensor_data))
+            yield samples
         finally:
             for subscription in subscriptions:
                 self.robot.node.destroy_subscription(subscription)
+
+    def verify_radius_footprints(self, samples):
+        deadline = time.monotonic() + 5.
+        while len(samples) < len(COSTMAP_NODES):
+            if self.robot.cancelled():
+                raise InterruptedError("运行已取消")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("未收到两张原厂代价地图更新后的足迹")
+            self.robot.spin(min(.1, remaining))
+        return samples.copy()
 
     def require_stopped_for_radius(self):
         from .t1_visual_runtime import STATE
@@ -317,16 +501,20 @@ class MapNavigation:
         fields = ("robot_radius", "footprint_padding", "inflation_layer.inflation_radius")
         double_type = ParameterType.PARAMETER_DOUBLE
 
-        def read(node):
-            names = (*fields, "footprint")
-            response = self.costmap_request(GetParameters, node + "/get_parameters",
-                                            GetParameters.Request(names=list(names)))
-            values = dict(zip(names, response.values, strict=True))
-            if (any(values[key].type != double_type for key in fields)
-                    or values["footprint"].type != ParameterType.PARAMETER_STRING
-                    or values["footprint"].string_value.strip() not in ("", "[]")):
-                raise RuntimeError("原厂代价地图未使用可核验的圆形足迹 · " + node)
-            return {key: values[key].double_value for key in fields}
+        names = (*fields, "footprint")
+
+        def read(nodes):
+            requests = {node + "/get_parameters": GetParameters.Request(names=list(names)) for node in nodes}
+            responses = self.costmap_requests(GetParameters, requests)
+            result = {}
+            for node in nodes:
+                values = dict(zip(names, responses[node + "/get_parameters"].values, strict=True))
+                if (any(values[key].type != double_type for key in fields)
+                        or values["footprint"].type != ParameterType.PARAMETER_STRING
+                        or values["footprint"].string_value.strip() not in ("", "[]")):
+                    raise RuntimeError("原厂代价地图未使用可核验的圆形足迹 · " + node)
+                result[node] = {key: values[key].double_value for key in fields}
+            return result
 
         def write(node, values):
             parameters = [Parameter(name=key, value=ParameterValue(type=double_type, double_value=float(value)))
@@ -336,61 +524,108 @@ class MapNavigation:
             if not response.result.successful:
                 raise RuntimeError("原厂代价地图拒绝修改 · " + node + " · " + response.result.reason)
 
-        before = {node: read(node) for node in COSTMAP_NODES}
-        expected = {node: {**values, "robot_radius": radius, "footprint_padding": padding}
-                    for node, values in before.items()}
-        changes = {node: {key: value for key, value in values.items() if value != before[node][key]}
-                   for node, values in expected.items()}
-        if not any(changes.values()):
-            return {"before": before, "after": before, "changed": False,
-                    "published_footprints": self.verify_radius_footprints(radius)}
+        with self.watch_radius_footprints(radius) as samples:
+            before = read(COSTMAP_NODES)
+            expected = {node: {**values, "robot_radius": radius, "footprint_padding": padding}
+                        for node, values in before.items()}
+            changes = {node: {key: value for key, value in values.items() if value != before[node][key]}
+                       for node, values in expected.items()}
+            if not any(changes.values()):
+                return {"before": before, "after": before, "changed": False,
+                        "published_footprints": self.verify_radius_footprints(samples)}
 
-        self.require_stopped_for_radius()
-        attempted = []
-        try:
-            for node, values in changes.items():
-                if values:
-                    attempted.append(node)
-                    write(node, values)
-            after = {node: read(node) for node in COSTMAP_NODES}
-            if after != expected:
-                raise RuntimeError("两张原厂代价地图的导航半径读回不一致")
-            footprints = self.verify_radius_footprints(radius)
-        except Exception as error:
-            rollback_errors = []
-            for node in reversed(attempted):
-                try:
-                    write(node, {key: before[node][key] for key in changes[node]})
-                    if read(node) != before[node]:
-                        raise RuntimeError("恢复后参数读回不一致")
-                except Exception as rollback:
-                    rollback_errors.append(str(rollback))
-            if rollback_errors:
-                raise RuntimeError(f"{error} · 恢复参数失败 · {' / '.join(rollback_errors)}") from error
-            raise
-        return {"before": before, "after": after, "changed": True, "published_footprints": footprints}
+            self.require_stopped_for_radius()
+            attempted = []
+            try:
+                for node, values in changes.items():
+                    if values:
+                        attempted.append(node)
+                        write(node, values)
+                after = read(COSTMAP_NODES)
+                if after != expected:
+                    raise RuntimeError("两张原厂代价地图的导航半径读回不一致")
+                # Parameter changes require a fresh publication after readback.
+                samples.clear()
+                footprints = self.verify_radius_footprints(samples)
+            except Exception as error:
+                rollback_errors = []
+                for node in reversed(attempted):
+                    try:
+                        write(node, {key: before[node][key] for key in changes[node]})
+                        if read((node,))[node] != before[node]:
+                            raise RuntimeError("恢复后参数读回不一致")
+                    except Exception as rollback:
+                        rollback_errors.append(str(rollback))
+                if rollback_errors:
+                    raise RuntimeError(f"{error} · 恢复参数失败 · {' / '.join(rollback_errors)}") from error
+                raise
+            return {"before": before, "after": after, "changed": True, "published_footprints": footprints}
 
-    def load_selected(self, *, verify_previous=False, restart_untracked=False):
+    def retire_corrections(self, source_ns):
+        node = self.robot.node
+        subscribers = sum(f"{entry.node_namespace.rstrip('/')}/{entry.node_name}" in COSTMAP_NODES
+                          for entry in node.get_subscriptions_info_by_topic(LIVE_KEEPOUT_TOPIC))
+        if not subscribers:
+            return
+        from rclpy.duration import Duration
+
+        publisher = getattr(self, 'retirement_publisher', None)
+        if publisher is None:
+            # Keep the transient-local retirement available while the factory
+            # finishes publishing the new base.
+            self.retirement_publisher = publisher = keepout_publisher(node)
+        deadline = time.monotonic() + 1.
+        while publisher.get_subscription_count() < subscribers and time.monotonic() < deadline:
+            self.robot.spin(.05)
+        publisher.publish(keepout_message(source_ns))
+        if hasattr(publisher, 'wait_for_all_acked'):
+            publisher.wait_for_all_acked(Duration(seconds=.5))
+
+    def load_selected(self, *, verify_previous=False, restart_untracked=False, await_binding=False):
         if self.expected is None:
             self.expected = resolve_factory_map(self.map_id)
+        self.poll_base()
         existing = self.robot.latest.get(GLOBAL_MAP, (None,0))[0]
         previous = self.current_map() if verify_previous else None
-        if existing is None or not geometry_matches(existing,self.expected) or (
-                previous if verify_previous else self.current_map()) != self.map_id:
+        binding = getattr(self, 'binding', None)
+        identity = self.identity
+        if binding and 'native_files' not in identity:
+            identity = {**identity, 'native_files': native_inventory(Path(self.expected['map_path']))[0]}
+        started_ns = 0
+        sample = self.poll_base()
+        bound = not binding or (self.matches_saved_base(sample[0]) and
+                                binding.accepts(identity, self.expected, *sample))
+        already_loaded = (existing is not None and geometry_matches(existing, self.expected) and bound
+                          and (previous if verify_previous else self.current_map()) == self.map_id)
+        if not already_loaded:
+            if binding:
+                if self.robot.cancelled():
+                    raise InterruptedError('运行已取消')
+                old_record = binding.read() or {}
+                previous_source = max(sample[1], old_record.get('source_ns', 0))
+                started_ns = time.time_ns()
+                binding.record(identity, started_ns)
             def load(request):
                 request.map_path=self.expected['map_path'];request.mode=request.LOAD_ALL
             reply=self.request('LoadNaviMap','/navi/loadmap',load)
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂加载地图失败：'+reply.msg)
-        self.robot.spin(.2)
+            if binding and previous_source:
+                self.retire_corrections(previous_source)
         slam = self.robot.latest.get(SLAM,(None,0))[0]
+        if already_loaded and slam is not None and slam.state_msg == 'kLoc:kTracking':
+            return
+        self.robot.spin(.2)
+        slam = self.robot.latest.get(SLAM, (None, 0))[0]
         if (restart_untracked and previous == self.map_id and slam is not None
                 and slam.state_msg.startswith('kLoc:') and slam.state_msg != 'kLoc:kTracking'):
             reply = self.request('MMStopLocalization', '/aimdk_5Fmsgs/srv/MMStopLocalization')
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂结束未完成定位失败：'+reply.msg)
-            deadline = time.monotonic() + 12.
+            deadline = math.inf if await_binding else time.monotonic() + 12.
             while time.monotonic() < deadline:
+                if self.robot.cancelled():
+                    raise InterruptedError('运行已取消')
                 self.robot.spin(.1)
                 slam = self.robot.latest.get(SLAM, (None, 0))[0]
                 if slam is not None and slam.state_msg == 'kDefault':
@@ -403,16 +638,37 @@ class MapNavigation:
                                lambda request:setattr(request,'map_id',self.map_id))
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂启动同图定位失败：'+reply.msg)
+        if started_ns:
+            deadline = math.inf if await_binding else time.monotonic() + 12.
+            while time.monotonic() < deadline:
+                if self.robot.cancelled():
+                    raise InterruptedError('运行已取消')
+                sample = self.poll_base()
+                if sample[1] > started_ns and self.matches_saved_base(sample[0]):
+                    try:
+                        current = self.current_map()
+                    except (OSError, RuntimeError):
+                        current = None
+                    if current == self.map_id and self.poll_base() is sample:
+                        binding.record(identity, started_ns, sample[1])
+                        break
+                self.robot.spin(.1)
+            else:
+                raise MapCostmapUnavailable('原厂加载已受理，尚未收到本次底图和地图 ID')
 
-    def prepare(self):
+    def prepare(self, *, absolute_goal=False):
         self.expected = resolve_factory_map(self.map_id)
         selected = "native_files" in self.identity
         if selected:
-            from .t1_map_workspace import native_inventory
             if native_inventory(Path(self.expected["map_path"]))[0] != self.identity["native_files"]:
                 raise ValueError("原厂地图与示教所选版本的文件哈希不同")
             self.native.wait_idle(require_odom=True)
-            self.load_selected(verify_previous=True, restart_untracked=True)
+            options = {"await_binding": True} if getattr(self, 'binding', None) else {}
+            self.load_selected(verify_previous=True, restart_untracked=True, **options)
+            if absolute_goal:
+                self.wait_for_navigation_data(self.require_bound_base)
+                return {'map_id': self.map_id, 'status': 'map_ready', 'version': self.identity['version'],
+                        'costmap_radius': self.configure_radius(), 'motion_commands_sent': False}
         else:
             self.native.wait_idle()
             self.load_selected()
@@ -422,6 +678,7 @@ class MapNavigation:
             if self.robot.cancelled():
                 raise InterruptedError('运行已取消')
             self.robot.spin(.1)
+            self.poll_base()
             grid=self.robot.latest.get(GLOBAL_MAP,(None,0))[0]
             if grid is None or not geometry_matches(grid,self.expected):
                 error='原厂导航地图尚未切换到本次示教图';continue
@@ -493,56 +750,170 @@ class MapNavigation:
         target.pose.orientation.w = math.cos(goal['yaw_rad']/2)
         return target
 
-    def read_stop_costmaps(self):
+    def read_costmap(self, scope, *, bound=False):
         from nav2_msgs.srv import GetCostmap
 
-        grid = self.robot.latest.get(GLOBAL_MAP, (None, 0))[0]
+        service = (bound_costmap_service(scope) if bound else
+                   f'/{scope}_costmap/get_costmap')
+        message = self.costmap_request(GetCostmap, service, GetCostmap.Request()).map
+        info = message.metadata
+        origin = planar_pose(info.origin.position, info.origin.orientation)
+        stamp = stamp_ns(message)
+        if message.header.frame_id != 'map' or origin is None or stamp <= 0:
+            raise RuntimeError('原厂代价地图缺少有效的 map 坐标或时间戳 · ' + service)
+        now = self.robot.node.get_clock().now().nanoseconds
+        if not 0 <= now-stamp <= 1_000_000_000:
+            raise RuntimeError('原厂代价地图快照过期 · ' + service)
+        geom = Geometry(info.size_x, info.size_y, info.resolution, *origin)
+        raw = np.asarray(message.data, dtype=np.uint8).reshape(geom.height, geom.width)
+        if bound:
+            applied = info.map_load_time
+            updated = info.update_time.sec * 1_000_000_000 + info.update_time.nanosec
+            if not 0 <= now-updated <= 1_000_000_000:
+                raise MapCostmapUnavailable('原厂代价地图更新过期 · ' + service)
+            return (geom, raw), stamp, applied.sec * 1_000_000_000 + applied.nanosec
+        return (geom, raw), stamp
+
+    def matches_saved_base(self, grid):
         if grid is None or not geometry_matches(grid, self.expected):
-            raise RuntimeError('等待所选地图的原厂导航栅格')
+            return False
+        if getattr(self, '_navigation_base_cells', None) is None:
+            root = Path(self.expected['map_path'])
+            self._navigation_base_cells = read_factory_navigation_grid(root, include_cells=True)['cells']
+        return np.array_equal(grid.data, self._navigation_base_cells)
+
+    def require_bound_base(self):
+        try:
+            sample = self.poll_base()
+            grid, source_ns = sample
+            if self.current_map() != self.map_id:
+                raise MapCostmapUnavailable('等待所选原厂地图 ID')
+            if not self.matches_saved_base(grid):
+                raise MapCostmapUnavailable('等待与所选存档逐格匹配的原厂底图')
+            binding = getattr(self, 'binding', None)
+            if (source_ns <= 0 or (binding and not binding.accepts(self.identity, self.expected, *sample))
+                    or self.poll_base() is not sample):
+                raise MapCostmapUnavailable('等待本次原厂地图加载和底图同期')
+            return sample
+        except (InterruptedError, MapCostmapUnavailable):
+            raise
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            raise MapCostmapUnavailable(str(error)) from error
+
+    def read_navigation_costmaps(self, *, local=False):
+        scopes = ('global', 'local') if local else ('global',)
+        try:
+            if 'native_files' in self.identity:
+                sample = self.require_bound_base()
+                snapshots = {}
+                for scope in scopes:
+                    raster, stamp, applied = self.read_costmap(scope, bound=True)
+                    if applied != sample[1]:
+                        raise MapCostmapUnavailable('等待原厂代价图应用本次底图 · ' + scope)
+                    snapshots[scope] = raster, stamp
+                if self.require_bound_base() is not sample:
+                    raise MapCostmapUnavailable('读取期间原厂底图已改变')
+                now = self.robot.node.get_clock().now().nanoseconds
+                if any(not 0 <= now-stamp <= 1_000_000_000 for _, stamp in snapshots.values()):
+                    raise MapCostmapUnavailable('原厂代价地图快照过期')
+            else:
+                snapshots = {scope: self.read_costmap(scope) for scope in scopes}
+            if self.expected is not None:
+                require_global_grid(snapshots['global'][0][0], self.expected)
+            return snapshots
+        except (InterruptedError, LocalizationUnavailable, MapCostmapUnavailable):
+            raise
+        except (OSError, RuntimeError, ValueError) as error:
+            raise MapCostmapUnavailable(str(error)) from error
+
+    def wait_for_navigation_data(self, operation, on_wait=None):
+        while not self.robot.cancelled():
+            try:
+                return operation()
+            except MapCostmapUnavailable as error:
+                if on_wait:
+                    on_wait(str(error))
+                self.robot.spin(.3)
+        raise InterruptedError('运行已取消')
+
+    def read_stop_costmaps(self):
+        selected = self.poll_base()
+        snapshots = self.read_navigation_costmaps(local=True)
+        return self.stop_costmap_rasters(snapshots, selected), {scope: stamp for scope, (_, stamp) in snapshots.items()}
+
+    def stop_costmap_rasters(self, snapshots, selected):
+        if 'native_files' in self.identity:
+            if self.poll_base() is not selected:
+                raise MapCostmapUnavailable('选择停靠点期间原厂底图已改变')
+            grid = selected[0]
+        else:
+            grid = self.robot.latest.get(GLOBAL_MAP, (None, 0))[0]
+        if grid is None or not geometry_matches(grid, self.expected):
+            raise MapCostmapUnavailable('等待所选地图的原厂导航栅格')
         base = Geometry(self.expected['width'], self.expected['height'], self.expected['resolution'],
                         *self.expected['origin'])
-        rasters = [(base, np.asarray(grid.data, dtype=np.int16).reshape(base.height, base.width))]
-        stamps = {}
-        for scope in ('global', 'local'):
-            service = f'/{scope}_costmap/get_costmap'
-            message = self.costmap_request(GetCostmap, service, GetCostmap.Request()).map
-            info = message.metadata
-            origin = planar_pose(info.origin.position, info.origin.orientation)
-            stamp = stamp_ns(message)
-            if message.header.frame_id != 'map' or origin is None or stamp <= 0:
-                raise RuntimeError('原厂代价地图缺少有效的 map 坐标或时间戳 · ' + service)
-            now = self.robot.node.get_clock().now().nanoseconds
-            if not 0 <= now-stamp <= 1_000_000_000:
-                raise RuntimeError('原厂代价地图快照过期 · ' + service)
-            geom = Geometry(info.size_x, info.size_y, info.resolution, *origin)
-            raw = np.asarray(message.data, dtype=np.int16).reshape(geom.height, geom.width)
+        static = np.array(grid.data, dtype=np.int16).reshape(base.height, base.width)
+        rasters = [(base, static)]
+        for scope, ((geom, raw), _) in snapshots.items():
+            if scope == 'global':
+                static[(static == 100) & (raw < 253)] = 0
+            raw = raw.astype(np.int16)
             costs = np.select((raw == 0, raw == 253, raw == 254, raw == 255),
                               (0, 99, 100, -1), default=1+97*(raw-1)//251).astype(np.int16)
             rasters.append((geom, costs))
-            stamps[scope] = stamp
-        return rasters, stamps
+        return rasters
 
-    def select_learned_stop(self, anchor, diagnostics, *, preflight_nominal=True):
+    def verify_effective_goal(self, goal):
+        raster, _ = self.read_navigation_costmaps()['global']
+        require_free_goal(raster, self.expected, goal)
+
+    def select_learned_stop(self, anchor, diagnostics, *, preflight_nominal=True, taught_area=None, choose_stop=None):
         settings = json.loads(RADIUS_CONFIG.read_bytes())
         radius, search = settings['robot_radius_m'], settings['taught_stop_search_radius_m']
         if not all(type(value) in (int, float) and math.isfinite(value) and value > 0 for value in (radius, search)):
             raise ValueError('停靠足迹半径和站位搜索范围必须是正的有限米制数值')
         rasters, stamps = self.read_stop_costmaps()
+        point = anchor['x_m'], anchor['y_m']
         diagnostics.update(snapshot_ns=stamps, footprint_radius_m=radius, search_radius_m=search,
-                           planner_rejections=[])
-        if not preflight_nominal:
-            point = anchor['x_m'], anchor['y_m']
+                           anchor_static_cost=cell_cost(rasters[0], point), planner_rejections=[])
+        required = anchor.get('required_passage', False)
+        if not preflight_nominal or required:
             cost = stop_cost(*rasters, point, radius)
-            if cost is not None:
+            if cost is None and required:
+                diagnostics.update(eligible=0)
+                raise LearnedStopOccupied('用户要求的必经点当前被占用')
+            if cost is not None and not preflight_nominal:
                 diagnostics.update(eligible=1, selected={**anchor, 'offset_m': 0, 'obstacle_cost': cost},
                                    planner='factory_navigation_task')
                 return anchor
-            if anchor.get('required_passage'):
-                diagnostics.update(eligible=0)
-                raise LearnedStopOccupied('用户要求的必经点当前被占用')
-        options = stop_candidates(*rasters, anchor, footprint_m=radius, search_m=search,
-                                  heading_tolerance_rad=HEADING_TOLERANCE_RAD)
+        if required:
+            options = [{**anchor, 'offset_m': 0., 'obstacle_cost': cost}]
+        else:
+            options = stop_candidates(*rasters, anchor, footprint_m=radius, search_m=search,
+                                      heading_tolerance_rad=HEADING_TOLERANCE_RAD, taught_area=taught_area)
         diagnostics.update(eligible=len(options))
+        if choose_stop is not None and len(options) > 1:
+            previous = diagnostics.get('codex_preferred')
+            preferred = next((option for option in options if previous and all(
+                option[key] == previous[key] for key in ('x_m', 'y_m', 'yaw_rad'))), None)
+            if preferred is None:
+                # Give Codex a spread of legal poses. Keep all remaining options for path fallback.
+                shortlist = []
+                for option in options:
+                    if all(math.hypot(option['x_m']-item['x_m'], option['y_m']-item['y_m']) >= radius / 2
+                           for item in shortlist):
+                        shortlist.append(option)
+                        if len(shortlist) == 8:
+                            break
+                if len(shortlist) == 1:
+                    shortlist.append(options[1])
+                choices = {f'C{index:02d}': option for index, option in enumerate(shortlist, 1)}
+                candidates = [{**option, 'candidate_id': key} for key, option in choices.items()]
+                diagnostics['codex_candidates'] = candidates
+                choice = choose_stop(candidates)
+                preferred = choices[choice['candidate_id']]
+                diagnostics.update(codex_choice=choice, codex_preferred=preferred)
+            options = [preferred, *(option for option in options if option is not preferred)]
         for option in options:
             goal = {**anchor, **{key: option[key] for key in ('x_m', 'y_m', 'yaw_rad')},
                     'id': anchor['id'] + '-' + uuid4().hex[:8], 'anchor_id': anchor['id']}
@@ -550,25 +921,30 @@ class MapNavigation:
                 self.verify_factory_path(goal, exact_stop=True)
             except FactoryPathUnavailable as error:
                 diagnostics['planner_rejections'].append({**option, 'error': str(error)})
+                if required or isinstance(error, FactoryPathClearanceUnavailable):
+                    diagnostics.update(selected=option, planner='lumina_footprint_plan_factory_follow_path')
+                    return {**goal, 'footprint_replan': True}
                 continue
-            diagnostics['selected'] = option
+            diagnostics.update(selected=option, planner='factory_navigation_task')
             return goal
         raise RuntimeError('示教停靠点附近没有经当前障碍和原厂路径确认的可用站位')
 
     def require_clear_learned_stop(self, goal):
         rasters, _ = self.read_stop_costmaps()
-        point = goal['x_m'], goal['y_m']
-        radius = json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m']
-        if stop_cost(*rasters, point, radius) is None:
+        self.verify_stop_clearance(goal, rasters, json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m'])
+
+    @staticmethod
+    def verify_stop_clearance(goal, rasters, radius):
+        if stop_cost(*rasters, (goal['x_m'], goal['y_m']), radius) is None:
             raise LearnedStopOccupied('所选站位在发车前变为占用')
 
     def verify_factory_path(self, goal, *, exact_stop=False):
         from nav2_msgs.action import ComputePathToPose
+        from nav2_msgs.srv import IsPathValid
         from rclpy.action import ActionClient
         from .t1_visual_runtime import wait_for_future
 
-        grid = self.robot.latest.get(GLOBAL_MAP, (None, 0))[0]
-        require_free_goal(grid, self.expected, goal)
+        self.verify_effective_goal(goal)
         planner = ActionClient(self.robot.node, ComputePathToPose, '/compute_path_to_pose')
         try:
             if not planner.wait_for_server(timeout_sec=5.):
@@ -597,17 +973,264 @@ class MapNavigation:
             tolerance = min(POSITION_TOLERANCE_M, math.sqrt(2)*self.expected['resolution']) if exact_stop else POSITION_TOLERANCE_M
             if not math.hypot(end.x-goal['x_m'], end.y-goal['y_m']) <= tolerance:
                 raise FactoryPathUnavailable('原厂规划的终点超出目标位置容差')
+            check = IsPathValid.Request()
+            check.path = path
+            try:
+                validity = self.costmap_request(IsPathValid, '/is_path_valid', check)
+            except InterruptedError:
+                raise
+            except (OSError, RuntimeError) as error:
+                raise MapCostmapUnavailable(str(error)) from error
+            if not validity.is_valid:
+                reason = '原厂路径校验未通过'
+                blocked = next((i for i in validity.invalid_pose_indices if 0 <= i < len(path.poses)), None)
+                if blocked is not None:
+                    point = path.poses[blocked].pose.position
+                    reason += f' · 阻挡位置 x={point.x:.2f} m, y={point.y:.2f} m'
+                raise FactoryPathClearanceUnavailable(reason)
+            points = [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+            self.verify_path_clearance(goal, points)
+            return points
         finally:
             planner.destroy()
 
-    def navigate(self, goal, observation_origin=None, *, validate_pose=None, before_dispatch=None, on_feedback=None):
+    def verify_path_clearance(self, goal, points, *, fallback=False, learned_stop=False, radius=None):
+        if radius is None:
+            radius = json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m']
+        selected = self.poll_base() if learned_stop else None
+        snapshots = self.read_navigation_costmaps(local=fallback or learned_stop or 'native_files' in self.identity)
+        if learned_stop:
+            self.verify_stop_clearance(goal, self.stop_costmap_rasters(snapshots, selected), radius)
+        if not fallback:
+            require_free_goal(snapshots['global'][0], self.expected, goal)
+        target = goal['x_m'], goal['y_m']
+        if points[-1] != target:
+            points = [*points, target]
+        for scope, (raster, _) in snapshots.items():
+            collision = path_footprint_collision(raster, points, radius, require_coverage=scope == 'global')
+            if collision is not None:
+                segment, cell, cost = collision
+                reason = f'原厂路径的 {radius*100:g} cm 足迹净空不足 · 第 {segment} 段'
+                if cell is None:
+                    reason += ' · 超出全局代价图的覆盖范围'
+                else:
+                    reason += f' · 代价 {cost}，格中心 x={cell[0]:.2f} m, y={cell[1]:.2f} m'
+                raise FactoryPathClearanceUnavailable(reason)
+        return snapshots
+
+    def navigate_with_footprint(self, goal, observation_origin=None, *, validate_pose=None,
+                                before_dispatch=None, on_feedback=None, learned_stop=False, prepared=None,
+                                reference_path=None):
+        radius = prepared[3] if prepared else json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m']
+        target = goal['x_m'], goal['y_m']
+        feedback = {'tool': 'navigate_to_stop', 'map_id': self.map_id, 'waypoint_id': goal['id'],
+                    'goal_map': {key: goal[key] for key in ('x_m', 'y_m', 'yaw_rad')}, 'verified': False,
+                    'source': 'lumina_footprint_plan_factory_follow_path', 'footprint_radius_m': radius}
+        previous = None
+
+        def report(phase, **fields):
+            feedback.update(navigation_phase=phase, **fields)
+            if on_feedback:
+                on_feedback(feedback.copy())
+
+        def check_pose(pose):
+            if validate_pose:
+                validate_pose(pose)
+
+        def on_follow_state(phase):
+            detail = getattr(self.native, 'last_follow_detail', {})
+            report(phase, controller_result=detail.copy())
+
+        def wait_for_path(reason):
+            if feedback.get('navigation_phase') != 'waiting_for_clear_path' or feedback.get('path_wait') != reason:
+                report('waiting_for_clear_path', path_wait=reason)
+            self.robot.spin(.3)
+
+        def planning_state(snapshots, start):
+            (grid, raw), _ = snapshots['global']
+            (local_grid, local_raw), _ = snapshots['local']
+            start_key = tuple(round(v*4) for v in grid.pixel(*start))
+            return start_key, ((grid, raw.copy()), (local_grid, np.where(local_raw >= 253, local_raw, 0)))
+
+        while not self.robot.cancelled():
+            use_prepared = prepared is not None
+            if use_prepared:
+                pose, snapshots, points, _, clearance = prepared
+                prepared = None
+            else:
+                try:
+                    pose = self.wait_localized_pose()
+                except LocalizationUnavailable as error:
+                    wait_for_path(str(error))
+                    continue
+                check_pose(pose)
+                try:
+                    snapshots = self.read_navigation_costmaps(local=True)
+                except MapCostmapUnavailable as error:
+                    wait_for_path(str(error))
+                    continue
+            start = pose['x'], pose['y']
+            raster, stamp = snapshots['global']
+            state = planning_state(snapshots, start)
+            if (previous is not None and state[0] == previous[0]
+                    and all(grid == old_grid and np.array_equal(raw, old_raw)
+                            for (grid, raw), (old_grid, old_raw) in zip(state[1], previous[1]))):
+                wait_for_path(feedback.get('path_wait') or '等待原厂代价图变化后重算同一目标')
+                continue
+            previous = state
+            if feedback.get('navigation_phase') != 'waiting_for_clear_path':
+                report('planning_with_footprint', costmap_ns=stamp, path_wait=None)
+            if not use_prepared:
+                points, clearance = plan_clearance_route(raster, start, target, radius,
+                    local=snapshots['local'][0], reference_path=reference_path, cancelled=self.robot.cancelled)
+            if not points:
+                reason = self.endpoint_obstruction(snapshots, start, target, radius)
+                wait_for_path(reason or f'当前栅格没有可通行的 {radius*100:g} cm 足迹路线，等待代价图变化')
+                continue
+            self.native.wait_idle(require_odom=True)
+            if not self.native.controller.wait_for_server(timeout_sec=2.):
+                previous = None
+                wait_for_path('原厂路径跟踪暂未就绪，等待后重算同一目标')
+                continue
+            if before_dispatch and not use_prepared:
+                before_dispatch()
+            current_start = start
+            if not use_prepared or validate_pose:
+                try:
+                    pose = self.wait_localized_pose()
+                except LocalizationUnavailable as error:
+                    previous = None
+                    wait_for_path(str(error))
+                    continue
+                check_pose(pose)
+                current_start = pose['x'], pose['y']
+                if current_start != start:
+                    points = [current_start, *points[1:]] if len(points) > 1 else [current_start, target]
+            try:
+                at_dispatch = self.verify_path_clearance(goal, points, fallback=True, learned_stop=learned_stop,
+                                                         radius=radius)
+            except MapCostmapUnavailable as error:
+                previous = None
+                wait_for_path(str(error))
+                continue
+            except FactoryPathClearanceUnavailable as error:
+                wait_for_path(str(error))
+                continue
+            request = self.native.path_request(self.target_pose(goal), points, goal['yaw_rad'])
+            if self.robot.cancelled():
+                break
+            previous = planning_state(at_dispatch, current_start)
+            for field in ('stopped_ns', 'controller_result', 'factory_state'):
+                feedback.pop(field, None)
+            report('submitting', costmap_ns=at_dispatch['global'][1], path_xy_m=points, stop_confirmed=False,
+                   path_wait=None, route_selection='wider_footprint_clearance' if use_prepared else 'clearance_route',
+                   planning_clearance_m=round(clearance, 4),
+                   planning_costmap_ns={scope: sample[1] for scope, sample in snapshots.items()})
+            try:
+                status = self.native.follow(request, on_state=on_follow_state)
+            except InterruptedError:
+                report('settling', controller_result=self.native.last_follow_detail)
+                _, stopped = self.robot.wait_until_still(factory_terminal=True, confirm_cancel=True, timeout=None)
+                report('settling', factory_state='cancelled', stop_confirmed=True, stopped_ns=stopped)
+                return feedback
+            report('settling', controller_result=self.native.last_follow_detail)
+            _, stopped = self.robot.wait_until_still(factory_terminal=True, confirm_cancel=True, timeout=None)
+            feedback.update(controller_result=self.native.last_follow_detail, stopped_ns=stopped, stop_confirmed=True)
+            if status == self.native.goal_status.STATUS_CANCELED:
+                report('settling', factory_state='cancelled')
+                return feedback
+            if status == self.native.goal_status.STATUS_SUCCEEDED:
+                report('settling', factory_state='arrived')
+                return self.confirm_arrival(goal, feedback, stopped, observation_origin, validate_pose)
+            aborted = status == self.native.goal_status.STATUS_ABORTED
+            if not aborted or self.robot.cancelled() or self.native.last_follow_detail.get('cancel_requested'):
+                detail = '原厂控制器中止本次路径' if aborted else '原厂控制器未执行备用路径'
+                report('settling', factory_state='failed', factory_description=detail)
+                return feedback
+            report('waiting_for_clear_path', path_wait='原厂控制器已停稳，核对当前位置和代价图后重算')
+        report('settling', factory_state='cancelled')
+        return feedback
+
+    @staticmethod
+    def endpoint_obstruction(snapshots, start, target, radius):
+        for name, point in (('当前位置', start), ('原目标', target)):
+            for scope, (raster, _) in snapshots.items():
+                hit = path_footprint_collision(raster, [point], radius, require_coverage=scope == 'global')
+                if hit is None:
+                    continue
+                _, cell, cost = hit
+                detail = (f'扫到代价 {cost} 的格 ({cell[0]:.2f}, {cell[1]:.2f}) m'
+                          if cell is not None else '超出全局代价图')
+                return f'{name}的 {radius*100:g} cm 足迹{detail}，等待代价图变化'
+        return None
+
+    def navigate(self, goal, observation_origin=None, *, validate_pose=None, before_dispatch=None,
+                 on_feedback=None, preflight_path=None, learned_stop=False, reference_path=None):
+        options = dict(validate_pose=validate_pose, before_dispatch=before_dispatch,
+                       on_feedback=on_feedback, learned_stop=learned_stop)
+        if reference_path:
+            options['reference_path'] = reference_path
+        if goal.get('footprint_replan'):
+            return self.navigate_with_footprint(goal, observation_origin, **options)
+        try:
+            if preflight_path is None and 'native_files' in self.identity:
+                preflight_path = self.wait_for_navigation_data(lambda: self.verify_factory_path(goal, exact_stop=True))
+            feedback = self.navigate_factory(goal, observation_origin, preflight_path=preflight_path, **options)
+        except FactoryPathUnavailable:
+            return self.navigate_with_footprint(goal, observation_origin, **options)
+        if 'native_files' in self.identity and feedback.get('factory_state') == 'failed' and feedback.get('stop_confirmed'):
+            try:
+                self.wait_for_navigation_data(lambda: self.verify_factory_path(goal))
+            except FactoryPathUnavailable:
+                return self.navigate_with_footprint(goal, observation_origin, **options)
+        return feedback
+
+    def navigate_factory(self, goal, observation_origin=None, *, validate_pose=None, before_dispatch=None,
+                         on_feedback=None, preflight_path=None, learned_stop=False, reference_path=None):
         if self.robot.cancelled():raise InterruptedError('运行已取消')
-        if self.current_map()!=self.map_id:raise LocalizationUnavailable('原厂当前地图已改变，未下发旧图目标')
-        pose = self.wait_localized_pose()
-        if validate_pose:
-            validate_pose(pose)
-        if before_dispatch:
-            before_dispatch()
+        bound = 'native_files' in self.identity
+        if not bound and self.current_map() != self.map_id:
+            raise LocalizationUnavailable('原厂当前地图已改变，未下发旧图目标')
+        radius = json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m'] if preflight_path is not None else None
+
+        def dispatch_checks():
+            # The fresh clearance/goal read below checks binding before and after reading.
+            if before_dispatch:
+                before_dispatch()
+            pose = None
+            if validate_pose:
+                pose = self.wait_localized_pose()
+                validate_pose(pose)
+            if preflight_path is not None:
+                if pose is None:
+                    # ComputePathToPose used its own current position (use_start=False).
+                    pose = dict(zip(('x', 'y'), preflight_path[0]))
+                snapshots = self.verify_path_clearance(goal, preflight_path, learned_stop=learned_stop, radius=radius)
+                return pose, snapshots
+            elif learned_stop:
+                self.require_clear_learned_stop(goal)
+            elif bound:
+                self.verify_effective_goal(goal)
+
+        def on_wait(reason):
+            if on_feedback:
+                on_feedback({'navigation_phase': 'waiting_for_clear_path', 'path_wait': reason})
+
+        dispatch = self.wait_for_navigation_data(dispatch_checks, on_wait)
+        clearance = None
+        if dispatch and 'local' in dispatch[1]:
+            pose, snapshots = dispatch
+            target = goal['x_m'], goal['y_m']
+            points, clearance = plan_clearance_route(
+                snapshots['global'][0], (pose['x'], pose['y']), target, radius,
+                local=snapshots['local'][0], factory_path=preflight_path,
+                reference_path=reference_path, cancelled=self.robot.cancelled)
+            if points or clearance is None:
+                return self.navigate_with_footprint(goal, observation_origin, validate_pose=validate_pose,
+                                                    before_dispatch=before_dispatch, on_feedback=on_feedback,
+                                                    learned_stop=learned_stop,
+                                                    prepared=(pose, snapshots, points, radius, clearance),
+                                                    reference_path=reference_path)
         request=self.native.task_type.Request();request.action=request.ACTION_START
         request.goal=self.target_pose(goal);request.description='Lumina waypoint '+goal['id']
         if self.robot.cancelled():raise InterruptedError('运行已取消')
@@ -622,6 +1245,9 @@ class MapNavigation:
         feedback={'tool':'navigate_to_stop','map_id':self.map_id,'waypoint_id':goal['id'],
             'goal_map':{k:goal[k] for k in ('x_m','y_m','yaw_rad')},'verified':False,
             'source':'factory_global_navigation','navigation_receipt':detail}
+        if clearance is not None:
+            feedback.update(planning_clearance_m=round(clearance, 4),
+                            planning_costmap_ns={scope: sample[1] for scope, sample in snapshots.items()})
         states=self.native.state_type
         seen_owned=False
         try:
@@ -631,12 +1257,7 @@ class MapNavigation:
                 if self.robot.cancelled():
                     raise InterruptedError('运行已取消')
                 self.robot.spin(.08)
-                pose = self.localized_pose()
-                if validate_pose:
-                    validate_pose(pose)
                 latest=self.native.latest
-                if time.monotonic()-started>5 and (not latest or time.monotonic()-latest[1]>5):
-                    raise RuntimeError('原厂地图导航反馈已中断')
                 if not latest or latest[1]<started:
                     continue
                 state=latest[0]
@@ -648,8 +1269,6 @@ class MapNavigation:
                     if seen_owned and state.state in (states.NAVI_STATE_IDLE,states.NAVI_STATE_CANCELED,states.NAVI_STATE_FAILED):
                         feedback.update(factory_state='cancelled',factory_description=state.description)
                         break
-                    if not seen_owned and time.monotonic()-started > 5:
-                        raise RuntimeError('原厂已受理，但未反馈本次地图目标')
                     continue
                 seen_owned=True
                 if state.state == states.NAVI_STATE_IDLE:
@@ -661,16 +1280,11 @@ class MapNavigation:
                         factory_description=state.description)
                     break
         except BaseException as error:
-            fault = {"localization_fault": str(error)} if isinstance(error, LocalizationUnavailable) else {}
-            try:
-                if fault and on_feedback:
-                    on_feedback({**feedback, **fault})
-            finally:
-                stopped = self.cancel_owned(goal, since=started)
+            stopped = self.cancel_owned(goal, since=started)
             if isinstance(error, InterruptedError) and observation_origin is None:
                 return {**feedback, **stopped, 'factory_state':'cancelled'}
             if on_feedback:
-                on_feedback({**feedback, **stopped, **fault})
+                on_feedback({**feedback, **stopped})
             raise
         if on_feedback:
             on_feedback(feedback)
@@ -678,30 +1292,36 @@ class MapNavigation:
         feedback.update(stopped_ns=stopped, stop_confirmed=True)
         if on_feedback:
             on_feedback(feedback)
+        return self.confirm_arrival(goal, feedback, stopped, observation_origin, validate_pose)
+
+    def confirm_arrival(self, goal, feedback, stopped, observation_origin, validate_pose):
+        if feedback['factory_state'] != 'arrived':
+            return feedback
         if observation_origin is not None:
             self.native.record_actual_pose(feedback,observation_origin)
         else:
             if self.current_map() != self.map_id:
                 raise LocalizationUnavailable('原厂地图已切换，无法确认本次到达位姿')
-            deadline = time.monotonic() + 2.
             feedback['pose_error'] = '未收到停稳后的同图位姿'
-            while time.monotonic() < deadline:
-                self.robot.spin(.05)
+            while True:
                 try:
                     pose = self.localized_pose()
                 except LocalizationUnavailable as error:
-                    feedback.update(pose_error=str(error), localization_fault=str(error))
-                    continue
-                if pose['stamp_ns'] >= stopped:
-                    if validate_pose:
-                        validate_pose(pose)
-                    feedback.update(arrival_pose_map={'x_m':pose['x'], 'y_m':pose['y'], 'yaw_rad':pose['yaw']},
-                                    arrival_stamp_ns=pose['stamp_ns'],
-                                    position_error_m=math.hypot(pose['x']-goal['x_m'], pose['y']-goal['y_m']),
-                                    heading_error_rad=angle(pose['yaw']-goal['yaw_rad']))
-                    del feedback['pose_error']
-                    feedback.pop("localization_fault", None)
+                    feedback['pose_error'] = str(error)
+                else:
+                    if pose['stamp_ns'] >= stopped:
+                        if validate_pose:
+                            validate_pose(pose)
+                        feedback.update(arrival_pose_map={'x_m':pose['x'], 'y_m':pose['y'], 'yaw_rad':pose['yaw']},
+                                        arrival_stamp_ns=pose['stamp_ns'],
+                                        position_error_m=math.hypot(pose['x']-goal['x_m'], pose['y']-goal['y_m']),
+                                        heading_error_rad=angle(pose['yaw']-goal['yaw_rad']))
+                        del feedback['pose_error']
+                        break
+                if self.robot.cancelled():
+                    feedback['factory_state'] = 'cancelled'
                     break
+                self.robot.spin(.05)
         feedback['verified']=(feedback['factory_state']=='arrived'
                               and feedback.get('position_error_m', math.inf) <= POSITION_TOLERANCE_M
                               and abs(feedback.get('heading_error_rad', math.inf)) <= HEADING_TOLERANCE_RAD)

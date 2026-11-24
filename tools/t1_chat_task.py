@@ -22,9 +22,12 @@ LIVE_ERRORS = (OSError, EOFError, SSHException, RuntimeError, ValueError, KeyErr
 PHASES = {
     "checking_localization": "正在核对地图和定位",
     "planning": "原厂正在规划",
+    "planning_with_footprint": "正在按机身足迹重算同一目标",
+    "waiting_for_clear_path": "当前路线不可通行，等待代价图更新",
     "checking_body_state": "正在核对机身状态",
     "waiting_for_dispatch_pose": "等待新鲜同图位姿",
     "submitting": "等待原厂受理",
+    "waiting_for_follow_cancel": "正在等待本次路径受理或取消终态",
     "executing": "原厂正在导航",
     "settling": "正在核对停稳与到位",
 }
@@ -181,6 +184,22 @@ class ChatTask:
                      "localization_stopping": "定位异常 · 已停稳 · 正在回收执行回执",
                      "paused": "已暂停 · 已停稳", "stopped": "已停止 · 已停稳",
                      "taken_over": "已停稳 · 已交回控制"}.get(status, label)
+        receipt = state.get("receipt", {})
+        feedback = receipt.get("feedback", {})
+        controller = feedback.get("controller_result", {})
+        if controller.get("cancel_requested"):
+            outcome = {
+                "arrived": LABELS["arrived"] if receipt.get("status") == "arrived" else "原厂报告到达",
+                "cancelled": "原厂动作已取消",
+                "failed": feedback.get("factory_description") or "原厂路径跟踪未完成",
+            }.get(feedback.get("factory_state"))
+            if outcome and status == "stopped":
+                label = outcome
+            elif outcome and status in ("taken_over", "paused", "waiting_replacement"):
+                label += " · " + outcome
+            accepted = controller.get("cancel_accepted")
+            label += " · 已请求取消，" + {True: "原厂接受取消", False: "原厂拒绝取消",
+                                          None: "原厂取消答复未确认"}[accepted]
         result = {key: state[key] for key in ("task", "status", "goal", "mode", "version", "notes")}
         result.update(task_id=self.task_id, message=label, run_id=(state.get("attempt") or {}).get("run_id"))
         for key in ("error", "phase", "receipt", "observation", "stop_confirmed", "localization_fault"):
@@ -307,8 +326,8 @@ class ChatTask:
         correlated = all(key in receipt for key in expected)
         stopped_ns = feedback.get("stopped_ns")
         has_stop_time = type(stopped_ns) is int and stopped_ns > attempt["reference_pose"]["stamp_ns"]
-        confirmed = correlated and (has_stop_time or feedback.get("stop_confirmed") is True
-                                     or receipt.get("stop_confirmed") is True)
+        confirmed = correlated and feedback.get("stop_confirmed") is not False and (
+            has_stop_time or feedback.get("stop_confirmed") is True or receipt.get("stop_confirmed") is True)
         never_started = (receipt.get("start_attempted") is False and phase != "submitting"
                          and status != "not_found" and "进程已退出" not in reason)
         safe = confirmed or never_started
@@ -317,6 +336,8 @@ class ChatTask:
             attempt["stopped_ns"] = stopped_ns
         state["receipt"] = {"result": str(path), "status": status, "source": receipt.get("archive"),
                             "goal": attempt["goal"], "feedback": feedback, "no_motion_dispatched": never_started}
+        if state.get("intent"):
+            state["receipt"]["operator_intent"] = state["intent"]
         if not display_only:
             self.event("receipt", run_id=attempt["run_id"], **state["receipt"])
         intent = state.pop("intent", None) if safe else state.get("intent")
@@ -482,7 +503,7 @@ def operate(task, args):
                 if state.get("intent") in ("pause", "stop", "takeover"):
                     return
                 task.request_stop("replace")
-            elif state["status"] == "arrived":
+            elif state["status"] in ("arrived", "blocked"):
                 state["status"] = "paused"
     elif action == "resume":
         status = state["status"]

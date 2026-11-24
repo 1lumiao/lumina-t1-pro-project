@@ -4,6 +4,7 @@ import bisect
 import json
 import math
 from collections import defaultdict
+from functools import lru_cache
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
@@ -134,7 +135,8 @@ def teaching_nodes(recording, mc, start, end):
     return sorted(nodes, key=lambda row: row['start_ns'])
 
 
-def extract_recording(recording, notes="", external=None, *, output=None, navigation_mode='scene'):
+def extract_recording(recording, notes="", external=None, *, output=None, navigation_mode='scene',
+                      supplemental_from=None):
     run = output if output is not None else recording
     streams = read_timeline(recording / "timeline.jsonl")
     rgbd, mc = _series(streams["rgbd"]), _series(streams["mc"])
@@ -187,7 +189,8 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
     video_times = [row['source_ns'] for row in video_rows]
 
     def picture_for(stamp, record):
-        candidates = video_rows[max(0, bisect.bisect_left(video_times, stamp) - 1):bisect.bisect_left(video_times, stamp) + 1]
+        index = bisect.bisect_left(video_times, stamp)
+        candidates = video_rows[max(0, index - 1):index + 1]
         if candidates:
             nearest = min(candidates, key=lambda row: abs(row['source_ns'] - stamp))
             if abs(nearest['source_ns'] - stamp) <= 200_000_000:
@@ -197,13 +200,17 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
                 return recording / name, nearest['source_ns']
         return recording / 'rgbd' / (record['file_id'] + '.jpg'), record['source_ns']
 
-    def sharpness(index):
-        stamp, _, row = rgbd[index]
-        path, _ = picture_for(stamp, row)
+    @lru_cache(maxsize=None)
+    def picture_sharpness(path):
         with Image.open(path) as image:
             grey = np.asarray(image.convert('L'), dtype=np.float32)
         laplace = 4 * grey[1:-1, 1:-1] - grey[:-2, 1:-1] - grey[2:, 1:-1] - grey[1:-1, :-2] - grey[1:-1, 2:]
         return float(laplace.var())
+
+    def sharpness(index):
+        stamp, _, row = rgbd[index]
+        path, _ = picture_for(stamp, row)
+        return picture_sharpness(path)
 
     for node in nodes:
         left = bisect.bisect_left(camera_times, node['start_ns'])
@@ -218,6 +225,7 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
     joint_times = [item[0] for item in joints]
     frames, summaries, color_images, depth_images = [], [], [], []
     previous_heading = None
+    color_metadata = recording_metadata(recording)
     for index, (stamp, _, record) in enumerate(selected):
         frame_id = 'F' + str(index + 1).zfill(max(2, len(str(len(selected)))))
         name = record["file_id"]
@@ -225,7 +233,7 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
             raise ValueError("无效的采集画面编号")
         color_path, color_stamp = picture_for(stamp, record)
         with Image.open(color_path) as image:
-            color = normalize_recorded_image(image, recording.name, recording_metadata(recording))
+            color = normalize_recorded_image(image, recording.name, color_metadata)
         color.save(run / (frame_id + ".png"))
         color_images.append(color)
         with np.load(recording / "rgbd" / (name + ".npz"), allow_pickle=False) as data:
@@ -354,10 +362,13 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
         session["external"] = {"description": "第三人视频，时间轴未对齐。仅作补充，步骤证据编号使用机载图。",
                                "sha256": supplemental["video_sha256"]}
     if output is not None:
-        original = json.loads((recording / "session.json").read_bytes())
         session["source_session_id"] = recording.name
-        if not external and original.get("external"):
-            session["external"] = original["external"]
-            (run / "evidence-external.png").write_bytes((recording / "evidence-external.png").read_bytes())
+        supplemental = supplemental_from if supplemental_from is not None else recording
+        prior = supplemental / "session.json"
+        if not external and prior.is_file():
+            original = json.loads(prior.read_bytes())
+            if original.get("external"):
+                session["external"] = original["external"]
+                (run / "evidence-external.png").write_bytes((supplemental / "evidence-external.png").read_bytes())
     write_json(run / "session.json", session)
     return session

@@ -1,9 +1,12 @@
 """Follow a selected body-relative waypoint using the factory local costmap and controller."""
 
+from contextlib import contextmanager
 import json
 import math
+from threading import Thread
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from .t1_local_grid import plan_local_path
 
@@ -91,8 +94,34 @@ def observation_navigation_context(origin, previous, step_number):
     return context
 
 
+@contextmanager
+def factory_navigation_tf(owner):
+    from rclpy import create_node
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
+    from tf2_ros import Buffer, TransformListener
+
+    node = create_node('lumina_nav_tf_' + uuid4().hex[:8], context=owner.context,
+                       enable_rosout=False, start_parameter_services=False)
+    executor = SingleThreadedExecutor(context=owner.context)
+    worker = None
+    try:
+        buffer = Buffer()
+        dynamic_qos = QoSProfile(depth=12, reliability=ReliabilityPolicy.BEST_EFFORT)
+        listener = TransformListener(buffer, node, qos=dynamic_qos)
+        executor.add_node(node)
+        worker = Thread(target=executor.spin, name='lumina-navigation-tf', daemon=True)
+        worker.start()
+        yield buffer
+    finally:
+        executor.shutdown()
+        if worker is not None:
+            worker.join()
+        node.destroy_node()
+
+
 class FactoryNavigation:
-    def __init__(self, robot):
+    def __init__(self, robot, *, resources=None):
         from action_msgs.msg import GoalStatus
         from aimdk_msgs.msg import NaviState
         from aimdk_msgs.srv import SetNaviTask
@@ -108,8 +137,11 @@ class FactoryNavigation:
         self.latest = None
         self.subscription = robot.node.create_subscription(
             NaviState, "/aima/algo/navi/state", self.receive, qos_profile_sensor_data)
-        self.tf = Buffer()
-        self.listener = TransformListener(self.tf, robot.node)
+        if resources is None:
+            self.tf = Buffer()
+            self.listener = TransformListener(self.tf, robot.node)
+        else:
+            self.tf = resources.enter_context(factory_navigation_tf(robot.node))
         self.path_type, self.pose_type, self.goal_status = FollowPath, PoseStamped, GoalStatus
         self.controller = ActionClient(robot.node, FollowPath, "/follow_path")
         robot.subscribe(GRID, "nav_msgs/msg/OccupancyGrid", qos_profile_sensor_data)
@@ -140,13 +172,13 @@ class FactoryNavigation:
         while time.monotonic() < deadline:
             if self.robot.cancelled():
                 raise InterruptedError("运行已取消")
-            self.robot.spin(.08)
-            if require_odom and not fresh_base_odometry(
-                    self.robot.latest.get("/odom", (None, 0))[0], self.robot.node.get_clock().now().nanoseconds):
+            latest = self.latest
+            if (latest is None or time.monotonic() - latest[1] > 5.
+                    or (require_odom and not fresh_base_odometry(
+                        self.robot.latest.get("/odom", (None, 0))[0], self.robot.node.get_clock().now().nanoseconds))):
+                self.robot.spin(.08)
                 continue
-            if self.latest is None or time.monotonic() - self.latest[1] > 5.:
-                continue
-            state = self.latest[0]
+            state = latest[0]
             if state.state in (states.NAVI_STATE_IDLE, states.NAVI_STATE_ARRIVED,
                                states.NAVI_STATE_FAILED, states.NAVI_STATE_CANCELED):
                 return
@@ -158,9 +190,9 @@ class FactoryNavigation:
                     if not accepted:
                         raise RuntimeError(f"原厂导航启动失败：{detail}")
                     waking = True
-                continue
-            if state.state != states.NAVI_STATE_INITING:
+            elif state.state != states.NAVI_STATE_INITING:
                 raise RuntimeError(f"原厂导航未就绪：{state.description}")
+            self.robot.spin(.08)
         detail = self.latest[0].description if require_odom and self.latest else ""
         raise RuntimeError("等待原厂导航进入待命状态超时" + (f" · {detail}" if detail else ""))
 
@@ -252,18 +284,12 @@ class FactoryNavigation:
             request.path.poses.append(pose)
         return request
 
-    def action_receipt(self, future, name):
-        deadline = time.monotonic() + 5.
-        while not future.done() and time.monotonic() < deadline:
-            self.robot.spin(.05)
-        if not future.done() or future.result() is None:
-            raise RuntimeError(f"原厂路径跟踪未确认{name}")
-        return future.result()
-
-    def follow(self, request):
+    def follow(self, request, *, on_state=None):
+        self.last_follow_detail = {"source": "factory_follow_path", "accepted": False,
+                                   "cancel_requested": False, "cancel_sent": False, "cancel_accepted": None}
         if self.robot.cancelled():
+            self.last_follow_detail.update(cancel_requested=True, reason="cancelled_before_send")
             raise InterruptedError("运行已取消")
-        self.last_follow_detail = {"source": "factory_follow_path", "accepted": False}
         marks = navigation_log_marks()
 
         def receive_progress(message):
@@ -271,31 +297,94 @@ class FactoryNavigation:
             self.last_follow_detail["last_progress"] = {
                 "distance_to_goal_m": float(progress.distance_to_goal), "speed_m_s": float(progress.speed)}
 
-        pending = self.controller.send_goal_async(request, feedback_callback=receive_progress)
+        def spin():
+            try:
+                self.robot.spin(.05)
+            except (OSError, RuntimeError) as error:
+                self.last_follow_detail["last_transport_error"] = str(error)
+                time.sleep(.05)
+
+        def describe(phase):
+            if on_state:
+                try:
+                    on_state(phase)
+                except (OSError, RuntimeError) as error:
+                    self.last_follow_detail["last_progress_error"] = str(error)
+
+        def check_cancel():
+            if self.robot.cancelled() and not self.last_follow_detail["cancel_requested"]:
+                self.last_follow_detail["cancel_requested"] = True
+                describe("waiting_for_follow_cancel")
+
+        # A timeout cannot establish that the server never accepted this send.
+        # Keep its future and latch cancellation until its own handle arrives.
         self.robot.motion_frames += 1
-        goal = self.action_receipt(pending, "接收路径")
+        pending = self.controller.send_goal_async(request, feedback_callback=receive_progress)
+        describe("submitting")
+        while not pending.done():
+            check_cancel()
+            spin()
+        goal = pending.result()
+        if goal is None:
+            raise RuntimeError("原厂路径受理回执缺少本次动作句柄")
         self.last_follow_detail["accepted"] = bool(goal.accepted)
         if not goal.accepted:
             self.last_follow_detail.update(reason="goal_rejected", navigation_log=navigation_log_since(marks))
+            check_cancel()
             return self.goal_status.STATUS_UNKNOWN
-        result = goal.get_result_async()
-        while not result.done():
-            if self.robot.cancelled():
-                reply = self.action_receipt(goal.cancel_goal_async(), "取消路径")
-                if not reply.goals_canceling and not result.done():
-                    raise RuntimeError("原厂控制器未确认取消本次路径")
-                if self.action_receipt(result, "结束路径").status not in (
-                        self.goal_status.STATUS_CANCELED, self.goal_status.STATUS_SUCCEEDED, self.goal_status.STATUS_ABORTED):
-                    raise RuntimeError("原厂控制器尚未结束本次路径")
-                raise InterruptedError("运行已取消")
-            self.robot.spin(.08)
+
+        terminal = (self.goal_status.STATUS_CANCELED, self.goal_status.STATUS_SUCCEEDED,
+                    self.goal_status.STATUS_ABORTED)
+        check_cancel()
+        if not self.last_follow_detail["cancel_requested"]:
+            describe("executing")
+        result, cancel = None, None
+        cancel_replied = False
+        while True:
+            finished = False
+            try:
+                if result is None:
+                    result = goal.get_result_async()
+                if result.done():
+                    response = result.result()
+                    finished = response is not None and response.status in terminal
+                    if not finished:
+                        result = None
+            except (OSError, RuntimeError) as error:
+                self.last_follow_detail["last_transport_error"] = str(error)
+                result = None
+
+            if not finished:
+                check_cancel()
+            requested = self.last_follow_detail["cancel_requested"]
+            if not cancel_replied and (cancel is not None or (requested and not finished)):
+                try:
+                    if cancel is None:
+                        cancel = goal.cancel_goal_async()
+                        self.last_follow_detail["cancel_sent"] = True
+                    if cancel.done():
+                        reply = cancel.result()
+                        cancel_replied = reply is not None
+                        if cancel_replied:
+                            code = getattr(reply, "return_code", None)
+                            self.last_follow_detail.update(cancel_return_code=code,
+                                cancel_accepted=code in (None, 0) and bool(reply.goals_canceling))
+                            if not finished:
+                                describe("waiting_for_follow_cancel")
+                        cancel = None
+                except (OSError, RuntimeError) as error:
+                    self.last_follow_detail["last_transport_error"] = str(error)
+                    cancel = None
+            if finished:
+                break
+            if result is None or not result.done():
+                spin()
+
         if self.robot.cancelled():
-            raise InterruptedError("运行已取消")
-        response = result.result()
+            self.last_follow_detail["cancel_requested"] = True
+        self.last_follow_detail.update(action_status=int(response.status), navigation_log=navigation_log_since(marks))
         from rosidl_runtime_py.convert import message_to_ordereddict
-        self.last_follow_detail.update(action_status=int(response.status),
-                                      result=message_to_ordereddict(response.result),
-                                      navigation_log=navigation_log_since(marks))
+        self.last_follow_detail["result"] = message_to_ordereddict(response.result)
         return response.status
 
     def record_actual_pose(self, feedback, capture_origin):
@@ -361,13 +450,17 @@ class FactoryNavigation:
             feedback["controller_result"] = getattr(self, "last_follow_detail", {"action_status": status})
             segment["controller_result"] = feedback["controller_result"]
             try:
-                _, after_ns = self.robot.wait_until_still(factory_terminal=True)
+                _, after_ns = self.robot.wait_until_still(factory_terminal=True, confirm_cancel=True)
             except RuntimeError:
                 print(json.dumps({"event": "navigation_stop_unconfirmed", **segment}, ensure_ascii=False), flush=True)
                 raise
             feedback["stopped_ns"] = after_ns
             self.record_actual_pose(feedback, origin)
+            if status == self.goal_status.STATUS_CANCELED:
+                return {**feedback, "factory_state": "cancelled"}
             if status != self.goal_status.STATUS_SUCCEEDED:
                 return {**feedback, "factory_state": "path_follow_failed", "failure_source": "factory_controller"}
             if final:
                 return {**feedback, "verified": True, "factory_state": "arrived"}
+            if feedback["controller_result"].get("cancel_requested") or self.robot.cancelled():
+                return {**feedback, "factory_state": "stopped_between_segments"}

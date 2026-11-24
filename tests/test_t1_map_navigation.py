@@ -17,8 +17,9 @@ def controller(monkeypatch):
     nav=module.MapNavigation.__new__(module.MapNavigation)
     nav.map_id='owned-map'
     nav.identity={'map_id': nav.map_id}
+    nav.expected=None
     nav.current_map=lambda:'owned-map'
-    nav.localized_pose=lambda:None
+    nav.localized_pose=lambda **_:{'stamp_ns': 1_000_000_000}
     requests=[]
     stopped=[]
     cancellation=[False]
@@ -73,32 +74,27 @@ def test_cancel_before_dispatch_sends_nothing(controller):
     assert not requests
 
 
-@pytest.mark.parametrize("recovers", [True, False])
-def test_site_dispatch_spins_for_fresh_pose_after_current_map_reply(controller, recovers):
-    nav, requests, _, _ = controller
-    goal = {'id':'site', 'x_m':1., 'y_m':2., 'yaw_rad':.4}
-    spins = []
-    original_spin = nav.robot.spin
+def test_factory_navigation_tf_limits_only_dynamic_subscription_backlog(monkeypatch):
+    import sys
+    from lumina import t1_native_navigation as native
 
-    def spin(duration):
-        spins.append(duration)
-        original_spin(duration)
+    best_effort = object()
+    node = S(destroy_node=lambda: None)
+    buffer = object()
+    listeners = []
+    executor = S(add_node=lambda _: None, spin=lambda: None, shutdown=lambda: None)
+    monkeypatch.setitem(sys.modules, 'rclpy', S(create_node=lambda *_, **__: node))
+    monkeypatch.setitem(sys.modules, 'rclpy.executors', S(SingleThreadedExecutor=lambda **_: executor))
+    monkeypatch.setitem(sys.modules, 'rclpy.qos', S(QoSProfile=S, ReliabilityPolicy=S(BEST_EFFORT=best_effort)))
+    monkeypatch.setitem(sys.modules, 'tf2_ros', S(Buffer=lambda: buffer,
+                        TransformListener=lambda *_args, **qos: listeners.append(qos)))
 
-    def pose():
-        if not recovers or not spins:
-            raise RuntimeError('TF 已过期')
-        return {'stamp_ns': 2_000_000_000, 'x': 1., 'y': 2., 'yaw': .4}
+    with native.factory_navigation_tf(S(context=None)) as actual:
+        assert actual is buffer
 
-    nav.robot.spin = spin
-    nav.localized_pose = pose
-    if recovers:
-        assert nav.navigate(goal)['verified']
-        assert [request.action for request in requests] == [0]
-    else:
-        with pytest.raises(RuntimeError, match='TF 已过期'):
-            nav.navigate(goal)
-        assert not requests and nav.robot.motion_frames == 0
-    assert spins
+    assert list(listeners[0]) == ['qos']
+    assert listeners[0]['qos'].depth == 12
+    assert listeners[0]['qos'].reliability is best_effort
 
 
 @pytest.mark.parametrize('fresh_stamp', [None, 101])
@@ -150,8 +146,7 @@ def test_map_geometry_includes_origin_and_orientation():
 
 def test_site_goal_requires_free_cell_in_rotated_factory_grid():
     expected = {'width': 3, 'height': 1, 'resolution': .1, 'origin': [2., 3., math.pi/2]}
-    grid = S(header=S(frame_id='map'), data=[0, 100, -1], info=S(width=3, height=1, resolution=.1,
-             origin=stamped_pose(2., 3., math.pi/2).pose))
+    grid = (module.Geometry(3, 1, .1, 2., 3., math.pi/2), module.np.array([[253, 254, 255]]))
     def goal(y):
         return {'x_m': 1.95, 'y_m': y}
     module.require_free_goal(grid, expected, goal(3.05))
@@ -166,7 +161,7 @@ def test_site_arrival_requires_post_stop_map_pose_and_checks_yaw(controller):
     nav, _, stopped, _ = controller
     goal = {'id':'site-turn', 'x_m':1., 'y_m':2., 'yaw_rad':-math.pi/2}
     samples = iter((1, 2, 3, 2_000_000_000))
-    nav.localized_pose = lambda: {'stamp_ns': next(samples), 'x': 1.03, 'y': 1.96, 'yaw': -1.6}
+    nav.localized_pose = lambda **_: {'stamp_ns': next(samples), 'x': 1.03, 'y': 1.96, 'yaw': -1.6}
     events = []
     result = nav.navigate(goal, on_feedback=events.append)
     assert stopped == [{'factory_terminal': False, 'confirm_cancel': True}]
@@ -182,12 +177,13 @@ def test_site_preflight_calls_factory_planner_without_starting_motion(controller
 
     nav, requests, _, _ = controller
     nav.expected = {'width': 3, 'height': 1, 'resolution': 1., 'origin': [0., 0., 0.]}
-    nav.robot.latest = {module.GLOBAL_MAP: (S(header=S(frame_id='map'), data=[0, 0, 0],
+    nav.robot.latest = {module.GLOBAL_MAP: (S(header=S(frame_id='map'), data=[0, 100, 0],
         info=S(width=3, height=1, resolution=1., origin=stamped_pose().pose)), 0.)}
     nav.native.goal_status = S(STATUS_SUCCEEDED=4)
     sent, destroyed = [], []
     end = stamped_pose(1.1, .5)
-    reply = S(status=4, result=S(path=S(header=S(frame_id='map'), poses=[end])))
+    path = S(header=S(frame_id='map'), poses=[stamped_pose(.4, .5), end])
+    reply = S(status=4, result=S(path=path))
     def send(request):
         sent.append(request)
         return S(done=lambda: True, result=lambda: S(accepted=True,
@@ -195,14 +191,74 @@ def test_site_preflight_calls_factory_planner_without_starting_motion(controller
     planner = S(wait_for_server=lambda **kw: True, send_goal_async=send, destroy=lambda: destroyed.append(True))
     monkeypatch.setitem(sys.modules, 'rclpy.action', S(ActionClient=lambda *args: planner))
     monkeypatch.setitem(sys.modules, 'nav2_msgs.action', S(ComputePathToPose=S(Goal=S)))
+    validity_service = S(Request=S)
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(IsPathValid=validity_service))
     monkeypatch.setattr(runtime, 'wait_for_future', lambda *args: None)
+    validity = S(is_valid=True, invalid_pose_indices=[])
+    checks = []
+
+    def check_path(service_type, service, request):
+        assert service_type is validity_service and service == '/is_path_valid'
+        checks.append(request.path)
+        return validity
+
+    nav.costmap_request = check_path
+    nav.read_costmap = lambda scope: ((module.Geometry(3, 1, 1., 0., 0., 0.),
+                                       module.np.zeros((1, 3), dtype=module.np.uint8)), 1)
     goal = {'id':'site', 'x_m':1.1, 'y_m':.5, 'yaw_rad':.8}
     nav.verify_factory_path(goal)
     assert sent[0].goal.pose.position.x == 1.1 and not sent[0].use_start
+    assert checks == [path]
+    validity.is_valid = False
+    validity.invalid_pose_indices = [0]
+    with pytest.raises(module.FactoryPathUnavailable, match=r'x=0\.40.*y=0\.50'):
+        nav.verify_factory_path(goal)
     end.pose.position.x = 2.
     with pytest.raises(RuntimeError, match='容差'):
         nav.verify_factory_path(goal)
-    assert destroyed == [True, True] and not requests and nav.robot.motion_frames == 0
+    assert destroyed == [True, True, True] and len(checks) == 2 and not requests and nav.robot.motion_frames == 0
+    nav.read_costmap = lambda _: ((module.Geometry(3, 1, 1., 0., 0., 0.),
+                                  module.np.array([[0, 254, 0]], dtype=module.np.uint8)), 2)
+    with pytest.raises(ValueError, match='已知空地'):
+        nav.verify_factory_path(goal)
+    assert len(sent) == 3
+
+
+def test_preflight_rejects_footprint_overlap_between_clear_factory_poses(controller, monkeypatch):
+    import sys
+    from lumina import t1_visual_runtime as runtime
+
+    nav, requests, _, _ = controller
+    nav.expected = {'width': 10, 'height': 10, 'resolution': .1, 'origin': [0., 0., 0.]}
+    grid = S(header=S(frame_id='map'), data=[0] * 100, info=S(width=10, height=10,
+             resolution=.1, origin=stamped_pose().pose))
+    nav.robot.latest = {module.GLOBAL_MAP: (grid, 0.)}
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=1_000_000_001,
+                                                     to_msg=lambda: S(sec=1, nanosec=1)))
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4)
+    path = S(header=S(frame_id='map'), poses=[stamped_pose(.3, .35), stamped_pose(.7, .35)])
+    result = S(done=lambda: True, result=lambda: S(status=4, result=S(path=path)))
+    accepted = S(done=lambda: True, result=lambda: S(accepted=True, get_result_async=lambda: result))
+    planner = S(wait_for_server=lambda **kw: True, send_goal_async=lambda request: accepted, destroy=lambda: None)
+    monkeypatch.setitem(sys.modules, 'rclpy.action', S(ActionClient=lambda *args: planner))
+    monkeypatch.setattr(runtime, 'wait_for_future', lambda *args: None)
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.action', S(ComputePathToPose=S(Goal=S)))
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(IsPathValid=S(Request=S), GetCostmap=S(Request=S)))
+    costmap = S(header=stamped_pose().header, metadata=S(size_x=10, size_y=10,
+                resolution=.1, origin=stamped_pose().pose), data=[0] * 100)
+    replies = {'/is_path_valid': S(is_valid=True), '/global_costmap/get_costmap': S(map=costmap)}
+    nav.costmap_request = lambda _type, name, _request: replies[name]
+    goal = {'id': 'doorway', 'x_m': .7, 'y_m': .35, 'yaw_rad': 0.}
+
+    costmap.data[5 * 10 + 4] = 254  # Off the centerline at y=0.50 m.
+    with pytest.raises(module.FactoryPathUnavailable, match=r'足迹.*第 1 段.*254'):
+        nav.verify_factory_path(goal)
+    assert not requests and nav.robot.motion_frames == 0
+
+    costmap.data[5 * 10 + 4] = 253  # Inflation beside the route and on its centerline both allow passage.
+    nav.verify_factory_path(goal)
+    costmap.data[3 * 10 + 4] = 253  # Between the reported poses, directly on the centerline.
+    nav.verify_factory_path(goal)
 
 
 @pytest.mark.parametrize("navigation_state,moving,reject_local", [(8, False, False), (0, False, True),
@@ -223,7 +279,10 @@ def test_configured_radius_updates_both_costmaps_and_restores_partial_changes(
     nav.native = S(state_type=S(NAVI_STATE_IDLE=0, NAVI_STATE_ARRIVED=4, NAVI_STATE_FAILED=5,
                                 NAVI_STATE_CANCELED=6, NAVI_STATE_LOW_POWER=7, NAVI_STATE_INIT_FAIL=8),
                    latest=(S(state=navigation_state), time.monotonic()))
-    nav.verify_radius_footprints = lambda radius: dict(verified_radius=radius)
+    from contextlib import nullcontext
+
+    nav.watch_radius_footprints = lambda radius: nullcontext({})
+    nav.verify_radius_footprints = lambda _: dict(verified_radius=.25)
     global_node, local_node = module.COSTMAP_NODES
     inflation = "inflation_layer.inflation_radius"
     original = {global_node: {"robot_radius": .2, "footprint_padding": .01, inflation: .35},
@@ -244,6 +303,8 @@ def test_configured_radius_updates_both_costmaps_and_restores_partial_changes(
         return S(result=S(successful=True))
 
     nav.costmap_request = request
+    nav.costmap_requests = lambda kind, requests: {name: request(kind, name, value)
+                                                   for name, value in requests.items()}
     if navigation_state == 2 or moving:
         with pytest.raises(RuntimeError, match="停稳"):
             nav.configure_radius()
@@ -261,7 +322,7 @@ def test_configured_radius_updates_both_costmaps_and_restores_partial_changes(
         assert len(writes) == 2
 
 
-@pytest.mark.parametrize("scenario", ["arrived", "moving", "jump"])
+@pytest.mark.parametrize("scenario", ["arrived", "moving", "jump", "replan", "stale", "stale_cancel", "tf_stale"])
 def test_board_site_navigation_checks_body_state_before_factory_executor(tmp_path, monkeypatch, scenario):
     import json
     import sys
@@ -278,7 +339,7 @@ def test_board_site_navigation_checks_body_state_before_factory_executor(tmp_pat
     calls = []
     monkeypatch.setitem(sys.modules, 'fcntl', S(LOCK_EX=1, LOCK_NB=2, flock=lambda *args: None))
     monkeypatch.setattr(board, 'FactoryMapBackend', lambda **kw: nullcontext(
-                        S(boot_id=lambda: 'boot', observe=lambda: {})))
+                        S(boot_id=lambda: 'boot', observe=lambda **_: {})))
     monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
 
     robot = S(spin=lambda duration: None, motion_frames=0, latest={
@@ -286,12 +347,28 @@ def test_board_site_navigation_checks_body_state_before_factory_executor(tmp_pat
                             info=S(width=2, height=1, resolution=1., origin=stamped_pose().pose)), 0.)})
     def fresh(topic, limit):
         calls.append(topic)
+        if scenario.startswith('stale'):
+            raise RuntimeError('原厂反馈过期或缺失')
         return S(is_fallen=False, is_moving=scenario == "moving")
     robot.fresh = fresh
 
-    def navigate(goal, *, validate_pose, before_dispatch, on_feedback):
+    def wait_for_still(**kwargs):
+        calls.append('fresh_stop')
+        assert kwargs == {'factory_terminal': True, 'timeout': None}
+        progress = json.loads((run / 'navigation-progress.json').read_bytes())
+        assert progress['phase'] == 'waiting_for_body_state' and not progress['start_attempted']
+        assert progress['goal'] == target
+        if scenario == 'stale_cancel':
+            raise InterruptedError('导航已取消')
+
+    robot.wait_until_still = wait_for_still
+
+    def navigate(goal, *, validate_pose, before_dispatch, on_feedback, preflight_path=None):
         assert goal == {'id': run.name, **target}
-        validate_pose(pose)
+        if scenario == 'tf_stale':
+            assert validate_pose is None
+        else:
+            validate_pose(pose)
         before_dispatch()
         calls.append('navigate')
         robot.motion_frames += 1
@@ -304,10 +381,28 @@ def test_board_site_navigation_checks_body_state_before_factory_executor(tmp_pat
         on_feedback(feedback)
         return feedback
 
+    def plan(goal):
+        calls.append('plan')
+        if scenario == 'replan':
+            raise module.FactoryPathUnavailable('圆形足迹与障碍重叠')
+
+    def replan(goal, **kwargs):
+        calls.append('replan')
+        kwargs['on_feedback']({'navigation_phase': 'waiting_for_clear_path', 'verified': False})
+        progress = json.loads((run / 'navigation-progress.json').read_bytes())
+        assert progress['phase'] == 'waiting_for_clear_path' and not progress['start_attempted']
+        return navigate(goal, **kwargs)
+
+    def read_start_pose(**_):
+        if scenario == 'tf_stale':
+            raise module.LocalizationUnavailable('应用侧 TF 已过期')
+        return pose
+
     mapped = S(robot=robot, native=S(wait_idle=lambda **kw: None), map_id='3',
-               current_map=lambda: '3', wait_localized_pose=lambda: pose, navigate=navigate,
+               current_map=lambda: '3', require_bound_base=lambda: None, wait_localized_pose=read_start_pose, navigate=navigate,
+               navigate_with_footprint=replan,
                localization_snapshot=lambda pose=None: {'pose': pose},
-               verify_factory_path=lambda goal: calls.append('plan'),
+               verify_factory_path=plan, wait_for_navigation_data=lambda operation, *_: operation(),
                configure_radius=lambda: {'radius_m': .25},
                expected={'width': 2, 'height': 1, 'resolution': 1., 'origin': [0., 0., 0.]})
     monkeypatch.setattr(board, 'localization', lambda *args, **kw: mapped)
@@ -323,11 +418,174 @@ def test_board_site_navigation_checks_body_state_before_factory_executor(tmp_pat
         assert fault["trigger"]["pose"]["stamp_ns"] == 2
         assert fault["trigger"]["map_to_odom"]["x_m"] == 1.
         assert "after_stop" in fault
+    elif scenario == 'stale_cancel':
+        assert calls == ['plan', STATE, 'fresh_stop']
+        assert result['status'] == 'cancelled' and not result['start_attempted']
+    elif scenario == 'stale':
+        assert calls == ['plan', STATE, 'fresh_stop', 'navigate']
+        assert result['status'] == 'arrived' and 'path_wait' not in result
     else:
-        assert calls == ['plan', STATE, 'navigate']
+        assert calls == (['plan', 'replan', STATE, 'navigate'] if scenario == 'replan' else ['plan', STATE, 'navigate'])
         assert result['status'] == 'arrived' and result['start_attempted']
         assert result['phase'] == 'settling'
     assert json.loads((run / 'navigation-request.json').read_bytes())['goal'] == target
+
+
+def test_footprint_planner_routes_around_obstacle_and_smooths_to_exact_goal():
+    from lumina import t1_map_stop_selection as planning
+
+    geometry = module.Geometry(30, 30, .1, 0., 0., 0.)
+    raw = module.np.zeros((30, 30), dtype=module.np.uint8)
+    raw[:19, 13:17] = 254
+    start, target = (.55, .75), (2.45, .77)
+    radius = .25
+    assert planning.path_footprint_collision((geometry, raw), [start, target], radius)
+    points = planning.plan_footprint_route((geometry, raw), start, target, radius)
+    assert points[0] == start and points[-1] == target
+    assert max(y for _, y in points) > 2.15
+    assert any(abs((x / .1) % 1 - .5) > .05 for x, _ in points[1:-1])
+    assert max(math.dist(a, b) for a, b in zip(points, points[1:])) <= .1 + 1e-9
+    assert planning.path_footprint_collision((geometry, raw), points, radius) is None
+    raw[:, 13:17] = 254
+    assert planning.plan_footprint_route((geometry, raw), start, target, radius) == []
+
+
+def test_straight_line_through_free_cells_still_requires_side_clearance():
+    from lumina.t1_map_stop_selection import path_footprint_collision, plan_footprint_route
+
+    geometry = module.Geometry(30, 20, .1, 0., 0., 0.)
+    raw = module.np.zeros((20, 30), dtype=module.np.uint8)
+    raw[6:8, 10:20] = 254
+    raster = geometry, raw
+    start, target, radius = (.55, .95), (2.45, .95), .25
+    assert not raw[9].any()  # The entire original straight centerline is free.
+    assert path_footprint_collision(raster, [start, target], radius)
+    points = plan_footprint_route(raster, start, target, radius)
+    assert points[0] == start and points[-1] == target
+    assert max(y for _, y in points) > 1.05
+    assert path_footprint_collision(raster, points, radius) is None
+    raw.fill(0)
+    assert all(y == start[1] for _, y in plan_footprint_route(raster, start, target, radius))
+
+
+def test_footprint_route_accepts_inflated_centers_when_real_footprint_fits():
+    from lumina.t1_map_stop_selection import path_footprint_collision, plan_clearance_route
+
+    geometry = module.Geometry(28, 20, .05, 0., 0., 0.)
+    raw = module.np.full((20, 28), 253, dtype=module.np.uint8)
+    raw[:4] = 254
+    raw[16:] = 254
+    raster = geometry, raw
+    start, target = (.3, .5), (1.1, .5)
+    assert path_footprint_collision(raster, [start, target], .25) is None
+    points, clearance = plan_clearance_route(raster, start, target, .25, local=raster,
+                                               cancelled=lambda: False)
+    assert points[0] == start and points[-1] == target
+    assert .25 <= clearance <= .30
+    raw[14, 14] = 254
+    assert path_footprint_collision(raster, [start, target], .25)[2] == 254
+
+
+@pytest.mark.parametrize('near_wall', [True, False])
+def test_dispatch_prefers_open_route_and_keeps_factory_when_its_path_is_open(controller, near_wall):
+    nav, requests, stopped, _ = controller
+    geometry = module.Geometry(56, 30, .1, 0., 0., 0.)
+    raw = module.np.zeros((30, 56), dtype=module.np.uint8)
+    if near_wall:
+        raw[15:, 10:45] = 254
+    start, target = (.55, 1.19), (5.05, 1.19)
+    goal = {'id': 'same-goal', 'x_m': target[0], 'y_m': target[1], 'yaw_rad': .4}
+    pose = dict(x=start[0], y=start[1], yaw=0., stamp_ns=1)
+    nav.wait_localized_pose = nav.localized_pose = lambda **_: pose.copy()
+    nav.verify_path_clearance = lambda *args, **kwargs: {'global': ((geometry, raw), 1),
+                                                        'local': ((geometry, raw), 1)}
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda goal, points, yaw: (goal, points, yaw)
+    nav.native.last_follow_detail = {'accepted': True}
+    followed, body_checks = [], []
+
+    def follow(request, **_):
+        followed.append(request)
+        nav.robot.motion_frames += 1
+        pose.update(x=target[0], y=target[1], yaw=.4, stamp_ns=2_000_000_001)
+        return nav.native.goal_status.STATUS_SUCCEEDED
+
+    original_request = nav.native.request
+
+    def request(command):
+        reply = original_request(command)
+        pose.update(x=target[0], y=target[1], yaw=.4, stamp_ns=2_000_000_001)
+        return reply
+
+    nav.native.request = request
+    nav.native.follow = follow
+    result = nav.navigate(goal, preflight_path=[start, target], before_dispatch=lambda: body_checks.append(True))
+    assert body_checks == [True] and nav.robot.motion_frames == 1 and stopped
+    if near_wall:
+        assert not requests
+        _, points, yaw = followed[0]
+        assert points[0] == start and points[-1] == target and yaw == .4
+        assert module.path_footprint_collision((geometry, raw), points, .49) is None
+        assert result['verified']
+    else:
+        assert not followed and len(requests) == 1
+
+
+@pytest.mark.parametrize('cancel_wait', [False, True])
+def test_footprint_navigation_keeps_goal_while_blocked_and_can_resume_or_cancel(controller, cancel_wait):
+    nav, requests, stopped, cancellation = controller
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    blocked = module.np.zeros((24, 24), dtype=module.np.uint8)
+    blocked[:, 10:14] = 254
+    clear = module.np.zeros_like(blocked)
+    goal = {'id': 'original', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': -.7}
+    pose = dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.wait_localized_pose = nav.localized_pose = lambda **_: pose.copy()
+    ticks, followed, feedback = [], [], []
+    nav.read_costmap = lambda scope: ((geo, clear if len(ticks) > 1 else blocked), len(ticks) + 1)
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda target, points, yaw: (target, points, yaw)
+
+    def spin(duration):
+        ticks.append(duration)
+        if cancel_wait:
+            cancellation[0] = True
+
+    nav.robot.spin = spin
+
+    def follow(request, *, on_state):
+        followed.append(request)
+        nav.robot.motion_frames += 1
+        on_state('executing')
+        pose.update(x=goal['x_m'], y=goal['y_m'], yaw=goal['yaw_rad'], stamp_ns=2_000_000_001)
+        return nav.native.goal_status.STATUS_SUCCEEDED
+
+    nav.native.follow = follow
+    nav.native.last_follow_detail = {'accepted': True}
+    result = nav.navigate_with_footprint(goal, on_feedback=feedback.append)
+    assert [row['navigation_phase'] for row in feedback][:2] == ['planning_with_footprint', 'waiting_for_clear_path']
+    assert not requests
+    if cancel_wait:
+        assert result['factory_state'] == 'cancelled' and not followed and not stopped
+        assert nav.robot.motion_frames == 0
+    else:
+        assert ticks[:2] == [.3, .3] and len(followed) == 1
+        target, points, yaw = followed[0]
+        assert target.pose.position.x == goal['x_m'] and points[-1] == (goal['x_m'], goal['y_m'])
+        assert yaw == goal['yaw_rad'] and result['verified'] and result['stop_confirmed']
+        assert stopped == [{'factory_terminal': True, 'confirm_cancel': True, 'timeout': None}]
+
+
+def test_no_route_can_explain_an_obstacle_next_to_the_exact_goal():
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    raw[13, 16] = 254
+    result = module.MapNavigation.endpoint_obstruction({'global': ((geo, raw), 1)}, (.55, .9), (1.5, 1.1), .25)
+    assert result == '原目标的 25 cm 足迹扫到代价 254 的格 (1.65, 1.35) m，等待代价图变化'
 
 
 def test_site_cancel_reports_owned_cancel_receipt_and_stationary_confirmation(controller):
@@ -340,6 +598,481 @@ def test_site_cancel_reports_owned_cancel_receipt_and_stationary_confirmation(co
     assert stopped == [{'factory_terminal': True, 'confirm_cancel': True}]
 
 
+def test_footprint_follow_uses_factory_receipt_during_application_tf_gap(controller):
+    nav, _, stopped, _ = controller
+    geometry = module.Geometry(24, 24, .1, 0., 0., 0.)
+    costs = module.np.zeros((24, 24), dtype=module.np.uint8)
+    goal = {'id': 'same-goal', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': 0.}
+    nav.wait_localized_pose = lambda: dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.read_costmap = lambda _: ((geometry, costs), 1)
+    nav.native.wait_idle = lambda **kwargs: None
+    nav.native.controller = S(wait_for_server=lambda **kwargs: True)
+    nav.native.path_request = lambda *args: args
+    nav.native.last_follow_detail = {'accepted': True}
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.confirm_arrival = lambda goal, feedback, *_: feedback
+
+    def failing_pose(*, compare_loc_pose=True):
+        raise module.LocalizationUnavailable('TF expired')
+
+    def follow(request, *, monitor=None, on_state):
+        nav.localized_pose = failing_pose
+        if monitor:
+            monitor()
+        return nav.native.goal_status.STATUS_SUCCEEDED
+
+    nav.native.follow = follow
+    result = nav.navigate_with_footprint(goal)
+    assert result['factory_state'] == 'arrived' and result['stop_confirmed']
+    assert len(stopped) == 1
+
+
+def test_second_footprint_dispatch_clears_prior_stop_before_waiting_for_acceptance(controller):
+    nav, _, _, _ = controller
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    goal = {'id': 'same-goal', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': -.7}
+    nav.wait_localized_pose = lambda: dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.read_costmap = lambda _: ((geo, raw.copy()), 1)
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda target, points, yaw: (target, points, yaw)
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.last_follow_detail = {}
+    nav.robot.spin = lambda _: raw.__setitem__((20, 20), 1)
+    dispatched, receipts = [], []
+
+    def follow(request, **kwargs):
+        dispatched.append(request)
+        if len(dispatched) == 1:
+            return 6
+        assert receipts[-1]['navigation_phase'] == 'submitting'
+        assert receipts[-1]['stop_confirmed'] is False and 'stopped_ns' not in receipts[-1]
+        raise RuntimeError('indeterminate result of second send')
+
+    nav.native.follow = follow
+    with pytest.raises(RuntimeError, match='indeterminate result of second send'):
+        nav.navigate_with_footprint(goal, on_feedback=receipts.append)
+    assert len(dispatched) == 2
+    assert dispatched[0][1][-1] == dispatched[1][1][-1] == (goal['x_m'], goal['y_m'])
+
+
+@pytest.mark.parametrize(('terminal', 'expected_state'), [(4, 'arrived'), (5, 'cancelled'), (6, 'failed')])
+def test_footprint_navigation_preserves_terminal_after_operator_requests_stop(controller, terminal, expected_state):
+    nav, _, stopped, cancellation = controller
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    goal = {'id': 'late-result', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': -.7}
+    nav.wait_localized_pose = lambda: dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.read_costmap = lambda _: ((geo, raw), 1)
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda *args: args
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    sent = []
+
+    def follow(request, **kwargs):
+        sent.append(request)
+        cancellation[0] = True
+        nav.native.last_follow_detail = dict(cancel_requested=True, cancel_accepted=terminal == 5, action_status=terminal)
+        return terminal
+
+    nav.native.follow = follow
+    result = nav.navigate_with_footprint(goal, observation_origin=object())
+    assert result['factory_state'] == expected_state and result['verified'] is (terminal == 4)
+    assert result['stop_confirmed'] and result['controller_result']['action_status'] == terminal
+    assert len(sent) == len(stopped) == 1
+
+
+@pytest.mark.parametrize('after_abort', [False, True])
+def test_footprint_navigation_resumes_when_only_local_obstacle_clears(controller, after_abort):
+    nav, _, _, _ = controller
+    global_geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    local_geo = module.Geometry(12, 24, .1, .4, 0., 0.)
+    global_raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    local_raw = module.np.zeros((24, 12), dtype=module.np.uint8)
+    local_raw[:2 if after_abort else 24, 5] = 254
+    goal = {'id': 'unchanged', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': -.7}
+    reads, followed, waits = [], [], []
+    pose = dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.wait_localized_pose = nav.localized_pose = lambda: pose.copy()
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda target, points, yaw: (target, points, yaw)
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.last_follow_detail = {}
+
+    def read(scope):
+        reads.append(scope)
+        return ((global_geo, global_raw) if scope == 'global' else (local_geo, local_raw)), len(reads)
+
+    def wait(delay):
+        if delay == .3:
+            waits.append(delay)
+            local_raw.fill(0)
+
+    def follow(request, **kw):
+        followed.append(request)
+        if not waits:
+            return 6
+        pose.update(x=goal['x_m'], y=goal['y_m'], yaw=goal['yaw_rad'], stamp_ns=2_000_000_001)
+        return 4
+
+    nav.read_costmap, nav.robot.spin, nav.native.follow = read, wait, follow
+    nav.robot.cancelled = lambda: len(waits) >= 3
+    result = nav.navigate_with_footprint(goal)
+    assert result['verified'] and set(reads) == {'global', 'local'}
+    assert len(waits) == 1 and len(followed) == (2 if after_abort else 1)
+    assert followed[0][1][-1] == (goal['x_m'], goal['y_m']) and followed[0][2] == goal['yaw_rad']
+
+
+@pytest.mark.parametrize('change', ['other_id', 'foreign_base', 'old_master', 'stale_sample'])
+def test_goal_preflight_rejects_unbound_effective_costmap(controller, change):
+    nav, _, _, _ = controller
+    geo = module.Geometry(8, 8, .1, 0., 0., 0.)
+    cells = module.np.zeros((8, 8), dtype=module.np.uint8)
+    nav.identity['native_files'] = {}
+    nav.expected = {'width': 8, 'height': 8, 'resolution': .1, 'origin': [0., 0., 0.]}
+    nav._navigation_base_cells = cells.ravel()
+    base = S(header=stamped_pose().header, data=cells.ravel().tolist(), info=S(
+        width=8, height=8, resolution=.1, origin=stamped_pose().pose))
+    nav.robot.latest = {module.GLOBAL_MAP: (base, 0.)}
+    nav.base_sample = base, 32
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=1_100_000_000))
+    nav.current_map = lambda: 'other' if change == 'other_id' else nav.map_id
+    if change == 'foreign_base':
+        base.data[0] = 100
+    stamp = 10_000_000 if change == 'stale_sample' else 1_050_000_000
+    applied = 31 if change == 'old_master' else 32
+    nav.read_costmap = lambda scope, *, bound: ((geo, cells), stamp, applied)
+
+    with pytest.raises(RuntimeError, match='地图|底图|代价图'):
+        nav.verify_effective_goal({'x_m': .35, 'y_m': .35})
+
+
+def test_fine_local_cell_blocks_route_between_global_centers():
+    from lumina.t1_map_stop_selection import plan_footprint_route
+
+    global_geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    local_geo = module.Geometry(100, 100, .02, .4, .3, 0.)
+    global_raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    local_raw = module.np.zeros((100, 100), dtype=module.np.uint8)
+    start, goal = (.55, .9), (1.85, .9)
+    local_raw[37, 35] = 254  # [1.10, 1.12] x [1.04, 1.06], missed by center sampling.
+    local = local_geo, local_raw
+    points = plan_footprint_route((global_geo, global_raw), start, goal, .25, local=local)
+    assert points[0] == start and points[-1] == goal
+    assert any(y != start[1] for _, y in points)
+    assert module.path_footprint_collision(local, points, .25, require_coverage=False) is None
+    local_raw[37, 35] = 253
+    points = plan_footprint_route((global_geo, global_raw), start, goal, .25, local=local)
+    assert points and all(y == start[1] for _, y in points)
+
+
+@pytest.mark.parametrize('id_first', [False, True])
+@pytest.mark.parametrize('delay', [0.1, 13.0])
+def test_factory_load_receipt_binds_identical_base_only_after_both_arrive(tmp_path, monkeypatch, controller, id_first, delay):
+    nav, requests, _, _ = controller
+    nav.map_id = '4'
+    nav.identity = {'map_id': '4', 'native_files': {}}
+    nav.expected = {'map_path': str(tmp_path / '4'), 'width': 2, 'height': 1,
+                    'resolution': .05, 'origin': [0., 0., 0.]}
+    nav.binding = module.MapLoadBinding(tmp_path, 'boot')
+    nav.binding.record({'map_id': '3', 'native_files': {}}, 1, 10)
+    nav._navigation_base_cells = module.np.array([100, 0])
+    grid = S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)), data=[100, 0],
+             info=S(width=2, height=1, resolution=.05, origin=stamped_pose().pose))
+    nav.base_sample = grid, 10
+    nav.robot.latest = {module.GLOBAL_MAP: (grid, 0.), module.SLAM: (S(state_msg='kLoc:kTracking'), 0.)}
+    current = ['3']
+    nav.current_map = lambda: current[0]
+    monkeypatch.setattr(module.time, 'time_ns', lambda: 15)
+    factory_calls, phases = [], []
+    elapsed = 0.
+
+    def receive_base():
+        nav.base_sample = grid, 20
+        nav.robot.latest[module.GLOBAL_MAP] = grid, 0.
+
+    def request(kind, service, configure=None):
+        factory_calls.append(kind)
+        assert not nav.binding.accepts(nav.identity, nav.expected, grid, nav.base_sample[1])
+        if kind == 'MMStartLocalization' and id_first:
+            current[0] = '4'
+        return S(rlt_code=1, msg='ok')
+
+    def spin(duration):
+        nonlocal elapsed
+        if duration == .2 and not id_first:
+            receive_base()
+        if duration == .1:
+            elapsed += duration
+            phases.append(duration)
+            assert nav.binding.read()['source_ns'] == 0
+            if elapsed >= delay:
+                if id_first:
+                    receive_base()
+                else:
+                    current[0] = '4'
+
+    nav.request, nav.robot.spin = request, spin
+    nav.retire_corrections = lambda source: factory_calls.append(('retire', source))
+    monkeypatch.setattr(module.time, 'monotonic', lambda: elapsed)
+    nav.load_selected(verify_previous=True, await_binding=delay > 12.)
+    assert factory_calls == ['LoadNaviMap', ('retire', 10), 'MMStartLocalization']
+    assert phases and elapsed >= delay
+    assert nav.require_bound_base() == (grid, 20) and not requests
+
+
+def test_board_can_retire_previous_map_without_preview_stream(controller, monkeypatch):
+    import sys
+
+    nav, _, _, _ = controller
+    calls = []
+    monkeypatch.setitem(sys.modules, 'nav_msgs.msg', S(OccupancyGrid=lambda: S(
+        header=S(stamp=S()), info=S(width=0, height=0, map_load_time=S()), data=[])))
+    monkeypatch.setitem(sys.modules, 'rclpy.duration', S(Duration=S))
+    publisher = S(get_subscription_count=lambda: 1, publish=lambda packet: calls.append(packet),
+                  wait_for_all_acked=lambda duration: calls.append(duration.seconds))
+    node = nav.robot.node
+    node.get_subscriptions_info_by_topic = lambda topic: [
+        S(node_namespace='/local_costmap', node_name='local_costmap')]
+    monkeypatch.setattr(module, 'keepout_publisher', lambda owner: publisher)
+    nav.retire_corrections(23)
+    packet, timeout = calls
+    assert packet.header.frame_id == 'map'
+    assert packet.info.map_load_time.nanosec == 23 and packet.info.width == 0 and not packet.data
+    assert timeout > 0 and nav.retirement_publisher is publisher
+
+
+def test_bootstrap_accepts_zero_stamped_unique_base_but_rejects_ambiguous_base(tmp_path, monkeypatch):
+    saved = tmp_path / '3'
+    other = tmp_path / '4'
+    for root in (saved, other):
+        root.mkdir()
+        (root / 'metadata.json').write_text('{}')
+    expected = {'map_path': str(saved), 'width': 2, 'height': 1, 'resolution': .05, 'origin': [0., 0., 0.]}
+    identity = {'map_id': '3', 'native_files': {}}
+    base = S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)), data=[100, 0],
+             info=S(width=2, height=1, resolution=.05, origin=stamped_pose().pose))
+    different = [0, 100]
+    monkeypatch.setattr(module, 'read_factory_navigation_grid',
+                        lambda path, **kw: {**expected, 'cells': different})
+    binding = module.MapLoadBinding(tmp_path / 'board', 'boot')
+    assert binding.accepts(identity, expected, base, 20)
+    different[:] = base.data
+    assert not binding.accepts(identity, expected, S(**vars(base)), 30)
+
+
+@pytest.mark.parametrize('entry, scenario', [
+    ('point', 'clear'), ('place', 'clear'), ('teaching', 'clear'),
+    ('point', 'occupied'), ('place', 'reoccupied'), ('teaching', 'reoccupied'),
+    ('point', 'unknown'), ('place', 'outside'), ('point', 'stale_then_clear'),
+    ('point', 'cancel_during_stale'), ('place', 'local_clears'),
+    ('point', 'old_master'), ('place', 'base_first'), ('teaching', 'id_first'),
+    ('place', 'fallback_old_master'),
+])
+def test_effective_doorway_goal_through_normal_entries(tmp_path, monkeypatch, controller, entry, scenario):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from pathlib import Path
+
+    import t1_map_workbench as ui
+    from t1_chat_task import ChatTask, LiveRobot
+    from lumina import t1_map_board as board
+    from lumina.t1_map_extension import PoseSample
+
+    nav, requests, _, cancel = controller
+    nav.map_id = '3'
+    nav.current_map = lambda: nav.map_id
+    archives = Path(__file__).resolve().parents[1] / 'data/maps/workbench/native'
+    root = archives / '7ee6bfc3d854c2718549b198b41e4b2f620fb619407e79c5ef4fcfe0def62e54'
+    if not root.is_dir():
+        pytest.skip('requires the archived factory map 3')
+    archived = module.read_factory_navigation_grid(root, include_cells=True)
+    base_cells = archived.pop('cells')
+    nav.expected = {**archived, 'map_path': str(root)}
+    native_files = board.native_inventory(root)[0]
+    nav.identity = {'map_id': '3', 'native_files': native_files}
+    w, h, res = archived['width'], archived['height'], archived['resolution']
+    gx, gy, _ = archived['origin']
+    geometry = module.Geometry(w, h, res, *archived['origin'])
+    origin = stamped_pose(gx, gy).pose
+    base = S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)),
+             info=S(width=w, height=h, resolution=res, origin=origin), data=base_cells.tolist())
+    nav.robot.latest = {module.GLOBAL_MAP: (base, 0.)}
+    nav.base_sample = base, 20
+    nav.binding = module.MapLoadBinding(tmp_path / 'board', 'boot')
+    nav.binding.record(nav.identity, 19, 20)
+    if scenario == 'base_first':
+        nav.binding.record(nav.identity, 9, 10)
+    if scenario == 'id_first':
+        nav.base_sample = base, 10
+    assert base.data[261*w+200] == 100
+    raw = module.np.zeros((h, w), dtype=module.np.uint8)
+    local = raw.copy()
+    raw[261, 200] = {'occupied': 254, 'unknown': 255}.get(scenario, 0)
+    if scenario in ('local_clears', 'fallback_old_master'):
+        local[:, 195] = 254
+    local_reply_missing = [scenario == 'local_clears']
+    stale = [scenario in ('stale_then_clear', 'cancel_during_stale')]
+    target = {'x_m': gx-1. if scenario == 'outside' else .625, 'y_m': 3.375, 'yaw_rad': 0.6}
+    pose = dict(stamp_ns=2_000_000_001, x=.1, y=3.375, yaw=.6, odom_x=.1, odom_y=3.375, odom_yaw=.6)
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=2_100_000_000,
+                                                     to_msg=lambda: S(sec=2, nanosec=100_000_000)))
+    nav.localized_pose = lambda *, compare_loc_pose=True: pose.copy()
+    nav.localization_snapshot = lambda sample=None: {'pose': sample}
+    nav.configure_radius = lambda: {'radius_m': .25}
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_ABORTED=6, STATUS_CANCELED=5)
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda target, points, yaw: (target, points, yaw)
+    nav.native.last_follow_detail = {}
+    spin = nav.robot.spin
+    waits, follows, planned = [], [], []
+
+    def arrive():
+        for key, value in zip(('x', 'y', 'yaw'), target.values()):
+            pose[key] = pose['odom_'+key] = value
+        pose['stamp_ns'] += 1
+
+    def step(duration):
+        spin(duration)
+        if requests:
+            arrive()
+        if duration == .3:
+            waits.append(duration)
+            assert len(waits) <= 2
+            if scenario in ('old_master', 'base_first', 'id_first', 'fallback_old_master'):
+                assert not requests and not follows
+            cancel[0] = scenario == 'cancel_during_stale'
+            stale[0] = False
+            nav.base_sample = base, 20
+            nav.binding.record(nav.identity, 19, 20)
+            if scenario != 'fallback_old_master' or len(waits) > 1:
+                local.fill(0)
+
+    def follow(request, **kwargs):
+        follows.append(request)
+        nav.robot.motion_frames += 1
+        arrive()
+        return 4
+
+    def read(_service, name, _request):
+        if name == '/is_path_valid':
+            return S(is_valid=True)
+        is_local = name.startswith('/local_')
+        if is_local and waits and local_reply_missing[0]:
+            local_reply_missing[0] = False
+            assert not requests and not follows
+            raise TimeoutError('local costmap reply delayed')
+        assert name == module.bound_costmap_service('local' if is_local else 'global')
+        data = local if is_local else raw
+        applied = 20
+        if (scenario == 'old_master' and not waits
+                or scenario == 'fallback_old_master' and is_local and len(waits) == 1):
+            applied = 10
+            assert not requests and not follows
+        header = S(frame_id='map', stamp=S(sec=1 if stale[0] else 2, nanosec=0))
+        return S(map=S(header=header, metadata=S(size_x=w, size_y=h, resolution=res, origin=origin,
+                       map_load_time=S(sec=0, nanosec=applied), update_time=S(sec=2, nanosec=0)),
+                       data=data.ravel()))
+
+    def send(request):
+        planned.append(request.goal)
+        path = S(header=S(frame_id='map'), poses=[stamped_pose(pose['x'], pose['y']), request.goal])
+        result = S(done=lambda: True, result=lambda: S(status=4, result=S(path=path)))
+        return S(done=lambda: True, result=lambda: S(accepted=True, get_result_async=lambda: result))
+
+    def body(*_):
+        if scenario == 'reoccupied':
+            assert planned and not requests
+            raw[261, 200] = 254
+        return S(is_fallen=False, is_moving=False)
+
+    nav.robot.spin, nav.native.follow, nav.costmap_request, nav.robot.fresh = step, follow, read, body
+    planner = S(wait_for_server=lambda **kw: True, send_goal_async=send, destroy=lambda: None)
+    monkeypatch.setitem(sys.modules, 'rclpy.action', S(ActionClient=lambda *args: planner))
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.action', S(ComputePathToPose=S(Goal=S)))
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(IsPathValid=S(Request=S), GetCostmap=S(Request=S)))
+    monkeypatch.setitem(sys.modules, 'rclpy', S(spin_until_future_complete=lambda *a, **kw: None))
+
+    if entry == 'teaching':
+        goal = nav.wait_for_navigation_data(lambda: nav.select_learned_stop(
+            {'id': 'S1W1', 'required_passage': True, **target}, {}, preflight_nominal=False))
+        assert goal == {'id': 'S1W1', 'required_passage': True, **target}
+
+        def before_dispatch():
+            body()
+            nav.require_clear_learned_stop(goal)
+
+        if scenario == 'reoccupied':
+            with pytest.raises(module.LearnedStopOccupied):
+                nav.navigate(goal, object(), before_dispatch=before_dispatch)
+            assert not requests
+        else:
+            assert nav.navigate(goal, object(), before_dispatch=before_dispatch)['verified']
+            if scenario == 'id_first':
+                assert len(waits) == 1 and len(requests) == 1
+    else:
+        monkeypatch.setitem(sys.modules, 'fcntl', S(LOCK_EX=1, LOCK_NB=2, flock=lambda *args: None))
+        monkeypatch.setattr(board, 'FactoryMapBackend', lambda **kw: nullcontext(S(boot_id=lambda: 'boot', observe=dict)))
+        monkeypatch.setattr(board, 'localization', lambda *args, **kw: nav)
+        commands, receipts = [], []
+
+        def worker(command, **kwargs):
+            commands.append(command[0])
+            run = tmp_path / 'runs' / command[1]
+            run.mkdir(parents=True)
+            receipts.append(board.run_site_navigation(tmp_path, run, json.loads(command[-1]), {}))
+            return {'status': 'launched'}
+
+        link = ui.MapConnection()
+        link.connection = S(brain=S(run=worker))
+        row = {'id': 'ab'*16, 'artifact': 'map3', 'native_ready': True, 'experiment': False,
+               'metadata': nav.identity}
+        if entry == 'place':
+            live = LiveRobot.__new__(LiveRobot)
+            live.link = link
+            link.connect = lambda: link.connection.brain
+            live.pose = lambda *_: {'status': 'tracking', 'map_id': '3', 'boot_id': 'boot', 'pose': pose.copy()}
+            state = {'goal': target, 'mode': 'live', 'status': 'ready'}
+            ChatTask(state, row, live, tmp_path).dispatch()
+        else:
+            monkeypatch.setattr(ui, 'ACTIVE_NAVIGATION', tmp_path / 'active-navigation.json')
+            view = ui.MapWorkbench.__new__(ui.MapWorkbench)
+            view.row = view.watched = row
+            view.navigation_only = view.online = True
+            view.grid_tool = S(get=lambda: "查看 / 导航")
+            view.nav_run = view.check_connection = None
+            view.pose, view.pose_at, view.boot_id = PoseSample(**pose), 0., 'boot'
+            view.can_start_navigation = lambda: True
+            view.draw = view.navigation_changed = view.update_navigation_controls = lambda: None
+            view.nav_status = S(set=lambda _: None)
+            view.display = geometry, 0., 0., 2., 2.
+            u, v = geometry.pixel(target['x_m'], target['y_m'])
+            view.pick(S(x=u*2, y=(h-v)*2))
+            view.release_heading(S(x=u*2, y=(h-v)*2))
+            view.run_navigation = lambda action, session, **kw: link.navigation_request(action, session=session, **kw)
+            view.start_navigation()
+
+        receipt, = receipts
+        assert commands == ['site-navigate'] and receipt['goal'] == pytest.approx(target)
+        if scenario in ('occupied', 'reoccupied', 'unknown', 'outside', 'cancel_during_stale'):
+            expected = 'cancelled' if scenario == 'cancel_during_stale' else 'blocked'
+            assert receipt['status'] == expected and not receipt['start_attempted']
+            assert not requests and not follows
+            assert len(planned) == int(scenario == 'reoccupied')
+        else:
+            assert receipt['status'] == 'arrived' and receipt['feedback']['goal_map'] == pytest.approx(target)
+            assert len(requests) + len(follows) == 1
+        if scenario == 'local_clears':
+            assert follows and len(waits) == 2 and not raw.any()
+            assert follows[0][1][-1] == pytest.approx((target['x_m'], target['y_m']))
+            assert follows[0][2] == pytest.approx(target['yaw_rad'])
+
+
 def test_prepare_loads_selected_map_then_localizes_and_reuses_it(controller,monkeypatch):
     nav,_,_,_=controller
     expected={'map_id':'owned-map','map_path':'/factory/owned-map','width':10,'height':20,
@@ -348,7 +1081,8 @@ def test_prepare_loads_selected_map_then_localizes_and_reuses_it(controller,monk
     nav.native.wait_idle=lambda:None
     nav.robot.latest={}
     active=['old-map']
-    nav.current_map=lambda:active[0]
+    map_reads=[]
+    nav.current_map=lambda: (map_reads.append(active[0]) or active[0])
     calls=[]
     def request(kind,service,configure=None):
         value=S(LOAD_ALL=0)
@@ -376,20 +1110,22 @@ def test_prepare_loads_selected_map_then_localizes_and_reuses_it(controller,monk
     nav.robot.latest[module.SLAM]=(S(state_msg='kLoc:kInitializing'),0.)
     nav.load_selected(verify_previous=True, restart_untracked=True)
     assert [call[0] for call in calls[2:]] == ['MMStopLocalization', 'MMStartLocalization']
+    map_reads.clear()
+    started=module.time.monotonic()
     nav.load_selected(verify_previous=True, restart_untracked=True)
     assert len(calls)==4
+    assert map_reads==['owned-map']
+    assert module.time.monotonic()==started
 
 
 def test_site_task_preparation_checks_bound_revision_and_radius(controller, monkeypatch):
-    from lumina import t1_map_workspace as workspace
-
     nav, requests, _, _ = controller
     nav.identity = {'map_id': 'owned-map', 'version': 'a'*32, 'native_files': {'grid': 'a'}}
     expected = {'map_path': '/factory/owned-map', 'width': 10, 'height': 20, 'resolution': .05,
                 'origin': [0., 0., 0.]}
     monkeypatch.setattr(module, 'resolve_factory_map', lambda _: expected)
     files = {'grid': 'b'}
-    monkeypatch.setattr(workspace, 'native_inventory', lambda _: (files, {}))
+    monkeypatch.setattr(module, 'native_inventory', lambda _: (files, {}))
     actions = []
     nav.native.wait_idle = lambda **options: actions.append(options)
     nav.load_selected = lambda **options: actions.append(options)
@@ -429,7 +1165,7 @@ def test_site_map_retries_explicit_boot_rejection_only_after_fresh_slam(boot, mo
 
     robot.spin = spin
     mapped = S(robot=robot, native=S(wait_idle=lambda **kwargs: None), load_selected=load)
-    monkeypatch.setattr(board, 'localization', lambda *args: mapped)
+    monkeypatch.setattr(board, 'localization', lambda *args, **kw: mapped)
     monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
     backend = S(boot_id=lambda: 'boot')
     if boot:
@@ -442,28 +1178,135 @@ def test_site_map_retries_explicit_boot_rejection_only_after_fresh_slam(boot, mo
     assert all(call == {'verify_previous': True, 'restart_untracked': True} for call in calls)
 
 
-def test_localization_fault_reports_before_and_after_factory_cancellation(controller):
+def test_global_navigation_uses_factory_receipt_during_application_tf_gap(controller):
     nav, requests, stopped, _ = controller
     goal = {"id": "site-turn", "x_m": 1., "y_m": 2., "yaw_rad": -math.pi/2}
-    events = []
-
-    def localize():
+    def localize(*, compare_loc_pose=True):
         if requests:
             raise module.LocalizationUnavailable("TF unavailable")
         return {"stamp_ns": 1}
 
     nav.localized_pose = localize
-    original_spin = nav.robot.spin
-
-    def spin_while_active(duration):
-        if len(requests) != 1:
-            original_spin(duration)
-
-    nav.robot.spin = spin_while_active
-    with pytest.raises(module.LocalizationUnavailable, match="TF unavailable"):
-        nav.navigate(goal, on_feedback=lambda value: events.append(value.copy()))
-    assert [request.action for request in requests] == [0, 3]
-    assert events[-2]["localization_fault"] == "TF unavailable"
-    assert not events[-2].get("stop_confirmed")
-    assert events[-1]["stop_confirmed"] and events[-1]["stopped_ns"] == 2_000_000_000
+    result = nav.navigate(goal, object())
+    assert [request.action for request in requests] == [0]
+    assert result['factory_state'] == 'arrived' and result['stop_confirmed']
     assert len(stopped) == 1
+
+
+def test_prepared_saved_route_uses_factory_start_without_application_tf(controller, monkeypatch):
+    nav, _, _, _ = controller
+    goal = {'id': 'door', 'x_m': 1.8, 'y_m': .9, 'yaw_rad': .4}
+    path = [(.55, .9), (1.8, .9)]
+    grid = module.Geometry(30, 30, .1, 0., 0., 0.)
+    raster = grid, module.np.zeros((30, 30), dtype=module.np.uint8)
+    snapshots = {'global': (raster, 1), 'local': (raster, 1)}
+    nav.identity['native_files'] = {}
+    nav.verify_factory_path = lambda *_args, **_kwargs: path
+    nav.verify_path_clearance = lambda *_args, **_kwargs: snapshots
+    monkeypatch.setattr(module, 'plan_clearance_route', lambda _grid, start, target, *_args, **_kwargs:
+                        ([start, target], .5))
+    nav.wait_localized_pose = lambda: pytest.fail('The factory-provided start already matches the absolute route')
+    nav.native.wait_idle = lambda **_: None
+    nav.native.controller = S(wait_for_server=lambda **_: True)
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.last_follow_detail = {}
+    nav.native.path_request = lambda target, points, yaw: (points, yaw)
+    sent = []
+    nav.native.follow = lambda request, **_: sent.append(request) or 4
+    nav.confirm_arrival = lambda _goal, feedback, *_: feedback
+    result = nav.navigate(goal, learned_stop=True)
+    points, yaw = sent[0]
+    assert points[0] == path[0] and points[-1] == path[-1] and yaw == goal['yaw_rad']
+    assert result['factory_state'] == 'arrived' and result['stop_confirmed']
+
+
+def test_delayed_arrival_pose_keeps_the_confirmed_native_stop(controller):
+    nav, requests, stopped, _ = controller
+    goal = {'id': 'door', 'x_m': 1.8, 'y_m': .9, 'yaw_rad': .4}
+
+    def pose():
+        if module.time.monotonic() < 2.5:
+            raise module.LocalizationUnavailable('application TF expired')
+        return {'x': 1.8, 'y': .9, 'yaw': .4, 'stamp_ns': 3_000_000_000}
+
+    nav.localized_pose = pose
+    result = nav.navigate(goal)
+    assert [request.action for request in requests] == [0]
+    assert len(stopped) == 1 and result['stop_confirmed'] and result['verified']
+
+
+def test_navigation_build_state_returns_on_first_latched_message(monkeypatch):
+    from lumina.t1_teaching_map import FactoryMapBackend
+
+    backend = FactoryMapBackend(latched_build_state=True)
+    backend.node = object()
+    backend.state = {}
+    elapsed = [0.]
+    monkeypatch.setattr(module.time, "monotonic", lambda: elapsed[0])
+
+    def spin_once(node, *, timeout_sec):
+        elapsed[0] += .01
+        backend.state = {"stage": 1, "state": 1}
+
+    backend.ros = S(spin_once=spin_once)
+    assert backend.observe(until_state=True) == {"stage": 1, "state": 1}
+    assert elapsed[0] == .01
+
+
+def test_idle_checks_ready_state_without_spinning(controller):
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    mapped, *_ = controller
+    native = FactoryNavigation.__new__(FactoryNavigation)
+    native.robot = mapped.robot
+    native.state_type = mapped.native.state_type
+    native.latest = (S(state=native.state_type.NAVI_STATE_IDLE), module.time.monotonic())
+    native.robot.spin = lambda _: pytest.fail("added a fixed wait after a fresh factory idle state")
+    native.wait_idle()
+
+
+@pytest.mark.parametrize("reoccupied", [False, True])
+def test_dispatch_checks_learned_stop_and_route_with_one_fresh_costmap_pair(controller, reoccupied):
+    nav, *_ = controller
+    nav.identity["native_files"] = {"test": "identity"}
+    grid = module.Geometry(30, 30, .05, 0., 0., 0.)
+    nav.expected = {"width": 30, "height": 30, "resolution": .05, "origin": [0., 0., 0.]}
+    calls = []
+    raw = module.np.zeros((30, 30), dtype=module.np.uint8)
+    local = raw.copy()
+    if reoccupied:
+        local[20, 20] = 254
+    nav.base_sample = (S(header=S(frame_id="map"),
+                         info=S(width=30, height=30, resolution=.05, origin=stamped_pose().pose),
+                         data=raw.flatten()), 1)
+    snapshots = {"global": ((grid, raw), 2), "local": ((grid, local), 2)}
+    nav.read_navigation_costmaps = lambda *, local: calls.append(local) or snapshots
+    goal = {"x_m": 1.01, "y_m": 1.01}
+    path = [(.5, .5), (goal["x_m"], goal["y_m"])]
+    if reoccupied:
+        with pytest.raises(module.LearnedStopOccupied):
+            nav.verify_path_clearance(goal, path, learned_stop=True)
+    else:
+        assert nav.verify_path_clearance(goal, path, learned_stop=True) is snapshots
+    assert calls == [True]
+
+
+def test_dispatch_waits_for_new_still_feedback_only_when_the_original_sample_is_stale():
+    from lumina.t1_visual_runtime import STATE, wait_for_navigation_body
+
+    waits = []
+
+    def fresh(topic, age):
+        assert (topic, age) == (STATE, .35)
+        raise RuntimeError('原厂反馈过期或缺失')
+
+    robot = S(fresh=fresh, wait_until_still=lambda **options: waits.append(options))
+    notes = []
+    wait_for_navigation_body(robot, notes.append)
+    assert waits == [{'factory_terminal': True, 'timeout': None}] and len(notes) == 1
+    robot.fresh = lambda *_: S(is_fallen=False, is_moving=False)
+    wait_for_navigation_body(robot, notes.append)
+    assert len(waits) == 1
+    robot.fresh = lambda *_: S(is_fallen=True, is_moving=False)
+    with pytest.raises(RuntimeError, match='未停稳或姿态异常'):
+        wait_for_navigation_body(robot, notes.append)

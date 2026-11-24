@@ -18,6 +18,21 @@ TERMINAL = {"completed", "cancelled", "failed", "stop_unconfirmed", "interrupted
 LEASE_S = 15
 
 
+def upper_stop_receipt(state, dispatched):
+    receipt = state.get("last_action") or {}
+    feedback = state.get("feedback", {})
+    result = {"status": state["status"], "stop_confirmed": receipt.get("stop_confirmed") is True,
+              "stopped_ns": receipt.get("stopped_ns"), "error": receipt.get("stop_error"),
+              "motion_frames": feedback.get("motion_frames", 0)}
+    if "upper_hold" in feedback:
+        result["upper_hold"] = feedback["upper_hold"]
+    if "upper_release" in receipt:
+        result["upper_release"] = receipt["upper_release"]
+    elif dispatched and result["motion_frames"] and feedback.get("mode") == CUSTOM_UPPER:
+        result["upper_release"] = {"released": False, "error": "运控板仍在原厂自定义上肢模式"}
+    return result
+
+
 def validate_dispatch(command):
     tool, parameters = command["tool"], command["parameters"]
     if tool not in DIRECT_TOOLS:
@@ -80,7 +95,7 @@ class ActionSession:
                 self.start_worker(self.execute, self.active)
             elif action == "modify":
                 cue = command["cue"]
-                if not isinstance(cue, str) or not cue.strip() or self.status == "stopping":
+                if not isinstance(cue, str) or not cue.strip() or self.status in ("stopping", "finishing"):
                     raise ValueError("当前无法修改指令")
                 if self.active:
                     self.next_cue = cue.strip()
@@ -89,7 +104,7 @@ class ActionSession:
                 else:
                     self.cue, self.revision = cue.strip(), self.revision + 1
             elif action == "stop":
-                already_stopping = self.status == "stopping"
+                already_stopping = self.status in ("stopping", "finishing")
                 self.cancel_requested = True
                 self.next_cue = None
                 self.cancel.set()
@@ -99,9 +114,11 @@ class ActionSession:
             else:
                 if not self.last or self.last.get("revision") != self.revision or self.last["status"] != "verified":
                     raise ValueError("本轮还没有可支撑完成的执行回执")
-                if self.backend.has_hold():
-                    raise ValueError("仍在上肢持位，须按用户指令处理持位后再结束会话")
-                self.status = "completed"
+                if self.backend.has_upper_control():
+                    self.status = "finishing"
+                    self.start_worker(self.finish)
+                else:
+                    self.status = "completed"
             self.commands[command_id] = command
             return {**self.snapshot(), "accepted_id": command_id}
 
@@ -133,18 +150,35 @@ class ActionSession:
             self.active = {**self.active, "phase": "confirming_stop"}
         stop = self.confirm_stop(active["tool"])
         with self.lock:
-            self.record_action(active, {**receipt, **stop})
-            if not stop["stop_confirmed"]:
-                self.status = "stop_unconfirmed"
-            elif self.cancel_requested:
-                self.status = "cancelled"
-            elif self.next_cue is not None:
+            if stop["stop_confirmed"] and not self.cancel_requested and self.next_cue is not None:
+                self.record_action(active, {**receipt, **stop})
                 self.cue, self.revision = self.next_cue, self.revision + 1
                 self.next_cue = None
                 self.cancel.clear()
                 self.status = "awaiting_decision"
-            else:
-                self.status = "failed"
+                return
+            self.status = "stopping"
+        release = self.release_upper()
+        with self.lock:
+            self.record_action(active, {**receipt, **stop, **release})
+            self.status = ("stop_unconfirmed" if not stop["stop_confirmed"] else
+                           "cancelled" if self.cancel_requested else "failed")
+
+    def release_upper(self):
+        receipt = self.backend.finish_upper_control()
+        return {"upper_release": receipt} if receipt is not None else {}
+
+    def finish(self):
+        release = self.release_upper()
+        with self.lock:
+            if not self.cancel_requested:
+                self.last.update(release)
+                self.status = "completed" if release.get("upper_release", {}).get("released") else "failed"
+                return
+        stop = self.confirm_stop(None)
+        with self.lock:
+            self.last.update(release, **stop)
+            self.status = "cancelled" if stop["stop_confirmed"] else "stop_unconfirmed"
 
     def record_action(self, active, receipt):
         self.last = {**(self.active or active), **receipt, "ended_ns": time.time_ns()}
@@ -159,8 +193,9 @@ class ActionSession:
     def stop_idle(self):
         unverified = self.last and self.last.get("status") == "unverified"
         stop = self.confirm_stop(self.last["tool"] if unverified else None)
+        release = self.release_upper()
         with self.lock:
-            self.last = {**(self.last or {}), **stop}
+            self.last = {**(self.last or {}), **stop, **release}
             self.status = "cancelled" if stop["stop_confirmed"] else "stop_unconfirmed"
 
     def close(self):
@@ -242,12 +277,16 @@ class FactoryBackend:
             return {"tool": tool, "verified": False, "blocked": "先采集并查看本次动作前的环境观察"}
         if tool != "speak":
             self.observed_after_motion = False
-        if tool in UPPER_TOOLS:
-            self.tools.joints()
         return self.tools.dispatch(tool, parameters)
 
     def has_hold(self):
         return bool(self.tools.upper_session_home is not None or self.tools.upper_status().get("holding"))
+
+    def has_upper_control(self):
+        return self.tools.upper_control_active
+
+    def finish_upper_control(self):
+        return self.tools.finish_upper_control()
 
     def confirm_stop(self, tool):
         # A preset is managed by MC after acceptance. A base stillness result cannot certify its stop.
@@ -325,8 +364,11 @@ class SimulatedBackend:
             raise RuntimeError("模拟停稳反馈缺失")
         return {"stopped_ns": time.time_ns(), "stopped_odom_pose": self.pose.copy(), "source": "simulation"}
 
-    def has_hold(self):
+    def has_upper_control(self):
         return False
+
+    def finish_upper_control(self):
+        return None
 
     def close(self):
         pass

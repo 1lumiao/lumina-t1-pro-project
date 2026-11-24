@@ -15,6 +15,7 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 from PIL import Image
+from learning_fixtures import learning_response
 
 from lumina import t1_visual_runtime
 from lumina import t1_camera_health
@@ -29,21 +30,6 @@ from lumina.t1_teaching_evidence import extract_recording
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def scene_reply(request):
-    rows = (request.get('execution_evidence') or {}).get('executed', [])
-    done = len(rows) >= (2 if request['stage_number'] == 1 else 1)
-    def check():
-        return {'status': 'satisfied', 'observation_id': request['observation_id'],
-                'execution_ids': [row['id'] for row in rows], 'evidence': 'Simulated current scene evidence'}
-    return json.dumps({'current_description': 'Simulated current scene', 'matched_reference': None,
-        'entry_met': True, 'exit_met': done, 'completed_route_items': 0,
-        'visible_evidence': ['Simulated landmark and effect'], 'conflicts': [], 'reason': 'Checked simulated scene',
-        'grounding_objects': [{'label': '左侧完整窗户', 'found': True, 'bbox_2d': [100, 100, 800, 900]}],
-        'scene_anchor': {'label': '左侧完整窗户', 'association': 'same'},
-        'checks': {'entry': check(), 'exit': check(), 'route': [],
-                   'criteria': [{'name': key, **check()} for key in ('target', 'success', 'heading', 'next_skill')]}})
 
 
 @pytest.fixture
@@ -105,24 +91,26 @@ def record_fixture(run, *, gap=False):
 def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     run = new_run(workspace / "runs")
     record_fixture(run)
-    session = extract_recording(run, "走到窗边")
+    notes = "先到窗边并停下，再用原厂动作 2015 抬起双臂。"
+    session = extract_recording(run, notes)
     assert session["telemetry"]["joint_sources"] == ["factory_aimrt_iceoryx"]
     assert session["telemetry"]["time_alignment"]["offset_ns"] == 80_000_000
     assert any(row["joint_change"]["largest_joint_changes_rad"] for row in session["telemetry"]["frames"])
 
-    decisions = iter(("move_base", "move_base", "preset_motion"))
+    decisions = iter(("move_base", "move_base", "confirm_step", "preset_motion", "confirm_step"))
 
     def model(stage, prompt, images, output, record):
         request = json.loads(prompt.task)
-        if stage in ('stage-check', 'decision') and request.get('scene_memory', {}).get('images'):
+        if stage == 'decision' and request.get('scene_memory', {}).get('images'):
             for row in request['scene_memory']['images']:
                 assert output / row['file'] in images
                 assert row['file'].startswith('history-')
             assert '只有 current-rgb 是当前画面' in prompt.instructions
-        if stage == 'stage-check':
-            return scene_reply(request)
         if stage == "decision":
             assert "telemetry" not in request  # Summaries may inform checks; raw trajectories are not commands.
+            assert request["user_requirements"] == notes
+            visual = request["evidence_coverage"]["visual"]
+            assert [row["steps"] for row in visual] == ([[1], [2]] if request["step_number"] == 1 else [[2]])
             assert request["current_robot_state"]["form"] == 2
             action = next(decisions)
             assert request['working_memory']['current_step'] == request['step_number']
@@ -139,22 +127,31 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
                                          "distance_m": 3, "reobserve_after_s": .8},
                           "preset_motion": {"motion_id": 2015}}
             return json.dumps({"action": action, "reason": "simulated visual decision",
-                               "stage_purpose": "prepare",  # Stale model label cannot override confirmed runtime stage.
+                               "scene_observation": {"current_description": "左侧完整窗户",
+                                                     "anchor_label": "左侧完整窗户",
+                                                     "association": "same" if request["last_tool_feedback"] else "first_seen"},
                                "parameters": parameters.get(action, {})})
         assert request["telemetry"]["joint_sources"] == ["factory_aimrt_iceoryx"]
         assert request["telemetry"]["frames"][1]["odom"]["heading_change_deg"] == pytest.approx(-11.46)
         assert {path.name.split("-", 1)[1] for path in images} == ({"evidence.png", "evidence-depth.png"}
                                                 | {f"{frame['id']}.png" for frame in session["frames"]})
-        return json.dumps({
+        assert '跨步骤保持' in prompt.instructions
+        reply = learning_response({
             "title": "Window", "goal": "Reach the window and raise both arms", "uncertainties": [],
-            "steps": [{"kind": "navigation", "action": "Approach", "target": "window",
+            "steps": [{"kind": "navigation", "action": "Approach", "target": "左侧完整窗户",
                        "success_condition": "Window is in front at the stopping point",
                        "vln_instruction": "Continue to the window", "evidence": ["F03"],
                        "capability_id": "visual_navigation"},
                       {"kind": "operation", "action": "Raise both arms", "target": "both arms",
                        "success_condition": "Both arms are raised", "vln_instruction": "",
                        "evidence": ["F04"], "capability_id": "preset_motion"}],
-        })
+        }, prompt)
+        learned = json.loads(reply)
+        learned["evidence_coverage"]["visual"].extend([
+            {"status": "used", "note": "F03 到达窗边", "evidence": ["F03"], "steps": [1]},
+            {"status": "operation", "note": "F04 双臂抬起", "evidence": ["F04"], "steps": [2]},
+        ])
+        return json.dumps(learned)
 
     # First learning uses the same observation/request/reply path as execution.
     from lumina.t1_dialogue_model import DialogueModel
@@ -182,6 +179,8 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
         assert set(archive.namelist()) == {"task.json", "frames/F03.png", "frames/F04.png"}
         assert json.loads(archive.read('task.json'))['demonstration_telemetry'] == session['telemetry']['frames']
         assert 'test_shoulder' not in json.dumps(json.loads(archive.read('task.json'))['task'])
+        assert json.loads(archive.read('task.json'))['evidence_coverage'] == draft['evidence_coverage']
+        assert json.loads(archive.read('task.json'))['notes'] == notes
     recall = subprocess.check_output(
         [sys.executable, str(ROOT / "tools" / "t1_agent.py"), "--workdir", str(workspace), "recall", cue],
     )
@@ -215,7 +214,7 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
                 raise RuntimeError("No simulated feedback on this topic")
             return self.state()
 
-        def observe(self, path, *, after_ns=0):
+        def observe(self, path, *, after_ns=0, timeout=10.):
             self.observations = max(self.observations, after_ns, time.time_ns()) + 1
             rgb = np.zeros((60, 80, 3), np.uint8)
             np.savez(path, rgb=rgb, depth_m=np.ones((60, 80), np.float32), capture_ns=self.observations)
@@ -263,9 +262,9 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
         result = t1_visual_runtime.execute_task(
             package, ROOT / "configs" / "t1_agent_rgbd.json", execution, DialogueModel(execution), True, 7,
         )
-    assert result["status"] == "completed_by_stage_confirmation"
+    assert result["status"] == "completed_by_decision_confirmation"
     assert result["decision_source"] == "codex_dialogue" and result["board_model_calls"] == 0
-    assert len(exchanged) > 3
+    assert len(exchanged) == 5
     assert all((execution / "dialogue" / request / "accepted.json").is_file() for request in exchanged)
     assert result["motion_commands_sent"] is True  # Fake adapter only.
     feedback = json.loads((execution / "decision-001" / "motion-feedback.json").read_bytes())
@@ -280,11 +279,9 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
 
     def native_model(stage, prompt, images, output, record):
         request = json.loads(prompt.task)
-        if stage == 'stage-check':
-            return scene_reply(request)
         assert stage in ('decision', 'goal-check')  # No additional DS visibility selection.
         grounded = request['current_image_grounding']
-        assert grounded['visibility_source'] == 'same_frame_stage_check'
+        assert grounded['visibility_source'] == 'ace_direct_current_image'
         assert grounded['capture_ns'] == request['stage_context']['capture_ns']
         assert grounded['objects'][0]['source'] == 'ace'
         assert grounded['objects'][0]['depth_evidence']['optical_z_m']['median'] == 1.
@@ -312,7 +309,7 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     native_model.grounder = GroundingAssistant(native_model, ace_boxes)
 
     class SimNavigation:
-        def __init__(self, robot):
+        def __init__(self, robot, *, resources=None):
             self.robot = robot
 
         def capture_origin(self, capture_ns, **kwargs):
@@ -427,9 +424,12 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     class SimMappedNavigation:
         select_learned_stop = t1_map_navigation.MapNavigation.select_learned_stop
         require_clear_learned_stop = t1_map_navigation.MapNavigation.require_clear_learned_stop
+        verify_stop_clearance = staticmethod(t1_map_navigation.MapNavigation.verify_stop_clearance)
+        wait_for_navigation_data = t1_map_navigation.MapNavigation.wait_for_navigation_data
 
-        def __init__(self,native,identity):self.native=native
-        def prepare(self):return {'map_id':'demo-map','status':'localized'}
+        def __init__(self,native,identity,*,workspace):self.native,self.robot=native,native.robot
+        def prepare(self, **_):return {'map_id':'demo-map','status':'localized'}
+        def localized_pose(self):return self.wait_localized_pose()
         def current_map(self):return 'demo-map'
         def wait_localized_pose(self, *, after_ns=None):
             if after_ns is not None:
@@ -444,11 +444,16 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
             if (goal['x_m'], goal['y_m']) == (1., -1.):
                 # Simulate an obstacle arriving after planning but before the start request.
                 dynamic[:] = obstacle
-        def navigate(self,goal,origin,*,before_dispatch,validate_pose=None):
+        def navigate(self,goal,origin,*,before_dispatch,validate_pose=None,learned_stop=False,on_feedback=None):
             assert origin is None
             if validate_pose:
                 validate_pose(self.wait_localized_pose())
             before_dispatch()
+            if learned_stop:
+                self.require_clear_learned_stop(goal)
+            if on_feedback:
+                on_feedback({'source': 'factory_global_navigation',
+                             'navigation_phase': 'waiting_for_clear_path', 'path_wait': '等待代价图变化'})
             sent.append(goal.copy());self.native.robot.motion_frames+=1
             pose[:]=[goal[k] for k in ('x_m','y_m','yaw_rad')]
             return {'tool':'navigate_to_stop','verified':True,'map_id':'demo-map','waypoint_id':goal['id'],
@@ -471,6 +476,8 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     completed=t1_visual_runtime.execute_task(mapped_package,ROOT/'configs/t1_agent_rgbd.json',mapped_run,
         lambda *args:pytest.fail('Map navigation must use the saved map coordinates'),True,8,native_waypoints=True)
     assert completed['status']=='completed_by_stage_confirmation'
+    first_progress = json.loads((mapped_run/'decision-001/navigation-progress.json').read_bytes())
+    assert first_progress['path_wait'] == '等待代价图变化'
     assert [g['yaw_rad'] for g in sent[:2]]==[0.,-math.pi/2]
     assert .35 < math.dist((sent[-1]['x_m'], sent[-1]['y_m']), (1., -1.)) <= .60
     assert abs(sent[-1]['yaw_rad'] + math.pi/2) <= .25
@@ -484,10 +491,96 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     assert [row['parameters'] for row in receipts] == [
         {key: goal[key] for key in ('x_m', 'y_m', 'yaw_rad')} for goal in sent]
     assert journal['scene_confirmed'][-1]['stop_pose_map'] == journal['executed'][-1]['feedback']['goal_map']
-    assert boundaries[1:] == [row['feedback']['observe_after_ns'] for row in journal['executed']]
-    assert journal['scene_confirmed'][-1]['capture_ns'] > boundaries[-1]
-    assert len(list(mapped_run.glob('decision-*/map-pose.json'))) == 5
+    assert boundaries[1:] == [row['feedback']['observe_after_ns'] for row in journal['executed'][:-1]]
+    assert journal['scene_confirmed'][-1]['capture_ns'] == receipts[-1]['feedback']['stopped_ns']
+    assert len(list(mapped_run.glob('decision-*/map-pose.json'))) == 4
     assert not list(mapped_run.glob('decision-*/*.npz'))
+
+    from lumina.t1_mapped_route import SEMANTIC_ROUTE_VERSION
+    semantic_package = workspace / 'semantic-mapped-task.zip'
+    with ZipFile(mapped_package) as source, ZipFile(semantic_package, 'w') as target_zip:
+        content = json.loads(source.read('task.json'))
+        content['mapped_route']['schema_version'] = SEMANTIC_ROUTE_VERSION
+        content['mapped_route']['stages'][0]['goals'] = [goals[-1]]
+        target_zip.writestr('task.json', json.dumps(content))
+        for name in source.namelist():
+            if name != 'task.json':
+                target_zip.writestr(name, source.read(name))
+    pose[:] = [0., 0., 0.]
+    dynamic[:] = obstacle
+    choices = []
+
+    def pick(standing, stage, anchor, candidates, evidence):
+        assert standing['map_id'] == 'demo-map' and standing['map_pose']['x'] == 0.
+        assert anchor['id'] == goals[-1]['id'] and len(candidates) > 1
+        choices.append(candidates[1])
+        return {'candidate_id': candidates[1]['candidate_id'], 'reason': 'Simulated same-side option'}
+
+    semantic_run = new_run(workspace / 'runs')
+    semantic_result = t1_visual_runtime.execute_task(semantic_package, ROOT / 'configs/t1_agent_rgbd.json',
+        semantic_run, SimpleNamespace(choose_map_stop=pick), True, 4, native_waypoints=True)
+    assert semantic_result['status'] == 'completed_by_stage_confirmation'
+    assert len(choices) == 1 and all(sent[-1][key] == choices[0][key] for key in ('x_m', 'y_m', 'yaw_rad'))
+
+    handoff_package = workspace / 'handoff-and-return.zip'
+    with ZipFile(mapped_package) as source, ZipFile(handoff_package, 'w') as target_zip:
+        content = json.loads(source.read('task.json'))
+        navigate = content['task']['steps'][0]
+        handoff = {**navigate, 'kind': 'interaction', 'action': '接袋', 'target': '袋子',
+                   'success_condition': '松手后袋子仍稳稳留在元仔手上', 'vln_instruction': '', 'route': []}
+        arm = {**handoff, 'kind': 'operation', 'action': '伸臂', 'target': '左臂', 'success_condition': '手臂已伸出'}
+        content['task']['steps'] = [arm, handoff, navigate]
+        content['mapped_route']['stages'] = [{'step': 3, 'goals': [goals[0]]}]
+        target_zip.writestr('task.json', json.dumps(content))
+        for name in source.namelist():
+            if name != 'task.json':
+                target_zip.writestr(name, source.read(name))
+
+    def handoff_decision(stage, prompt, *_):
+        assert stage == 'decision'
+        request = json.loads(prompt.task)
+        assert request['step_number'] == 1 and request['next_saved_route'] == 2
+        return json.dumps({'actions': [{'action': 'confirm_step', 'reason': '现场图确认手臂已伸出'},
+                                       {'action': 'confirm_step', 'reason': '现场图确认松手后袋子承载稳定'},
+                                       {'action': 'follow_saved_route', 'reason': '沿下一段已保存路线返程'}]})
+
+    with monkeypatch.context() as handoff_patch:
+        handoff_patch.setattr(SimRobot, 'observe', observe_rgbd)
+        handoff_patch.setattr(SimNavigation, 'capture_origin', lambda *a, **k: None)
+        handoff_patch.setattr(SimNavigation, 'decision_grid', lambda *a, **k: None)
+        handoff_patch.setattr(t1_camera_health, 'ensure_camera', lambda *a, **k: None)
+        legacy_requests = []
+
+        def legacy_confirm(stage, prompt, *_):
+            assert stage == 'decision'
+            legacy_requests.append(json.loads(prompt.task)['step_number'])
+            return json.dumps({'action': 'confirm_step', 'reason': '现场观测确认当前步骤'})
+
+        def legacy_map(*_):
+            legacy_requests.append('map-navigation')
+            return {'action': 'proceed', 'reason': '批准原路线'}
+
+        legacy_confirm.choose_map_action = legacy_map
+        pose[:] = [0., 0., 0.]
+        dynamic[:] = static
+        legacy_run = new_run(workspace / 'runs')
+        legacy = t1_visual_runtime.execute_task(handoff_package, ROOT / 'configs/t1_agent_rgbd.json',
+            legacy_run, legacy_confirm, True, 3, native_waypoints=True)
+        assert legacy['status'] == 'completed_by_stage_confirmation' and legacy_requests == [1, 2, 'map-navigation']
+        legacy_goal = sent[-1]
+        handoff_decision.choose_map_action = lambda *a: pytest.fail('同一动作块已经批准返程')
+        pose[:] = [0., 0., 0.]
+        dynamic[:] = static
+        sent_before = len(sent)
+        handoff_run = new_run(workspace / 'runs')
+        handoff_result = t1_visual_runtime.execute_task(handoff_package, ROOT / 'configs/t1_agent_rgbd.json',
+            handoff_run, handoff_decision, True, 1, native_waypoints=True)
+        assert handoff_result['status'] == 'completed_by_stage_confirmation', handoff_result
+        assert len(sent) == sent_before + 1 and sent[-1]['anchor_id'] == goals[0]['id']
+        assert all(sent[-1][key] == legacy_goal[key] for key in ('x_m', 'y_m', 'yaw_rad'))
+        handoff_journal = json.loads((handoff_run / 'execution-evidence.json').read_bytes())
+        assert [row['step'] for row in handoff_journal['scene_confirmed'] if row.get('exit_confirmed')] == [1, 2, 3]
+        assert handoff_result['decision_count'] == 1
 
     dynamic.fill(100)
     blocked_run = new_run(workspace/'runs')
@@ -514,6 +607,7 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
         packet = next_step(peer, dialogue_run, 0, None)["request"]
         request = json.loads(packet["task"])
         assert packet["stage"] == "map-navigation"
+        assert request["stage"]["task_context"]["user_requirements"] == notes
         if replies:
             receipt = request["previous_receipt"]
             assert request["current_map_pose"]["map_pose"]["stamp_ns"] > receipt["observe_after_ns"]
@@ -522,7 +616,9 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
         replies.append(request_id)
 
     monkeypatch.setattr(SimRobot, "spin", pump)
-    monkeypatch.setattr(t1_agent, "VisionModel", lambda *a, **k: pytest.fail("Unexpected board inference"))
+    from lumina import board_agent
+
+    monkeypatch.setattr(board_agent, "VisionModel", lambda *a, **k: pytest.fail("Unexpected board inference"))
     monkeypatch.setattr(t1_agent, "select_run_task", lambda *a: (mapped_package, 1))
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *a: None))
     monkeypatch.setattr(sys, "argv", ["t1_agent.py", "--workdir", str(workspace), "run", cue,
@@ -562,6 +658,22 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     semantic_run = new_run(workspace / "runs")
     semantic_peer = LocalRun(semantic_run)
     stages_requested = []
+    stop_times = []
+    navigate = SimMappedNavigation.navigate
+    localized_pose = SimMappedNavigation.wait_localized_pose
+
+    def track_arrival(navigation, *args, **kwargs):
+        receipt = navigate(navigation, *args, **kwargs)
+        stop_times.append(receipt['stopped_ns'])
+        return receipt
+
+    def deny_redundant_read(navigation, *, after_ns=None):
+        if len(stop_times) == 2 and after_ns and after_ns >= stop_times[-1]:
+            raise RuntimeError('后续定位样本缺失，当前到点停稳回执已经齐全')
+        return localized_pose(navigation, after_ns=after_ns)
+
+    monkeypatch.setattr(SimMappedNavigation, 'navigate', track_arrival)
+    monkeypatch.setattr(SimMappedNavigation, 'wait_localized_pose', deny_redundant_read)
     sent.clear()
     checked.clear()
     dynamic.fill(0)
@@ -579,26 +691,30 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
         stages_requested.append(packet['stage'])
         if receipt is None:
             decision = {'action': 'preset_motion', 'reason': '在桌边完成示教动作', 'parameters': {'motion_id': 2015}}
-        else:
+        elif receipt['tool'] == 'preset_motion':
             assert receipt['verified'] and receipt['motion_id'] == 2015
+            decision = {'action': 'speak', 'reason': '提示对方可以交接', 'parameters': {'text': '请交接'}}
+        else:
+            assert receipt['tool'] == 'speak' and receipt['accepted'] and not receipt['verified']
             assert request['stage_context']['capture_ns'] > receipt['observe_after_ns']
             decision = {'action': 'confirm_step', 'reason': '实景及本次回执确认动作完成', 'parameters': {}}
         offer_reply(semantic_peer, request_id, decision)
 
     monkeypatch.setattr(SimRobot, "spin", reply_to_operation)
+    monkeypatch.setattr(FactoryTools, 'speak', lambda self, text: {'accepted': True, 'verified': False})
     monkeypatch.setattr(SimRobot, "observe", observe_rgbd)
     monkeypatch.setattr(t1_camera_health, "ensure_camera", lambda *a, **k: {"status": "ready"})
     monkeypatch.setattr(SimNavigation, "capture_origin", lambda *a, **k: None)
     monkeypatch.setattr(SimNavigation, "decision_grid", lambda *a, **k: None)
     terminal = t1_visual_runtime.execute_task(
         semantic_package, ROOT / "configs" / "t1_agent_rgbd.json", semantic_run, DialogueModel(semantic_run),
-        True, 8, native_waypoints=True, stage_check_enabled=False, goal_check_enabled=False,
+        True, 8, native_waypoints=True, goal_check_enabled=False,
     )
     assert terminal['status'] == 'completed_by_stage_confirmation'
-    assert len(stages_requested) == 2 and not checked
+    assert len(stages_requested) == 3 and not checked
     assert [goal['id'] for goal in sent] == [goals[0]['id'], goals[-1]['id']]
     journal = json.loads((semantic_run / 'execution-evidence.json').read_bytes())
-    assert [row['action'] for row in journal['executed']] == ['navigate_to_stop', 'preset_motion', 'navigate_to_stop']
+    assert [row['action'] for row in journal['executed']] == ['navigate_to_stop', 'preset_motion', 'speak', 'navigate_to_stop']
     confirmed = [row for row in journal['scene_confirmed'] if row['exit_confirmed']]
     assert [row['step'] for row in confirmed] == [1, 2, 3]
     assert confirmed[1]['capture_ns'] < journal['executed'][-1]['started_ns']
@@ -648,16 +764,17 @@ def test_local_grid_routes_around_occupied_cells_and_keeps_exact_position():
     assert max(abs(y) for _, y in points) > .25
 
 
-def test_native_waypoint_replans_after_first_segment_and_passes_final_yaw():
+@pytest.mark.parametrize('stop_after_first_segment', [False, True])
+def test_native_waypoint_replans_after_first_segment_and_passes_final_yaw(stop_after_first_segment):
     navigation = FactoryNavigation.__new__(FactoryNavigation)
     navigation.wait_idle = lambda: None
     navigation.controller = SimpleNamespace(wait_for_server=lambda **_: True)
-    navigation.goal_status = SimpleNamespace(STATUS_SUCCEEDED=4)
+    navigation.goal_status = SimpleNamespace(STATUS_SUCCEEDED=4, STATUS_CANCELED=5)
     navigation.pose_type = lambda: SimpleNamespace(header=SimpleNamespace(), pose=SimpleNamespace(
         position=SimpleNamespace(), orientation=SimpleNamespace(x=0., y=0.)))
     navigation.path_type = SimpleNamespace(Goal=lambda: SimpleNamespace(path=SimpleNamespace(poses=[])))
     stops = iter([12, 15])
-    navigation.robot = SimpleNamespace(wait_until_still=lambda **_: (None, next(stops)))
+    navigation.robot = SimpleNamespace(wait_until_still=lambda **_: (None, next(stops)), cancelled=lambda: False)
     navigation.capture_origin = lambda _: local_origin(2.)
     snapshots = {0: (local_grid(-1.5, 10), local_origin(0.), .21),
                  12: (local_grid(-.3, 14), local_origin(1.2), .21)}
@@ -666,10 +783,17 @@ def test_native_waypoint_replans_after_first_segment_and_passes_final_yaw():
 
     def follow(request):
         requests.append(request)
+        if stop_after_first_segment:
+            navigation.last_follow_detail = dict(cancel_requested=True, cancel_accepted=False, action_status=4)
         return 4
 
     navigation.follow = follow
     feedback = navigation.navigate({"forward_m": 2., "left_m": 0., "yaw_rad": -.7}, 9, local_origin(0.))
+    if stop_after_first_segment:
+        assert feedback["factory_state"] == "stopped_between_segments" and not feedback["verified"]
+        assert feedback["stopped_ns"] == 12 and len(requests) == 1
+        assert feedback["controller_result"]["action_status"] == 4
+        return
     assert feedback["verified"] and feedback["stopped_ns"] == 15
     assert len(requests) == 2 and requests[0].path.poses[-1].pose.position.x < 1.5
     intermediate = requests[0].path.poses[-1].pose
@@ -680,7 +804,8 @@ def test_native_waypoint_replans_after_first_segment_and_passes_final_yaw():
     assert yaw_of(final.orientation) == pytest.approx(-.7)
 
 
-def test_follow_path_cancellation_targets_only_the_owned_goal():
+def test_follow_path_cancellation_targets_only_the_owned_goal(monkeypatch):
+    import sys
     from concurrent.futures import Future
 
     def ready(value):
@@ -690,20 +815,73 @@ def test_follow_path_cancellation_targets_only_the_owned_goal():
 
     navigation = FactoryNavigation.__new__(FactoryNavigation)
     navigation.goal_status = SimpleNamespace(STATUS_CANCELED=5, STATUS_SUCCEEDED=4, STATUS_ABORTED=6)
-    navigation.robot = SimpleNamespace(motion_frames=0, cancelled=lambda: navigation.robot.motion_frames > 0)
+    navigation.robot = SimpleNamespace(motion_frames=0,
+                                       cancelled=lambda: navigation.robot.motion_frames > 0)
     result = Future()
     cancelled = []
 
     def cancel():
         cancelled.append(True)
-        result.set_result(SimpleNamespace(status=5))
+        result.set_result(SimpleNamespace(status=5, result={}))
         return ready(SimpleNamespace(goals_canceling=[1]))
 
     goal = SimpleNamespace(accepted=True, get_result_async=lambda: result, cancel_goal_async=cancel)
     navigation.controller = SimpleNamespace(send_goal_async=lambda _, **kwargs: ready(goal))
-    with pytest.raises(InterruptedError):
-        navigation.follow(object())
+    monkeypatch.setitem(sys.modules, 'rosidl_runtime_py.convert', SimpleNamespace(message_to_ordereddict=dict))
+    assert navigation.follow(object()) == 5
     assert cancelled == [True]
+
+
+@pytest.mark.parametrize(('requested', 'cancel_accepted', 'terminal'), [
+    (False, None, 4), (True, True, 5), (True, False, 4), (True, False, 6), (True, True, 4), (True, None, 4),
+])
+def test_follow_path_waits_for_late_acceptance_and_recovers_transport(monkeypatch, requested, cancel_accepted, terminal):
+    import sys
+    from concurrent.futures import Future
+    from lumina import t1_native_navigation as native
+
+    pending, result, cancellation = Future(), Future(), Future()
+    requests, cancels = [], []
+    ticks = 0
+    elapsed = 0.
+
+    def spin(delay):
+        nonlocal ticks, elapsed
+        ticks += 1
+        elapsed += delay
+        if ticks in (20, 136):
+            raise RuntimeError('temporary executor error')
+        if ticks == 125:
+            pending.set_result(goal)
+        reply_tick = 140 if cancel_accepted is False and terminal == 4 else 260
+        if ticks == reply_tick and cancel_accepted is not None:
+            cancellation.set_result(SimpleNamespace(return_code=0 if cancel_accepted else 1,
+                                                    goals_canceling=[goal] if cancel_accepted else []))
+        if ticks == 260:
+            result.set_result(SimpleNamespace(status=terminal, result={}))
+        assert ticks <= 260
+
+    def cancel():
+        cancels.append(goal)
+        return cancellation
+
+    goal = SimpleNamespace(accepted=True, get_result_async=lambda: result, cancel_goal_async=cancel)
+    navigation = FactoryNavigation.__new__(FactoryNavigation)
+    navigation.goal_status = SimpleNamespace(STATUS_CANCELED=5, STATUS_SUCCEEDED=4, STATUS_ABORTED=6)
+    navigation.robot = SimpleNamespace(motion_frames=0, spin=spin,
+                                       cancelled=lambda: requested and ticks >= 120)
+    navigation.controller = SimpleNamespace(send_goal_async=lambda request, **kw: requests.append(request) or pending)
+    monkeypatch.setattr(native.time, 'monotonic', lambda: elapsed)
+    monkeypatch.setitem(sys.modules, 'rosidl_runtime_py.convert', SimpleNamespace(message_to_ordereddict=dict))
+    request = object()
+    assert navigation.follow(request) == terminal
+    assert requests == [request] and ticks == 260
+    assert cancels == ([goal] if requested else [])
+    detail = navigation.last_follow_detail
+    assert detail['cancel_requested'] is requested and detail['cancel_sent'] is requested
+    assert detail['cancel_accepted'] is cancel_accepted and detail['action_status'] == terminal
+    if cancel_accepted is not None:
+        assert detail['cancel_return_code'] == (0 if cancel_accepted else 1)
 
 
 def test_relearn_extracts_new_evidence_without_modifying_source(workspace):
@@ -732,12 +910,12 @@ def test_mapped_learning_compiles_only_the_destination_with_measured_heading(wor
                      'map_from_odom':{'x_m':10.,'y_m':20.,'yaw_rad':.3}}})
     session=extract_recording(run,'turn right', navigation_mode='mapped')
     refs=[session['frames'][0]['id'],session['frames'][-1]['id']]
-    def model(*args):
-        return json.dumps({'title':'Turn','goal':'Turn toward the corridor','uncertainties':[],
+    def model(stage, prompt, images, output, record):
+        return learning_response({'title':'Turn','goal':'Turn toward the corridor','uncertainties':[],
             'steps':[{'kind':'navigation','action':'Turn right','target':'corridor',
                 'success_condition':'Face corridor','vln_instruction':'Turn right at the corner',
                 'evidence':refs,'capability_id':'visual_navigation',
-                'route':[{'direction':'右转','landmark':'corner','instruction':'Turn right','evidence':refs}]}]})
+                'route':[{'direction':'右转','landmark':'corner','instruction':'Turn right','evidence':refs}]}]}, prompt)
     draft=learn_evidence(session,run,'','test',model_call=model)
     package=run/'task.zip'
     export_memory(package,run,'turn',1,draft)
@@ -782,17 +960,15 @@ def test_selected_map_learning_packs_layout_and_uses_recorded_map_poses(workspac
         assert context['site_map']['layout']['observed_cells'] == 7
         assert run/'teaching-map.png' in images
         assert '连续行走写成一个 navigation 步骤' in prompt.instructions
+        assert 'stage.exit_evidence' not in prompt.instructions
         assert '把明确的路线转弯拆为' not in prompt.instructions
-        return json.dumps({'title': '走到走廊', 'goal': '面对走廊', 'uncertainties': [],
+        return learning_response({'title': '走到走廊', 'goal': '面对走廊', 'uncertainties': [],
             'steps': [{'kind': 'navigation', 'action': '走到走廊', 'target': '走廊',
                 'success_condition': '面向走廊', 'vln_instruction': '停在走廊并面向前方',
                 'evidence': refs, 'arrival_heading': '走廊前方', 'required_passage': True,
-                'stage': {'entry_condition': '从起点出发', 'entry_evidence': refs[:1],
-                          'exit_evidence': refs[-1:], 'execution_instruction': '走到走廊并停稳'},
-                'capability_id': None}]})
+                'capability_id': None}]}, prompt)
 
-    draft = learn_evidence(session, run, '', 'test', model_call=model,
-                           require_heading=True, require_stages=True)
+    draft = learn_evidence(session, run, '', 'test', model_call=model, require_heading=True)
     package = run/'task.zip'
     export_memory(package, run, '到走廊', 1, draft)
     with ZipFile(package) as archive:

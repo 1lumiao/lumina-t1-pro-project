@@ -10,12 +10,15 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+from learning_fixtures import with_learning_coverage
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
 from lumina.teaching_memory import export_memory, save_memory
 from lumina.teaching_recording import Recording
-from lumina.teaching_session import learn_task, new_run, parse_proposal
+from lumina.teaching_session import learn_evidence, learn_task, new_run, parse_proposal
 
 
 def model_plan(evidence="F01"):
@@ -24,6 +27,61 @@ def model_plan(evidence="F01"):
         "success_condition": "arrived", "vln_instruction": "follow the marked route", "evidence": [evidence],
         "capability_id": "navigation",
     }], "uncertainties": []}
+
+
+def test_learned_skill_block_keeps_model_parameters_and_rejects_preapproved_navigation():
+    session = {'notes': '', 'frames': [{'id': 'F01'}], 'teaching_map': {'map': {'map_id': 'demo'}}}
+    plan = model_plan()
+    motion = {'action': 'upper_pose', 'reason': 'F01 中已对齐的准备姿态',
+              'parameters': {'targets': {'left_elbow': {'position_rad': .42}}, 'max_velocity_rad_s': .31}}
+    block = {'trigger': 'verified_map_stop', 'evidence': ['F01'], 'actions': [motion]}
+    plan['steps'].append({**plan['steps'][0], 'kind': 'operation', 'vln_instruction': '', 'action_block': block})
+    result = parse_proposal(json.dumps(plan), session, {})
+    assert result['steps'][1]['action_block'] == block
+    motion['action'] = 'navigate_to_stop'
+    with pytest.raises(ValueError, match='停稳上肢工具'):
+        parse_proposal(json.dumps(plan), session, {})
+
+
+def test_learning_rejects_preparation_claim_without_an_operation_step(tmp_path):
+    session = {"duration_ms": 100, "notes": "接袋前先伸臂", "frames": [{"id": "F01", "offset_ms": 0, "file": "F01.png"}],
+               "telemetry": {"frames": [{"id": "F01", "mc": {"moving": False},
+                   "joint_change": {"largest_joint_changes_rad": [
+                       {"joint": "FR_HIP_PITCH_Joint", "min": 1.51, "max": 2.64, "end_minus_start": 1.13}]}}]}}
+    requests = []
+
+    def model(stage, prompt, images, run, record):
+        request = json.loads(prompt.task)
+        requests.append(request)
+        plan = model_plan()
+        plan["steps"][0].update(kind="interaction", action="等待递袋", vln_instruction="", capability_id=None)
+        joint = {"status": "operation", "note": "伸臂到接袋位置", "evidence": ["F01"], "steps": [1],
+                 "checkpoints": ["F01:FR_HIP_PITCH_Joint"]}
+        plan["evidence_coverage"] = {
+            "visual": [{"status": "used", "note": "机器人到接袋位置", "evidence": ["F01"], "steps": [1]}],
+            "navigation": [{"status": "unavailable", "note": "无地图或里程计数据", "evidence": [], "steps": []}],
+            "joints": [joint],
+            "body_state": [{"status": "used", "note": "确认机身停稳", "evidence": ["F01"], "steps": [1]}],
+            "intent": [{"status": "used", "note": "接袋前先伸臂", "evidence": ["notes"], "steps": [1]}],
+        }
+        if "correction" in request:
+            plan["steps"].insert(0, {**plan["steps"][0], "kind": "operation", "action": "伸臂准备接袋"})
+        return json.dumps(plan, ensure_ascii=False)
+
+    draft = learn_evidence(session, tmp_path, "", "codex_dialogue", model_call=model)
+
+    assert len(requests) == 2
+    assert requests[0]["evidence_requirements"]["stationary_joint_windows"][0]["id"] == "F01:FR_HIP_PITCH_Joint"
+    assert "operation" in requests[1]["correction"]
+    assert [s["kind"] for s in draft["task"]["steps"]] == ["operation", "interaction"]
+    assert draft["evidence_coverage"]["joints"][0]["steps"] == [1]
+
+
+def test_learning_does_not_save_a_proposal_if_evidence_channels_are_still_missing(tmp_path):
+    session = {"duration_ms": 100, "notes": "", "frames": [{"id": "F01", "offset_ms": 0, "file": "F01.png"}]}
+    with pytest.raises(ValueError, match="evidence_coverage"):
+        learn_evidence(session, tmp_path, "", "codex_dialogue", model_call=lambda *_: json.dumps(model_plan()))
+    assert not (tmp_path / "proposal.json").exists()
 
 
 class TeachingSessionTests(unittest.TestCase):
@@ -71,7 +129,8 @@ class TeachingSessionTests(unittest.TestCase):
                 self.assertTrue(packet['attachments'])
                 self.assertTrue(all((folder / row['name']).is_file() for row in packet['attachments']))
                 requests.append(packet)
-                write_packet(folder / 'reply.json', response_payload(request_id, model_plan()))
+                plan = with_learning_coverage(model_plan(), json.loads(packet['task']))
+                write_packet(folder / 'reply.json', response_payload(request_id, plan))
 
             model.idle = answer
             with patch('lumina.t1_dialogue_model.DialogueModel', return_value=model) as factory:

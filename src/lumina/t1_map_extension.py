@@ -127,15 +127,26 @@ def live_keepout_mask(row, layout, *, footprint_m=0.):
     for x, y in occupied:
         cells[y - bottom, x - left] = 100
     if occupied and margin:
-        # Keepout is applied after the factory's normal inflation layer.
-        # Reserve the configured circular footprint in the mask itself.
+        # Keepout runs after inflation. Encode the reserved band separately
+        # from actual occupancy so a swept footprint does not expand it again.
         expanded = cells.copy()
         for dy in range(-margin, margin + 1):
             for dx in range(-margin, margin + 1):
                 if math.hypot(dx, dy) * base.resolution <= footprint_m:
                     expanded |= np.roll(cells, (dy, dx), axis=(0, 1))
-        cells = expanded
+        cells[(expanded == 100) & (cells == 0)] = 99
     return {"geometry": asdict(geometry), "png": base64.b64encode(render_grid(cells)).decode("ascii")}
+
+
+def static_clear_mask(row, layout, cell_types, *, edits=None):
+    """Project explicit empty-space corrections for previously movable cells."""
+    marked = {cell: 100 for cell, value in layout.items() if value == 0 and cell_types.get(cell) == MOVABLE}
+    for cell, value in (edits or {}).items():
+        if value == 0:
+            marked[cell] = 100
+        else:
+            marked.pop(cell, None)
+    return live_keepout_mask(row, marked)
 
 
 def decode_keepout_mask(payload):
@@ -148,9 +159,10 @@ def decode_keepout_mask(payload):
         if image.format != "PNG" or image.mode != "L" or image.size != (geometry.width, geometry.height):
             raise ValueError("禁行图的尺寸或编码与地图不一致")
         pixels = np.array(image)
-    if np.any((pixels != 0) & (pixels != 255)):
-        raise ValueError("禁行图只接受占用和透明背景")
-    return geometry, (pixels[::-1] == 0).astype(np.int8) * 100
+    if np.any((pixels != 0) & (pixels != 3) & (pixels != 255)):
+        raise ValueError("禁行图只接受占用、足迹边距和透明背景")
+    pixels = pixels[::-1]
+    return geometry, np.select((pixels == 0, pixels == 3), (100, 99), default=0).astype(np.int8)
 
 
 def registered_layout(base, observation):
@@ -212,14 +224,18 @@ class GridExtension:
     """Accept only same-frame grids with connected, agreeing observed overlap."""
 
     def __init__(self, geometry, cells, *, confirmations=3, interval_ns=1_000_000_000, overlap=12,
-                 update_layout=False, min_occupied_component=1):
-        if confirmations < 2 or interval_ns < 0 or overlap < 1 or min_occupied_component < 1:
+                 update_layout=False, min_occupied_component=1, keep_new_structures=True, clear_interval_ns=None):
+        clear_interval_ns = interval_ns if clear_interval_ns is None else clear_interval_ns
+        if (confirmations < 2 or not 0 <= clear_interval_ns <= interval_ns
+                or overlap < 1 or min_occupied_component < 1):
             raise ValueError("增量观测参数无效")
         self.geometry = geometry
         self.base = classify(cells, geometry)
         self.confirmations, self.interval_ns, self.overlap = confirmations, interval_ns, overlap
+        self.clear_interval_ns = clear_interval_ns
         self.update_layout = update_layout
         self.min_occupied_component = min_occupied_component
+        self.keep_new_structures = keep_new_structures
         self.start_ns = None
         self.last_stamp = -1
         self.evidence = {}
@@ -295,14 +311,15 @@ class GridExtension:
             if original(point) == 0:
                 return True
             kind = self.cell_types.get(point)
-            return kind != STRUCTURE and (original(point) != 100 or kind == MOVABLE)
+            return ((kind != STRUCTURE or not self.keep_new_structures)
+                    and (original(point) != 100 or kind == MOVABLE))
 
         common = {point for point, value in obs.items() if prior(point) >= 0 and prior(point) == value}
         shared_floor = {point for point in common if open_floor(point)}
         if extend_from is not None:
             # The immediately preceding connected scan can bridge the rolling
             # window while its new floor is still awaiting confirmation.
-            shared_floor.update(point for point, (value, _) in self.evidence.items()
+            shared_floor.update(point for point, (value, _, _) in self.evidence.items()
                                 if value == 0 and prior(point) == -1 and open_floor(point))
         if self.update_layout:
             # A registered, visible revisit can legitimately change much of a
@@ -316,7 +333,7 @@ class GridExtension:
             self.evidence.clear()
             self.type_evidence.clear()
             return "overlap_rejected"
-        if self.start_ns is not None and stamp_ns-self.start_ns < self.interval_ns:
+        if self.start_ns is not None and stamp_ns-self.start_ns < self.clear_interval_ns:
             return "waiting_for_independent_observation"
         self.start_ns = stamp_ns
 
@@ -358,17 +375,20 @@ class GridExtension:
                 kind = int(kinds[y-oy, x-ox])
                 recorded = self.cell_types.get(point)
                 if kind in (MOVABLE, STRUCTURE) and recorded not in (kind, STRUCTURE):
-                    old_kind, hits = self.type_evidence.get(point, (None, 0))
-                    count = hits+1 if old_kind == kind else 1
-                    if count >= self.confirmations:
-                        self.cell_types[point] = recorded = kind
+                    old_kind, hits, last_hit_ns = self.type_evidence.get(point, (None, 0, 0))
+                    if old_kind == kind and stamp_ns-last_hit_ns < self.interval_ns:
+                        type_evidence[point] = (old_kind, hits, last_hit_ns)
                     else:
-                        type_evidence[point] = kind, count
+                        count = hits+1 if old_kind == kind else 1
+                        if count >= self.confirmations:
+                            self.cell_types[point] = recorded = kind
+                        else:
+                            type_evidence[point] = kind, count, stamp_ns
                 # Repeated free measurements can retract additions over known
                 # factory floor, including an earlier mistaken structure label.
                 # Factory walls and structure in newly mapped space still block
                 # clearing unless the factory cell was identified as movable.
-                if value == 0 and ((recorded == STRUCTURE and original(point) != 0)
+                if value == 0 and ((self.keep_new_structures and recorded == STRUCTURE and original(point) != 0)
                                    or (original(point) == 100 and recorded != MOVABLE)):
                     continue
             if before == value:
@@ -376,14 +396,19 @@ class GridExtension:
                 if not self.update_layout and point in self.confirmed and self.confirmed[point] != value:
                     self.confirmed.pop(point)
                 continue
-            last_value, count = self.evidence.get(point, (None, 0))
+            last_value, count, last_count_ns = self.evidence.get(point, (None, 0, 0))
+            clearing = value == 0 and self.confirmed.get(point) == 100
+            interval = self.clear_interval_ns if clearing else self.interval_ns
+            if last_value == value and stamp_ns-last_count_ns < interval:
+                evidence[point] = (last_value, count, last_count_ns)
+                continue
             if last_value != value:
                 if not self.update_layout:
                     self.confirmed.pop(point, None)
                 self.layout_review.pop(point, None)
                 count = 0
             count += 1
-            evidence[point] = (value, count)
+            evidence[point] = (value, count, stamp_ns)
             if count >= self.confirmations:
                 if self.update_layout and value == original(point):
                     self.confirmed.pop(point, None)

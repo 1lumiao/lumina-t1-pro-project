@@ -17,14 +17,22 @@ BMS = "/aima/hal/bms/state"
 TTS_STATUS = "/interaction/tts_status"
 LIMITS = {f"{side}_{axis}_Joint": limits for side in ("FL", "FR") for axis, limits in (
     ("HIP_ROLL", (-.4712, .4712)), ("HIP_PITCH", (-1.2217, 4.3633)), ("KNEE", (-2.618, 2.618)))}
+# Physical sides on this T1 are measured from the robot's own perspective.
+UPPER_JOINT_ALIASES = {
+    f"{side}_{part}": f"{prefix}_{axis}_Joint"
+    for side, prefix in (("right", "FL"), ("left", "FR"))
+    for part, axis in (("shoulder_roll", "HIP_ROLL"), ("shoulder_pitch", "HIP_PITCH"), ("elbow", "KNEE"))
+}
+UPPER_JOINT_NAMES = {**UPPER_JOINT_ALIASES, **{name: name for name in LIMITS}}
 SDK_MAX_JOINT_TORQUE_NM = 60.0
+UPPER_START_SETTLE_S = 10.0
 PRESET = {2015: "原厂双手抬起并保持", 100: "恢复本次双手抬起前的姿态"}
 MODES = {
     "quadruped": (1, "BIPED_TO_QUADRUPED"),
     "biped": (2, "QUADRUPED_TO_BIPED"),
 }
 TOOLS = {
-    "wait": {"parameters": {"reobserve_after_s": "由模型决定的等待时长，省略则结束本次运行并保持等待"},
+    "wait": {"parameters": {"reobserve_after_s": "再次观察前等待的秒数。省略时，已有上肢持位则继续观察，否则结束本次运行。"},
              "optional": ["reobserve_after_s"], "purpose": "原地等待，按需要再次观察"},
     "navigate_to_stop": {"parameters": {
         "candidate_id": "可选：本次 navigation_options 的候选点编号；选编号时省略 forward_m/left_m，仍需给 yaw_rad",
@@ -55,16 +63,19 @@ TOOLS = {
     "preset_motion": {"endpoint": "SetMcPresetMotion", "parameters": {"motion_id": PRESET},
                       "purpose": "执行有实测反馈的原厂上肢预置动作"},
     "upper_joint": {"endpoint": UPPER, "parameters": {
-        "joint": list(LIMITS), "delta_rad": "相对实时角度的非零目标增量，实际目标须在原厂限位内",
+        "joint": list(UPPER_JOINT_NAMES), "delta_rad": "相对实时角度的非零目标增量，实际目标须在原厂限位内",
         "max_velocity_rad_s": "模型给定的正速度上限",
         "finish": "hold 或 return；默认 hold，持续保持到下一次上肢指令或 upper_release",
-    }, "optional": ["finish"], "purpose": "原厂单关节动作，模型选择保持或回撤。FL/FR 为正式电机名，不能据此猜测物理左右"},
+    }, "optional": ["finish"], "physical_joint_aliases": UPPER_JOINT_ALIASES,
+        "purpose": "原厂单关节动作，模型选择保持或回撤。用户指定左右臂时用物理侧别名，以机器人自身为准"},
     "upper_pose": {"endpoint": UPPER, "parameters": {
-        "targets": {"joint_names": list(LIMITS),
+        "targets": {"joint_names": list(UPPER_JOINT_NAMES),
                     "fields": "每个关节提供 position_rad 或 delta_rad 二选一，可附 effort_nm。允许仅给 effort_nm；未提供的字段沿用当前持位目标，没有持位时用实测角度和零前馈"},
-        "max_velocity_rad_s": "模型给定的正速度上限", "hold_s": "到位后本动作内核验持位的秒数；不是跨决策持位的截止时间",
+        "max_velocity_rad_s": "模型给定的正速度上限",
+        "hold_s": "选填。任务要求到位后核验一段明确时长时才给秒数；默认 0，不额外等待",
         "finish": "hold 或 return；默认 hold，在观察、推理和 move_base 期间持续保持，不自动收臂；return 平滑回到本次上肢会话起姿",
-    }, "optional": ["finish"], "purpose": "联动六个原厂上肢关节，模型选择姿态、前馈力矩和保持/回撤；持位下可经原厂WBC移动"},
+    }, "optional": ["finish", "hold_s"], "physical_joint_aliases": UPPER_JOINT_ALIASES,
+        "purpose": "联动六个原厂上肢关节。用户指定左右臂时用物理侧别名，以机器人自身为准。模型选择姿态、前馈力矩和保持或回撤"},
     "upper_release": {"parameters": {"max_velocity_rad_s": "模型给定的正回撤速度上限"},
         "purpose": "先确认底盘停稳，平滑回到本次上肢会话起姿并卸掉前馈力矩，再交还WBC"},
     "transform": {"endpoint": "SetMcAction", "parameters": {"form": list(MODES)},
@@ -129,23 +140,29 @@ def validate_parameters(action, parameters):
             raise ValueError("语音播报须给出文本")
     if action == "upper_joint":
         delta, speed = parameters["delta_rad"], parameters["max_velocity_rad_s"]
-        if (not isinstance(parameters["joint"], str) or parameters["joint"] not in LIMITS
+        if (not isinstance(parameters["joint"], str) or parameters["joint"] not in UPPER_JOINT_NAMES
                 or not finite_number(delta) or delta == 0 or not finite_number(speed) or speed <= 0):
-            raise ValueError("上肢工具须给出原厂关节名、有效增量和正速度")
+            raise ValueError("上肢工具须给出物理侧别名或原厂关节名、有效增量和正速度")
     if action in ('upper_joint', 'upper_pose') and parameters.get('finish', 'hold') not in ('hold', 'return'):
         raise ValueError('上肢结束方式须为 hold 或 return')
     if action == 'upper_release' and (not finite_number(parameters['max_velocity_rad_s']) or parameters['max_velocity_rad_s'] <= 0):
         raise ValueError('回撤速度须为正数')
     if action == "upper_pose":
         targets = parameters["targets"]
-        if (not isinstance(targets, dict) or not targets or not targets.keys() <= LIMITS.keys()
+        hold_s = parameters.get('hold_s', 0.)
+        if (not isinstance(targets, dict) or not targets or not targets.keys() <= UPPER_JOINT_NAMES.keys()
                 or not finite_number(parameters["max_velocity_rad_s"]) or parameters["max_velocity_rad_s"] <= 0
-                or not finite_number(parameters["hold_s"]) or parameters["hold_s"] < 0):
+                or not finite_number(hold_s) or hold_s < 0):
             raise ValueError("上肢关节、持位时间或速度参数无效")
+        resolved = set()
         for name, values in targets.items():
+            joint = UPPER_JOINT_NAMES[name]
+            if joint in resolved:
+                raise ValueError(f"上肢目标重复指定同一原厂关节：{joint}")
+            resolved.add(joint)
             if not isinstance(values, dict) or not values or not values.keys() <= {"position_rad", "delta_rad", "effort_nm"}:
                 raise ValueError(f"上肢目标字段无效：{name}")
-            if ("position_rad" in values and ("delta_rad" in values or not bounded(values["position_rad"], *LIMITS[name]))
+            if ("position_rad" in values and ("delta_rad" in values or not bounded(values["position_rad"], *LIMITS[joint]))
                     or "delta_rad" in values and not finite_number(values["delta_rad"])
                     or not bounded(values.get("effort_nm", 0), -SDK_MAX_JOINT_TORQUE_NM, SDK_MAX_JOINT_TORQUE_NM)):
                 raise ValueError(f"上肢角度或前馈力矩超出允许范围：{name}")
@@ -161,10 +178,13 @@ class FactoryTools:
         self.joint_frames = {}
         self.joint_feedback = None
         self.arm_publisher = None
+        self.arm_command_kinds = None
         self.arm_sequence = 0
         self.upper_hold = None
         self.upper_session_home = None
         self.upper_entered_from_wbc = False
+        self.upper_control_active = False
+        self.upper_release_sent = False
         self._cancelled = robot.cancelled
 
     def close(self):
@@ -178,6 +198,35 @@ class FactoryTools:
             return {'holding': False, 'fault': None}
         return self.upper_hold.audit() if audit else self.upper_hold.snapshot()
 
+    def finish_upper_control(self):
+        if not self.upper_control_active:
+            return None
+        # Stop custom frames before handing control to MC, even after cancellation.
+        if self.upper_hold:
+            self.upper_hold.pause()
+        try:
+            state = self.state(wait=False)
+            mode = state.action_info.action_desc
+            if mode == CUSTOM_UPPER:
+                if state.form_state.current_form != 2:
+                    raise RuntimeError('原厂上肢交还要求双足模式')
+                if not self.upper_release_sent:
+                    self.battery()
+                self._handoff_upper_to_wbc(confirm_cancel=True)
+                mode = WBC
+        except (RuntimeError, OSError) as error:
+            return {'released': False, 'error': str(error)}
+        self.upper_control_active = self.upper_entered_from_wbc = self.upper_release_sent = False
+        self.upper_session_home = None
+        return {'released': True, 'mode': mode}
+
+    def _handoff_upper_to_wbc(self, *, confirm_cancel=False):
+        if not self.upper_release_sent:
+            self.upper_release_sent = True
+            self.set_action(ACTION_IDS[WBC])
+        self.await_mode(WBC, 2, confirm_cancel=confirm_cancel)
+        self.upper_control_active = self.upper_entered_from_wbc = self.upper_release_sent = False
+
     def _enable_upper_hold(self):
         if self.upper_hold is None:
             from .t1_upper_hold import UpperHold
@@ -185,29 +234,33 @@ class FactoryTools:
             self.upper_hold = UpperHold(self._publish_hold, self._check_hold, self._cancelled)
             self.robot.cancelled = lambda: (self._cancelled() or self.upper_hold.error is not None
                                            or getattr(self.robot, 'feedback_error', None) is not None)
-        self.upper_hold.require_healthy()
 
     def _check_hold(self):
-        state = self.robot.fresh('/aima/mc/common/state', .35)
-        if (state.action_info.action_desc != CUSTOM_UPPER or state.action_info.status.value != 100
-                or state.form_state.current_form != 2 or state.is_fallen):
+        # Every frame repeats an established target. A missing sample is not a new fault.
+        state, _ = self.robot.latest.get('/aima/mc/common/state', (None, 0))
+        if state is not None and (state.action_info.action_desc != CUSTOM_UPPER
+                                  or state.action_info.status.value != 100
+                                  or state.form_state.current_form != 2 or state.is_fallen):
             raise RuntimeError('原厂模式变化或倒地，清除持位目标')
         if getattr(self.robot, 'feedback_error', None):
             raise RuntimeError(self.robot.feedback_error)
-        self.battery()
-        self.joints(full=True, wait=False)
+        battery, _ = self.robot.latest.get(BMS, (None, 0))
+        if battery is not None:
+            self._check_battery(battery)
 
     def _publish_hold(self, positions, efforts):
-        from rosidl_runtime_py.utilities import get_message
-        message = get_message('aimdk_msgs/msg/McCustomJointCommand')()
-        joint_kind = get_message('aimdk_msgs/msg/JointCommand')
+        self._publish_upper((name, positions[name], 0., efforts[name]) for name in LIMITS)
+
+    def _publish_upper(self, commands):
+        command_kind, joint_kind = self.arm_command_kinds
+        message = command_kind()
         message.header.stamp = self.robot.node.get_clock().now().to_msg()
         message.header.sequence = self.arm_sequence
         self.arm_sequence += 1
-        for name in LIMITS:
+        for name, position, velocity, effort in commands:
             item = joint_kind()
-            item.name, item.position, item.velocity = name, float(positions[name]), 0.0
-            item.effort, item.stiffness, item.damping = float(efforts[name]), 20.0, 3.0
+            item.name, item.position, item.velocity = name, float(position), float(velocity)
+            item.effort, item.stiffness, item.damping = float(effort), 20.0, 3.0
             message.joints.append(item)
         self.arm_publisher.publish(message)
         self.robot.motion_frames += 1
@@ -220,21 +273,49 @@ class FactoryTools:
             raise InterruptedError("运行已取消")
         if action in ("move_base", "body_level"):
             return {"tool": action, **getattr(self.robot, action)(**parameters)}
+        if action == "upper_joint":
+            parameters = {**parameters, "joint": UPPER_JOINT_NAMES[parameters["joint"]]}
+        elif action == "upper_pose":
+            parameters = {**parameters, "targets": {
+                UPPER_JOINT_NAMES[name]: target for name, target in parameters["targets"].items()}}
         return {"tool": action, **getattr(self, action)(**parameters)}
 
-    def state(self, mode=None, form=None):
+    def state(self, mode=None, form=None, *, wait=True, settle_until=None):
         from .t1_visual_runtime import STATE
 
-        self.robot.spin(.04)
-        state = self.robot.fresh(STATE, .35)
-        if (state.is_fallen or state.is_moving or state.action_info.status.value != 100
-                or (mode and state.action_info.action_desc != mode)
-                or (form and state.form_state.current_form != form)):
-            raise RuntimeError("当前运控状态不满足工具要求")
-        return state
+        if wait:
+            self.robot.spin(.04)
+        modes = (mode,) if isinstance(mode, str) else mode
+        while True:
+            remaining = settle_until - time.monotonic() if settle_until is not None else 0.
+            try:
+                state = self.robot.fresh(STATE, .35)
+            except RuntimeError:
+                if remaining <= 0:
+                    raise
+            else:
+                action = state.action_info
+                current_form = state.form_state.current_form
+                incompatible = (state.is_fallen or (modes and action.action_desc not in modes)
+                                or (form and current_form != form))
+                if not incompatible and not state.is_moving and action.status.value == 100:
+                    return state
+                if incompatible or remaining <= 0:
+                    error = RuntimeError(f"当前运控状态不满足工具要求（模式 {action.action_desc}，"
+                                         f"状态码 {action.status.value}，形态 {current_form}，"
+                                         f"运动 {state.is_moving}，倒地 {state.is_fallen}）")
+                    error.detail = {"mode": action.action_desc, "action_status": action.status.value,
+                                    "form": current_form, "moving": state.is_moving, "fallen": state.is_fallen}
+                    raise error
+            if self.robot.cancelled():
+                raise InterruptedError("运行已取消")
+            self.robot.spin(min(.02, remaining))
 
     def battery(self):
-        bms = self.robot.fresh(BMS, 2)
+        self._check_battery(self.robot.fresh(BMS, 2))
+
+    @staticmethod
+    def _check_battery(bms):
         if bms.current > 0 or bms.status & ((1 << 25) | 1):
             raise RuntimeError("充电状态禁止当前运动动作")
 
@@ -319,10 +400,10 @@ class FactoryTools:
                     self.joint_feedback = observed
         raise RuntimeError("未取得有效的原厂关节反馈：" + "；".join(errors))
 
-    def prepare_motion(self, mode, form, directions=(1, 2, 4, 8, 16)):
+    def prepare_motion(self, mode, form):
         self.state(mode, form)
         self.battery()
-        self.robot.check_obstacles(directions, form)
+        self.robot.check_obstacles((1, 2, 4, 8, 16), form)
         if self.robot.cancelled():
             raise InterruptedError("运行已取消")
         self.state(mode, form)
@@ -335,20 +416,24 @@ class FactoryTools:
             raise RuntimeError(f"原厂拒绝运动模式请求：{answer.state.value}")
         self.robot.motion_frames += 1
 
-    def await_mode(self, expected, form):
+    def await_mode(self, expected, form, *, confirm_cancel=False):
         from .t1_visual_runtime import STATE
 
         until = time.monotonic() + 15
         while time.monotonic() < until:
-            if self.robot.cancelled():
+            if self.robot.cancelled() and not confirm_cancel:
                 raise InterruptedError("运行已取消")
+            try:
+                state = self.robot.fresh(STATE)
+            except RuntimeError:
+                pass
+            else:
+                if state.is_fallen:
+                    raise RuntimeError("原厂报告倒地，停止推进任务")
+                if (state.form_state.current_form == form and state.action_info.action_desc == expected
+                        and state.action_info.status.value == 100 and not state.is_moving):
+                    return
             self.robot.spin(.10)
-            state = self.robot.fresh(STATE)
-            if state.is_fallen:
-                raise RuntimeError("原厂报告倒地，停止推进任务")
-            if (state.form_state.current_form == form and state.action_info.action_desc == expected
-                    and state.action_info.status.value == 100 and not state.is_moving):
-                return
         raise RuntimeError(f"未收到原厂模式完成反馈：{expected}")
 
     def set_motion_mode(self, mode, motion=None):
@@ -360,8 +445,11 @@ class FactoryTools:
         installed = robot.message("aimdk_msgs/msg/McAction")
         if getattr(installed, mode, None) != action_id:
             raise RuntimeError(f"当前固件没有与 SDK 一致的模式编号：{mode}")
-        robot.spin(.08)
-        state = robot.fresh(STATE, .35)
+        try:
+            state = robot.fresh(STATE, .35)
+        except RuntimeError:
+            robot.spin(.08)
+            state = robot.fresh(STATE, .35)
         form = state.form_state.current_form
         source = state.action_info.action_desc
         if mode not in TRANSFORM and mode not in RECOVERY and mode not in GESTURES and motion is None:
@@ -381,12 +469,17 @@ class FactoryTools:
         if motion and (form != (2 if mode == "BIPED_MIMIC" else 1) or source != (WBC if form == 2 else QUAD)):
             raise RuntimeError("当前形态或基础运控模式不支持该原厂全身动作")
         self.battery()
+        if source == CUSTOM_UPPER and mode == WBC and motion is None:
+            if state.action_info.status.value != 100 or robot.cancelled():
+                raise RuntimeError("当前运控状态不满足上肢交还要求")
+            if self.upper_hold:
+                self.upper_hold.pause()
+            self._handoff_upper_to_wbc()
+            self.upper_session_home = None
+            return {"verified": True, "mode": WBC, "requested_mode": WBC, "form": form, "motion": None}
         robot.check_obstacles((1, 2, 4, 8, 16), form, distance=1.5 if mode in SPECIAL else .75)
-        request = robot.call("GetMcAction")
-        answer = robot.call("GetMcAction", request)
-        if (answer.header.code != 0 or answer.info.action_desc != source or answer.info.status.value != 100
-                or not answer.info.switch_ready or robot.cancelled()):
-            raise RuntimeError("原厂未确认可以从当前模式切换")
+        if robot.cancelled():
+            raise InterruptedError("运行已取消")
         state = robot.fresh(STATE, .35)
         if (state.action_info.action_desc != source or state.action_info.status.value != 100
                 or state.is_moving or state.is_fallen != (mode in RECOVERY)):
@@ -404,6 +497,8 @@ class FactoryTools:
                 self.upper_hold.pause()
                 self.upper_session_home = None
                 self.upper_entered_from_wbc = False
+            if mode == CUSTOM_UPPER:
+                self.upper_control_active = True
             self.set_action(action_id)
 
         # Transform and recovery land in a different mode; gestures must first
@@ -426,6 +521,8 @@ class FactoryTools:
             if arrived and state.form_state.current_form == goal_form and not state.is_moving and not state.is_fallen and info.status.value == 100:
                 stable_since = stable_since or time.monotonic()
                 if time.monotonic() - stable_since >= .25:
+                    if info.action_desc != CUSTOM_UPPER:
+                        self.upper_control_active = self.upper_release_sent = False
                     return {"verified": True, "mode": info.action_desc, "requested_mode": mode,
                             "form": goal_form, "motion": motion}
             else:
@@ -532,62 +629,55 @@ class FactoryTools:
             raise RuntimeError('本次没有已记录的上肢会话起姿')
         targets = {name: {'position_rad': value, 'effort_nm': 0.0} for name, value in self.upper_session_home.items()}
         result = self.upper_pose(targets, max_velocity_rad_s, 0, finish='return')
-        if self.state().action_info.action_desc == CUSTOM_UPPER:
-            self.set_action(ACTION_IDS[WBC])
-            self.await_mode(WBC, 2)
+        release = self.finish_upper_control()
+        if release and not release['released']:
+            raise RuntimeError(release['error'])
         return {**result, 'released': True}
 
-    def upper_pose(self, targets, max_velocity_rad_s, hold_s, finish='hold'):
+    def upper_pose(self, targets, max_velocity_rad_s, hold_s=0., finish='hold'):
         from rclpy.qos import qos_profile_sensor_data
         from rosidl_runtime_py.utilities import get_message
 
         robot = self.robot
-        entered_here = self.state().action_info.action_desc == WBC
+        settle_until = time.monotonic() + UPPER_START_SETTLE_S
+        mode = self.state((WBC, CUSTOM_UPPER), 2, wait=False, settle_until=settle_until).action_info.action_desc
+        self.battery()
+        entered_here = mode == WBC
         if entered_here:
-            self.prepare_motion(WBC, 2, ())
             self.joints()
+            if robot.cancelled():
+                raise InterruptedError("运行已取消")
+            self.state(WBC, 2, wait=False, settle_until=settle_until)
+            self.upper_control_active = True
             self.set_action(ACTION_IDS[CUSTOM_UPPER])
             self.await_mode(CUSTOM_UPPER, 2)
         self.upper_entered_from_wbc |= entered_here
-        baseline_frames, returned = robot.motion_frames, False
-        kind, joint_kind = get_message("aimdk_msgs/msg/McCustomJointCommand"), get_message("aimdk_msgs/msg/JointCommand")
+        baseline_frames = robot.motion_frames
+        returned = return_finished = False
 
         def phase(initial, goal, from_effort, to_effort, settle, duration=None):
             if duration is None:
                 duration = max(.01, 1.5 * max(abs(goal[n] - initial[n]) for n in LIMITS) / max_velocity_rad_s)
-            began, previous, good_since = time.monotonic(), None, None
-            actual = None
+            began, good_since = time.monotonic(), None
             while True:
                 tick = time.monotonic()
-                if robot.cancelled():
-                    raise InterruptedError("已停止发出上肢指令")
-                if previous is not None and tick - previous > .10:
-                    raise RuntimeError("上肢发帧延迟超限")
                 state = robot.fresh("/aima/mc/common/state", .35)
                 if (state.action_info.action_desc != CUSTOM_UPPER or state.action_info.status.value != 100
                         or state.is_fallen or state.is_moving):
                     raise RuntimeError("上肢控制模式发生变化")
                 self.battery()
                 actual = self.joints(full=True, wait=False)
-                if robot.cancelled() or time.monotonic() - tick > .10:
-                    raise RuntimeError("上肢反馈中断或动作已取消")
                 x = min(1.0, (tick - began) / duration) if duration else 1.0
                 smooth = x * x * (3 - 2 * x)
-                message = kind()
-                message.header.stamp = robot.node.get_clock().now().to_msg()
-                message.header.sequence = self.arm_sequence
-                self.arm_sequence += 1
-                for name in LIMITS:
-                    item = joint_kind()
-                    item.name = name
-                    item.position = initial[name] + (goal[name] - initial[name]) * smooth
-                    item.velocity = (goal[name] - initial[name]) * (6 * x * (1 - x)) / duration if duration else 0.0
-                    item.effort = from_effort[name] + (to_effort[name] - from_effort[name]) * smooth
-                    item.stiffness, item.damping = 20.0, 3.0
-                    message.joints.append(item)
-                self.arm_publisher.publish(message)
-                robot.motion_frames += 1
-                previous = tick
+                velocity_scale = 6 * x * (1 - x) / duration if duration else 0.
+                if robot.cancelled():
+                    raise InterruptedError("已停止发出上肢指令")
+                self.upper_control_active = True
+                self._publish_upper(
+                    (name, initial[name] + (goal[name] - initial[name]) * smooth,
+                     (goal[name] - initial[name]) * velocity_scale,
+                     from_effort[name] + (to_effort[name] - from_effort[name]) * smooth)
+                    for name in LIMITS)
                 tracked = all(abs(actual[name]["position"] - goal[name]) <= tolerance[name] for name in LIMITS)
                 if x == 1 and tracked:
                     good_since = good_since or tick
@@ -600,10 +690,6 @@ class FactoryTools:
                 robot.spin(max(0.0, .01 - (time.monotonic() - tick)))
 
         try:
-            self.prepare_motion(CUSTOM_UPPER, 2, ())
-            info = robot.call("GetMcAction", robot.call("GetMcAction"))
-            if info.header.code != 0 or info.info.action_desc != CUSTOM_UPPER or info.info.status.value != 100:
-                raise RuntimeError("原厂未确认进入自定义上肢模式")
             start = self.joints()
             if self.upper_session_home is None:
                 self.upper_session_home = dict(start)
@@ -620,10 +706,17 @@ class FactoryTools:
             tolerance = {name: min(.05, abs(target[name] - start[name]) / 2)
                          if target[name] != start[name] else .05 for name in LIMITS}
             if self.arm_publisher is None:
+                kind = get_message("aimdk_msgs/msg/McCustomJointCommand")
+                self.arm_command_kinds = (kind, get_message("aimdk_msgs/msg/JointCommand"))
                 self.arm_publisher = robot.node.create_publisher(kind, UPPER, qos_profile_sensor_data)
-            robot.spin(.20)
-            if not self.arm_publisher.get_subscription_count():
-                raise RuntimeError("当前固件未发现原厂上肢控制订阅")
+            discovery_until = time.monotonic() + .20
+            while not self.arm_publisher.get_subscription_count():
+                if robot.cancelled():
+                    raise InterruptedError("运行已取消")
+                remaining = discovery_until - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("当前固件未发现原厂上肢控制订阅")
+                robot.spin(min(.02, remaining))
             if finish == 'hold':
                 self._enable_upper_hold()
             if self.upper_hold:
@@ -634,22 +727,24 @@ class FactoryTools:
             if arrived and hold_s:
                 held, observed = phase(target, target, effort, effort, hold_s, duration=0)
             actual = {name: row["position"] for name, row in observed.items()}
-            if not arrived or not held:
-                raise RuntimeError("上肢目标或持位未获得实测确认")
             if finish == 'return':
-                returned, _ = phase(actual, self.upper_session_home, effort, zeros, .20)
-                if not returned:
-                    raise RuntimeError('上肢回撤未获得实测确认')
-                self.upper_session_home = None
+                if target == self.upper_session_home and effort == zeros:
+                    returned = held
+                else:
+                    returned, _ = phase(actual, self.upper_session_home, effort, zeros, .20)
+                return_finished = True
+                if returned:
+                    self.upper_session_home = None
             else:
                 self.upper_hold.set_target(target, effort)
-            return {"verified": True, "target_positions_rad": target, "hold_s": hold_s, "returned": returned,
+            return {"verified": arrived and held and (finish == 'hold' or returned),
+                    "target_reached": arrived, "hold_verified": held,
+                    "target_positions_rad": target, "hold_s": hold_s, "returned": returned,
                     'finish': finish, 'holding': finish == 'hold',
                     "observed_positions_rad": actual, "feedforward_effort_nm": effort,
                     "observed_effort_nm": {name: row["effort"] for name, row in observed.items()},
-                    "feedback": "已核验角度与持位；是否回撤由 finish 决定。力矩为前馈输入，观测值为关节反馈。"}
+                    "feedback": "目标角度与实测角度见回执。holding 表示继续发送持位目标。"}
         finally:
-            if self.upper_entered_from_wbc and not robot.cancelled() and (returned or robot.motion_frames == baseline_frames):
-                self.set_action(ACTION_IDS[WBC])
-                self.await_mode(WBC, 2)
-                self.upper_entered_from_wbc = False
+            if self.upper_entered_from_wbc and not robot.cancelled() and (return_finished or robot.motion_frames == baseline_frames):
+                self._handoff_upper_to_wbc()
+                self.upper_session_home = None
