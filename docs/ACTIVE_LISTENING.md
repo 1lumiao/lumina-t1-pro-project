@@ -14,6 +14,8 @@ Windows 入口 `tools/run_active_listening_live.ps1` 已用作者双人同期素
 
 [元仔多人语音指令规则评审稿](ACTIVE_LISTENING_RULES_DRAFT.md) 列出重叠发令、先后不清、改口、任务冲突、执行中插话和设备异常时拟采取的行为。
 
+[主动倾听开发交接](ACTIVE_LISTENING_HANDOFF.md) 汇总接手顺序、环境、GitHub 基线与实测证据。
+
 ## Windows 现场监听
 
 在项目根目录运行 `.\tools\run_active_listening_live.ps1`，窗口打开后点「开始」。等画面出现后，让两人在原位持续同框。右边讲话时，左边同时说「元仔，取外卖」，核对绿框和最新指令。再让左边继续讲话，右边同时说「元仔，回工位」，核对绿框和文字是否一起切换。记下画面上左、右对应的人物编号，两个结果显示后点「停止」。
