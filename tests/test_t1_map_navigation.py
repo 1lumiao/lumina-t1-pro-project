@@ -1486,6 +1486,50 @@ def test_prepare_loads_selected_map_then_localizes_and_reuses_it(controller,monk
     assert module.time.monotonic()==started
 
 
+@pytest.mark.parametrize(('map_xy', 'age_ns', 'restart'), [
+    ((90_088_007.56, 301_157_048.06), 10_000_000, True),
+    ((90_088_007.56, 301_157_048.06), 2_000_000_000, False),
+    ((12., 0.), 10_000_000, False),
+])
+def test_load_and_localize_restarts_only_fresh_unindexable_tracking(controller, monkeypatch, map_xy, age_ns, restart):
+    import sys
+    from lumina import t1_map_board as board
+
+    nav, motion, *_ = controller
+    nav.expected = {'map_path': '/factory/owned-map', 'width': 10, 'height': 20,
+                    'resolution': .05, 'origin': [0., 0., 0.]}
+    grid = S(header=S(frame_id='map'), info=S(width=10, height=20, resolution=.05, origin=stamped_pose().pose))
+    nav.robot.latest = {module.GLOBAL_MAP: (grid, 0.), module.SLAM: (S(state_msg='kLoc:kTracking'), 0.)}
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=1_000_000_000 + age_ns))
+    nav.native.wait_idle = lambda **_: None
+    del nav.localized_pose
+    monkeypatch.setitem(sys.modules, 'rclpy.time', S(Time=lambda **_: None))
+    monkeypatch.setitem(sys.modules, 'tf2_ros', S(TransformException=type('TransformException', (Exception,), {})))
+    map_pose = stamped_pose(*map_xy)
+    odom = stamped_pose(.04, -1.10)
+    nav.native.tf = S(lookup_transform=lambda parent, child, stamp: S(
+        header=map_pose.header,
+        transform=S(translation=(map_pose if parent == 'map' else odom).pose.position,
+                    rotation=map_pose.pose.orientation)))
+    monkeypatch.setattr(board, 'localization', lambda *args, **kwargs: nav)
+    monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
+    calls = []
+
+    def request(kind, service, configure=None):
+        value = S()
+        if configure is not None:
+            configure(value)
+        calls.append((kind, getattr(value, 'map_id', None)))
+        if kind == 'MMStopLocalization':
+            nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), module.time.monotonic()
+        return S(rlt_code=1, msg='ok')
+
+    nav.request = request
+    assert board.localize(S(boot_id=lambda: 'boot'), nav.identity, {})['status'] == 'localizing'
+    expected = [('MMStopLocalization', None), ('MMStartLocalization', nav.map_id)] if restart else []
+    assert calls == expected and not motion
+
+
 def test_site_task_preparation_checks_bound_revision_and_radius(controller, monkeypatch):
     nav, requests, _, _ = controller
     nav.identity = {'map_id': 'owned-map', 'version': 'a'*32, 'native_files': {'grid': 'a'}}

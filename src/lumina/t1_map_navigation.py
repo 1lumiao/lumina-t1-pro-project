@@ -98,6 +98,10 @@ class FutureLocalizationSample(LocalizationUnavailable):
         self.stamp_ns, self.now_ns = stamp_ns, now_ns
 
 
+class UnindexableLocalizationPose(LocalizationUnavailable):
+    """The factory pose cannot be represented in the navigation grid."""
+
+
 class FactoryPathUnavailable(RuntimeError):
     """The planner replied, but this candidate did not yield an acceptable path."""
 
@@ -184,7 +188,7 @@ def saved_pose_sample(expected, grid, slam, located, tf, now_ns):
     geometry = Geometry(expected['width'], expected['height'], expected['resolution'], *expected['origin'])
     index_limit = 1 << 31
     if any(not -index_limit <= cell < index_limit for cell in geometry.pixel(*p[:2])):
-        raise RuntimeError("原厂定位 TF 超出导航栅格索引范围")
+        raise UnindexableLocalizationPose("原厂定位 TF 超出导航栅格索引范围")
     source = "factory_tf"
     if located is not None and 0 <= now-stamp_ns(located) <= 1_000_000_000:
         if located.header.frame_id != "map":
@@ -366,7 +370,7 @@ class MapNavigation:
         try:
             return saved_pose_sample(self.expected, grid, (slam.state_msg, received) if slam else None,
                                      located, self.native.tf, lambda: self.robot.node.get_clock().now().nanoseconds)[0]
-        except FutureLocalizationSample:
+        except (FutureLocalizationSample, UnindexableLocalizationPose):
             raise
         except RuntimeError as error:
             raise LocalizationUnavailable(str(error)) from error
@@ -618,12 +622,23 @@ class MapNavigation:
             if binding and previous_source:
                 self.retire_corrections(previous_source)
         slam = self.robot.latest.get(SLAM,(None,0))[0]
-        if already_loaded and slam is not None and slam.state_msg == 'kLoc:kTracking':
+        if not (already_loaded and slam is not None and slam.state_msg == 'kLoc:kTracking'):
+            self.robot.spin(.2)
+            slam = self.robot.latest.get(SLAM, (None, 0))[0]
+        tracking = slam is not None and slam.state_msg == 'kLoc:kTracking'
+        can_restart = restart_untracked and previous == self.map_id
+        invalid_tracking = False
+        if tracking and can_restart:
+            try:
+                self.localized_pose(compare_loc_pose=False)
+            except UnindexableLocalizationPose:
+                invalid_tracking = True
+            except LocalizationUnavailable:
+                pass
+        if already_loaded and tracking and not invalid_tracking:
             return
-        self.robot.spin(.2)
-        slam = self.robot.latest.get(SLAM, (None, 0))[0]
-        if (restart_untracked and previous == self.map_id and slam is not None
-                and slam.state_msg.startswith('kLoc:') and slam.state_msg != 'kLoc:kTracking'):
+        if (can_restart and slam is not None and slam.state_msg.startswith('kLoc:')
+                and (not tracking or invalid_tracking)):
             reply = self.request('MMStopLocalization', '/aimdk_5Fmsgs/srv/MMStopLocalization')
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂结束未完成定位失败：'+reply.msg)
