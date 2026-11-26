@@ -1510,6 +1510,55 @@ def test_site_task_preparation_checks_bound_revision_and_radius(controller, monk
     assert not requests
 
 
+@pytest.mark.parametrize(('boot', 'state_name', 'description', 'can_localize'), [
+    (False, 'NAVI_STATE_INIT_FAIL', 'Initialization failed: missing map tf', True),
+    (True, 'NAVI_STATE_INIT_FAIL', 'Initialization failed: missing map tf', True),
+    (False, 'NAVI_STATE_INIT_FAIL', 'Initialization failed: missing odom', False),
+    (False, 'NAVI_STATE_NAVIGATING', 'Initialization failed: missing map tf', False),
+])
+def test_site_map_can_start_unlocalized_saved_map(controller, monkeypatch, boot, state_name, description, can_localize):
+    from lumina import t1_map_board as board
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    nav, *_ = controller
+    nav.expected = {'map_path': '/factory/owned-map', 'width': 10, 'height': 20,
+                    'resolution': .05, 'origin': [0., 0., 0.]}
+    odom = S(header=S(frame_id='odom', stamp=S(sec=1, nanosec=0)), child_frame_id='base_link')
+    grid = S(header=S(frame_id='map'), info=S(width=10, height=20, resolution=.05, origin=stamped_pose().pose))
+    nav.robot.latest = {module.SLAM: (S(state_msg='kDefault'), 0.), '/odom': (odom, 0.),
+                        module.GLOBAL_MAP: (grid, 0.)}
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=1_000_000_000))
+    native = FactoryNavigation.__new__(FactoryNavigation)
+    native.robot, native.state_type = nav.robot, nav.native.state_type
+    native.state_type.NAVI_STATE_INIT_FAIL = 8
+    native.state_type.NAVI_STATE_INITING = 1
+    native.state_type.NAVI_STATE_LOW_POWER = 7
+    native.latest = (S(state=getattr(native.state_type, state_name), description=description), 0.)
+    nav.native = native
+    native.request = lambda _: pytest.fail('unexpected navigation request')
+    monkeypatch.setattr(board, 'localization', lambda *args, **options: nav)
+    monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
+    requests = []
+
+    def request(kind, service, configure):
+        value = S()
+        configure(value)
+        requests.append((kind, service, value.map_id))
+        return S(rlt_code=1, msg='ok')
+
+    nav.request = request
+    backend = S(boot_id=lambda: 'boot')
+    with pytest.raises(RuntimeError, match=description):
+        native.wait_idle()
+    if can_localize:
+        assert board.localize(backend, nav.identity, {}, boot=boot)['status'] == 'localizing'
+        assert requests == [('MMStartLocalization', '/aimdk_5Fmsgs/srv/MMStartLocalization', nav.map_id)]
+    else:
+        with pytest.raises(RuntimeError, match=description):
+            board.localize(backend, nav.identity, {}, boot=boot)
+        assert not requests
+
+
 @pytest.mark.parametrize("boot", [True, False])
 def test_site_map_retries_explicit_boot_rejection_only_after_fresh_slam(boot, monkeypatch):
     from lumina import t1_map_board as board

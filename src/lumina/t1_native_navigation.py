@@ -279,7 +279,7 @@ class FactoryNavigation:
         receipt = response.response
         return receipt.header.code == 0 and receipt.status.value in (0, 1), receipt.message
 
-    def wait_idle(self, *, timeout=18., require_odom=False):
+    def wait_idle(self, *, timeout=18., require_odom=False, allow_missing_map_tf=False):
         states = self.state_type
         deadline = time.monotonic() + timeout
         waking = False
@@ -295,6 +295,10 @@ class FactoryNavigation:
             state = latest[0]
             if state.state in (states.NAVI_STATE_IDLE, states.NAVI_STATE_ARRIVED,
                                states.NAVI_STATE_FAILED, states.NAVI_STATE_CANCELED):
+                return
+            # Starting localization supplies the transform needed by navigation.
+            if (allow_missing_map_tf and state.state == states.NAVI_STATE_INIT_FAIL
+                    and state.description.strip() == "Initialization failed: missing map tf"):
                 return
             if state.state == states.NAVI_STATE_LOW_POWER and state.description.startswith("Startup:"):
                 if not waking:

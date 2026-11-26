@@ -556,10 +556,10 @@ def localize(backend, identity, profile, *, boot=False, workspace=None):
     mapped = localization(backend, identity, profile, workspace=workspace)
     verify_identity(mapped, identity)
     if boot:
-        report_progress("双目与点云已就绪 · 等待原厂导航待命")
-        mapped.native.wait_idle(timeout=50., require_odom=True)
+        report_progress("双目与点云已就绪 · 等待原厂导航状态")
+        mapped.native.wait_idle(timeout=50., require_odom=True, allow_missing_map_tf=True)
     else:
-        mapped.native.wait_idle()
+        mapped.native.wait_idle(allow_missing_map_tf=True)
     mapped.robot.spin(.4)
     try:
         mapped.load_selected(verify_previous=True, restart_untracked=True)
@@ -579,7 +579,7 @@ def localize(backend, identity, profile, *, boot=False, workspace=None):
             mapped.robot.spin(.1)
         else:
             raise RuntimeError(f"{error} · 等待原厂 SLAM 恢复超时") from error
-        mapped.native.wait_idle(require_odom=True)
+        mapped.native.wait_idle(require_odom=True, allow_missing_map_tf=True)
         mapped.load_selected(verify_previous=True, restart_untracked=True)
     return {"status": "localizing", "boot_id": backend.boot_id(), "map_id": identity["map_id"]}
 
