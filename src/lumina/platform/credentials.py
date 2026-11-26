@@ -15,36 +15,46 @@ class Login:
     password: str = field(repr=False)
 
 
-def decrypt_secure_string(ciphertext: str) -> str:
+def _dpapi(data: bytes, operation: str) -> bytes:
     if os.name != "nt":
         raise RuntimeError("The local credential store requires Windows DPAPI")
-    try:
-        raw = bytes.fromhex(ciphertext)
-    except (TypeError, ValueError):
-        raise ValueError("Invalid DPAPI credential format") from None
-    if not raw or len(raw) > 65536:
+    if not data or len(data) > 65536:
         raise ValueError("Invalid DPAPI credential size")
 
     class Blob(ctypes.Structure):
         _fields_ = [("length", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
 
-    buffer = ctypes.create_string_buffer(raw)
-    source = Blob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    buffer = ctypes.create_string_buffer(data)
+    source = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
     destination = Blob()
-    unprotect = ctypes.WinDLL("crypt32", use_last_error=True).CryptUnprotectData
-    unprotect.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+    transform = getattr(ctypes.WinDLL("crypt32", use_last_error=True), operation)
+    transform.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
                           ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
-    unprotect.restype = wintypes.BOOL
+    transform.restype = wintypes.BOOL
     free = ctypes.WinDLL("kernel32", use_last_error=True).LocalFree
     free.argtypes = [ctypes.c_void_p]
     free.restype = ctypes.c_void_p
-    if not unprotect(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(destination)):
-        raise RuntimeError("DPAPI could not decrypt credentials for this Windows user")
     try:
-        return ctypes.string_at(destination.data, destination.length).decode("utf-16-le")
+        if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(destination)):
+            raise RuntimeError("Windows DPAPI 无法处理当前 Windows 用户的凭据")
+        return ctypes.string_at(destination.data, destination.length)
     finally:
-        ctypes.memset(destination.data, 0, destination.length)
-        free(destination.data)
+        ctypes.memset(buffer, 0, len(data))
+        if destination.data:
+            ctypes.memset(destination.data, 0, destination.length)
+            free(destination.data)
+
+
+def encrypt_secure_string(password: str) -> str:
+    return _dpapi(password.encode("utf-16-le"), "CryptProtectData").hex()
+
+
+def decrypt_secure_string(ciphertext: str) -> str:
+    try:
+        raw = bytes.fromhex(ciphertext)
+    except (TypeError, ValueError):
+        raise ValueError("Invalid DPAPI credential format") from None
+    return _dpapi(raw, "CryptUnprotectData").decode("utf-16-le")
 
 
 def read_store(path: Path) -> dict:

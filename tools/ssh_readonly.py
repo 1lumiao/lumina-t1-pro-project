@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import argparse
+from getpass import GetPassWarning, getpass
 import hashlib
 import json
 import os
 import posixpath
 import sys
 from pathlib import Path
+import warnings
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from lumina.platform.credentials import read_login, read_store
+from lumina.platform.credentials import encrypt_secure_string, read_login, read_store
 from lumina.platform.ssh_delivery import (SETUP_FILES, command_for, connect_pinned, download_capture,
                                           execute_capture, target_info, upload_sources, validate_bundle, validate_run_id)
 
@@ -165,18 +167,41 @@ def fetch(args):
 
 
 def configure(args):
-    """Update only target metadata; never accepts a password argument."""
-    value = read_store(args.credentials)
-    value["boards"][args.board].update(host=args.host, port=args.port, host_key_sha256=args.host_key_sha256)
-    # Validate before replacing the encrypted credential store.
-    entry = value["boards"][args.board]
+    """Update target metadata and optionally enroll the password on this Windows account."""
     import re
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,252}", entry["host"]) or not 1 <= entry["port"] <= 65535:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,252}", args.host) or not 1 <= args.port <= 65535:
         raise ValueError("Invalid target host or port")
-    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", entry["host_key_sha256"]):
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", args.host_key_sha256):
         raise ValueError("A verified OpenSSH SHA256 host fingerprint is required")
+    set_password = getattr(args, "set_password", False)
+    via_motion = getattr(args, "via_motion_control", None)
+    if via_motion is not None and args.board != "brain":
+        raise ValueError("连接方式仅用于大脑板")
+    try:
+        value = read_store(args.credentials)
+    except FileNotFoundError:
+        value = {"schema_version": 1, "protection": "Windows DPAPI CurrentUser", "boards": {}}
+    entry = value["boards"].setdefault(args.board, {})
+    if set_password:
+        if os.name != "nt":
+            raise ValueError("请在使用工作台的 Windows 账号下录入板卡密码")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            try:
+                password = getpass(f"请输入 {args.board} 板卡的 SSH 密码（输入不显示）: ")
+            except (EOFError, GetPassWarning):
+                raise ValueError("请在 PowerShell 终端中交互输入板卡密码") from None
+        if not password:
+            raise ValueError("板卡密码不能为空")
+        entry.update(username="run", password_dpapi=encrypt_secure_string(password))
+    elif not entry.get("password_dpapi"):
+        raise ValueError("该板卡尚未录入密码，请加 --set-password")
+    entry.update(host=args.host, port=args.port, host_key_sha256=args.host_key_sha256)
+    if via_motion is not None:
+        entry["via_motion_control"] = via_motion
+    args.credentials.parent.mkdir(parents=True, exist_ok=True)
     save(args.credentials, value)
-    return {"configured": args.board, "connected": False, "password_changed": False}
+    return {"configured": args.board, "connected": False, "password_changed": set_password}
 
 
 def main():
@@ -198,6 +223,12 @@ def main():
             sub.add_argument("--host", required=True)
             sub.add_argument("--port", type=int, default=22)
             sub.add_argument("--host-key-sha256", required=True)
+            sub.add_argument("--set-password", action="store_true", help="Prompt and save with Windows DPAPI")
+            route = sub.add_mutually_exclusive_group()
+            route.add_argument("--via-motion-control", action="store_true", default=None,
+                               help="Reach the brain through the motion-control board")
+            route.add_argument("--direct", dest="via_motion_control", action="store_false",
+                               help="Reach the brain directly")
     args = parser.parse_args()
     try:
         if args.operation == "plan":

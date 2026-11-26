@@ -37,7 +37,9 @@ def validate_run_id(value):
 def target_info(store_path, board):
     if board not in ("brain", "motion_control"):
         raise ValueError("Unknown board role")
-    entry = read_store(store_path)["boards"][board]
+    entry = read_store(store_path)["boards"].get(board)
+    if not isinstance(entry, dict):
+        raise ValueError(f"尚未配置板卡 {board}，见 docs/WINDOWS_SSH.md")
     result = {"board": board, "username": entry.get("username"), "host": entry.get("host"),
               "port": entry.get("port", 22), "host_key_sha256": entry.get("host_key_sha256"),
               "ros_setup": entry.get("ros_setup", list(SETUP_FILES))}
@@ -54,6 +56,10 @@ def target_info(store_path, board):
         blockers.append("verified_host_fingerprint_missing")
     if result["ros_setup"] != list(SETUP_FILES):
         blockers.append("unreviewed_ros_setup")
+    if "via_motion_control" in entry:
+        result["via_motion_control"] = entry["via_motion_control"]
+        if board != "brain" or type(result["via_motion_control"]) is not bool:
+            blockers.append("invalid_board_route")
     result["blockers"] = blockers
     return result
 

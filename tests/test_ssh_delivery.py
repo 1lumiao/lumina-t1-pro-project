@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
@@ -80,6 +82,70 @@ class FakeSFTP:
 
 def fake_members():
     return {name: ("synthetic source: " + name).encode() for name in SOURCE_FILES}
+
+
+@pytest.mark.parametrize('via_motion_control', [False, True])
+def test_map_status_opens_pinned_connection_without_inventory(tmp_path, monkeypatch, via_motion_control):
+    import ssh_rgbd_capture
+    import t1_agent_remote
+    from t1_map_workbench import MapConnection
+
+    store = tmp_path / '.private' / 'robot-access.dpapi.json'
+    store.parent.mkdir()
+    store.write_text(json.dumps({'schema_version': 1, 'protection': 'Windows DPAPI CurrentUser', 'boards': {
+        'brain': {'username': 'run', 'host': 'brain.invalid', 'host_key_sha256': 'SHA256:' + 'A' * 43,
+                  'via_motion_control': via_motion_control}}}), encoding='utf-8')
+    monkeypatch.setattr(t1_agent_remote, 'DEFAULT_STORE', store)
+    monkeypatch.setattr(ssh_rgbd_capture, 'ROOT', tmp_path)
+    status = {'boot_id': 'offline-board'}
+    requests = []
+
+    def run(command, **_):
+        requests.append(command)
+        return status
+
+    attached = types.SimpleNamespace(run=run)
+    client = types.SimpleNamespace(close=lambda: None)
+    calls = []
+
+    def connect(args, target):
+        calls.append((args.via_motion_control, target['host'], target['host_key_sha256']))
+        return client, None
+
+    monkeypatch.setattr(t1_agent_remote, 'connect_target', connect)
+    monkeypatch.setattr(t1_agent_remote.TeachingConnection, 'attach', lambda self, candidate: attached)
+    remote = MapConnection(t1_agent_remote.TeachingConnection)
+    try:
+        assert remote.call('status') == status
+        assert calls == [(via_motion_control, 'brain.invalid', 'SHA256:' + 'A' * 43)]
+        assert requests == [['site-map', 'status', '--payload', '{}']]
+    finally:
+        remote.close()
+
+
+def test_missing_workbench_credentials_reports_setup_without_connecting(tmp_path, monkeypatch):
+    import t1_agent_remote
+
+    monkeypatch.setattr(t1_agent_remote, 'DEFAULT_STORE', tmp_path / 'missing.json')
+    with pytest.raises(ValueError, match='WINDOWS_SSH.md'):
+        t1_agent_remote.brain_connection()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows DPAPI')
+def test_first_configuration_saves_password_for_the_current_windows_user(tmp_path, monkeypatch, capsys):
+    import ssh_readonly
+    from lumina.platform.credentials import read_login
+
+    path = tmp_path / '.private' / 'robot-access.dpapi.json'
+    secret = 'offline-DPAPI-测试'
+    monkeypatch.setattr(ssh_readonly, 'getpass', lambda _: secret)
+    monkeypatch.setattr(sys, 'argv', ['ssh_readonly.py', 'configure', '--board', 'brain', '--credentials', str(path),
+                                      '--host', 'brain.invalid', '--host-key-sha256', 'SHA256:'+'A'*43,
+                                      '--via-motion-control', '--set-password'])
+    assert ssh_readonly.main() == 0
+    assert secret not in capsys.readouterr().out and secret not in path.read_text(encoding='utf-8')
+    assert read_login(path, 'brain').password == secret
+    assert target_info(path, 'brain')['via_motion_control'] is True
 
 
 class SSHDeliveryTests(unittest.TestCase):

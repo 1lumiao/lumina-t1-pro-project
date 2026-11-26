@@ -17,11 +17,23 @@ python tools/recover_t1_camera.py --inventory-run 20261106_p1_firstlink_004 --ru
 
 ## 1. 登录与目标配置
 
-两个板卡的run账号及加密密码已保存到`.private/robot-access.dpapi.json`。密码使用本机当前Windows用户的DPAPI解密，只在内存中交给SSH认证；不进入命令行、环境变量、上传包、transfer.json或普通输出。该私有文件被Git排除，不能作为跨电脑或跨Windows账号可直接使用的凭据包。
+板卡的 `run` 账号信息保存到 `.private/robot-access.dpapi.json`。密码由录入时的 Windows 用户用 DPAPI 加密。Git 下载版首次使用时，在自己的 Windows 账号下录入，由项目负责人提供当前网络的板卡地址、已核验的 OpenSSH SHA256 指纹和 SSH 密码。地图工作台与示教程序从这份本机配置连接。
+
+### 新电脑首次录入
+
+在项目根目录打开 PowerShell，将命令中的地址和指纹替换为实际值。每条命令提示输入对应板卡的密码，输入时不显示。元仔走运控板中转时按以下顺序配置。
+
+```powershell
+python -X utf8 tools/ssh_readonly.py configure --board motion_control --host '运控板地址' --host-key-sha256 '运控板SHA256指纹' --set-password
+python -X utf8 tools/ssh_readonly.py configure --board brain --host '大脑板地址' --host-key-sha256 '大脑板SHA256指纹' --via-motion-control --set-password
+python -X utf8 tools/t1_map_workbench.py
+```
+
+确认电脑可直连大脑板时，仅配置 `brain`，把 `--via-motion-control` 换成 `--direct`。连接完成后在工作台点「新建地图」。改地址或指纹时可省略 `--set-password`，沿用该板在此 Windows 账号下已录入的密码。录入不连接机器人。
 
 每个板卡分别保存 host、port（默认 22）和 host_key_sha256。两板使用各自独立核验的 OpenSSH SHA256 指纹。
 
-配置只修改私有文件里的目标元数据，不改变密码，也不连接：
+已有密码时可只修改私有文件里的目标元数据：
 
 ```powershell
 python tools/ssh_readonly.py configure --board brain --host <已确认地址> --host-key-sha256 <已核实的SHA256指纹>

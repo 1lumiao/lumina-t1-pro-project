@@ -26,10 +26,32 @@ from paramiko import SFTPClient, SSHException
 from ssh_readonly import DEFAULT_STORE, ROOT, connect_target, save
 from ssh_rgbd_capture import FACTORY_DDS, verified_inventory_target
 from lumina.platform.credentials import decrypt_secure_string
-from lumina.platform.ssh_delivery import SETUP_FILES, channel_handshake, execute_capture
+from lumina.platform.ssh_delivery import SETUP_FILES, channel_handshake, execute_capture, target_info
 
 
 INVENTORY = "20261106_p1_firstlink_004"
+
+
+def brain_connection(*, compress=False):
+    try:
+        target = target_info(DEFAULT_STORE, "brain")
+    except FileNotFoundError:
+        raise ValueError("此电脑尚未配置元仔 SSH。请按 docs/WINDOWS_SSH.md 首次录入板卡凭据") from None
+    if target["blockers"]:
+        details = ", ".join(target["blockers"])
+        raise ValueError(f"大脑板 SSH 配置不完整（{details}），见 docs/WINDOWS_SSH.md")
+    via_motion = target.get("via_motion_control")
+    if via_motion is None:
+        # Older installations recorded their connection route in the original inventory.
+        try:
+            previous, _ = verified_inventory_target(INVENTORY, "brain")
+        except (FileNotFoundError, ValueError):
+            via_motion = False
+        else:
+            via_motion = previous.get("via_motion_control", False)
+    args = SimpleNamespace(credentials=DEFAULT_STORE, board="brain", via_motion_control=via_motion,
+                           compress=compress)
+    return connect_target(args, target)
 
 
 def source_files():
@@ -426,11 +448,8 @@ class TeachingConnection(ExitStack):
         self.known_base = known_base
 
     def __enter__(self):
-        previous, target = verified_inventory_target(INVENTORY, "brain")
-        connection = SimpleNamespace(credentials=DEFAULT_STORE, board="brain",
-                                     via_motion_control=previous["via_motion_control"], compress=True)
         try:
-            client, self.gateway = connect_target(connection, target)
+            client, self.gateway = brain_connection(compress=True)
             if self.gateway:
                 self.callback(self.gateway.close)
             self.callback(client.close)
@@ -484,8 +503,6 @@ class TeachingConnection(ExitStack):
     def motion_board(self):
         if self.gateway:
             return self.attach(self.gateway)
-        from lumina.platform.ssh_delivery import target_info
-
         target = target_info(DEFAULT_STORE, "motion_control")
         connection = SimpleNamespace(credentials=DEFAULT_STORE, board="motion_control", via_motion_control=False)
         client, _ = connect_target(connection, target)
@@ -1336,9 +1353,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return int(result["status"] in ("blocked", "failed", "relay_error"))
     key = None
-    previous, target = verified_inventory_target(INVENTORY, "brain")
-    connection = SimpleNamespace(credentials=DEFAULT_STORE, board="brain", via_motion_control=previous["via_motion_control"])
-    client, gateway = connect_target(connection, target)
+    client, gateway = brain_connection()
     try:
         with client.open_sftp() as sftp:
             sftp.get_channel().settimeout(90 if args.action == "deploy" else 30)
