@@ -1138,6 +1138,95 @@ def test_reconnect_distinguishes_previous_boot_from_current_load(tmp_path, monke
     assert "等待已加载版本" in messages[-1]
 
 
+@pytest.mark.parametrize('tracks', [True, False])
+def test_boot_restore_records_its_own_tracking_result(tmp_path, monkeypatch, tracks):
+    from contextlib import nullcontext
+    from types import SimpleNamespace as S
+    import sys
+    from lumina import t1_map_board as board
+
+    root = tmp_path / 'data/maps/workbench'
+    root.mkdir(parents=True)
+    identity = {'map_id': '3', 'native_files': {'metadata.json': 'digest'}}
+    write_record(root / 'boot-selection.json', identity)
+    backend = S(boot_id=lambda: 'boot', start_modules=lambda: None, observe=lambda: {},
+                node=S(get_clock=lambda: S(now=lambda: S(nanoseconds=20))))
+    locks = set()
+
+    def flock(file, flag):
+        if flag == 4:
+            locks.remove(Path(file.name).name)
+        else:
+            locks.add(Path(file.name).name)
+
+    monkeypatch.setitem(sys.modules, 'fcntl', S(LOCK_EX=1, LOCK_NB=2, LOCK_UN=4, flock=flock))
+    monkeypatch.setattr(board, 'FactoryMapBackend', lambda **_: nullcontext(backend))
+    monkeypatch.setattr(board, 'wait_boot_odometry', lambda _: None)
+    monkeypatch.setattr(board, 'resolve_factory_map', lambda _: {'map_path': str(root)})
+    monkeypatch.setattr(board, 'native_inventory', lambda _: (identity['native_files'], {}))
+    verified = []
+
+    def wait_localized_pose(*, timeout, after_ns):
+        stage = json.loads((root / 'boot-restore.json').read_bytes())
+        assert stage['stage'] == 'localizing' and after_ns == 20
+        assert not locks
+        if not tracks:
+            raise RuntimeError('原厂正在重定位')
+        return {'stamp_ns': 22}
+
+    nav = S(wait_localized_pose=wait_localized_pose,
+            require_bound_base=lambda: verified.append(True),
+            robot=S(latest={board.SLAM: (S(state_msg='kLoc:kInitializing'), 1.)}))
+
+    def start(_backend, actual, profile, *, boot, workspace, on_localizing=None):
+        assert locks == {'.mapping.lock', '.motion.lock'}
+        assert actual == identity and boot
+        receipt = {'status': 'localizing', 'boot_id': 'boot', 'map_id': '3'}
+        return on_localizing(nav, receipt) if on_localizing else receipt
+
+    monkeypatch.setattr(board, 'localize', start)
+    if tracks:
+        assert board.run_map_command(tmp_path, 'restore', {}, {})['status'] == 'tracking'
+    else:
+        with pytest.raises(RuntimeError, match='原厂正在重定位'):
+            board.run_map_command(tmp_path, 'restore', {}, {})
+    assert verified == ([True] if tracks else [])
+    loaded = json.loads((root / 'last-loaded.json').read_bytes())
+    assert loaded == {'boot_id': 'boot', 'identity': identity, 'source': 'boot'}
+    result = json.loads((root / 'boot-restore.json').read_bytes())
+    assert result['stage'] == ('tracking' if tracks else 'failed')
+    assert result['map_id'] == '3'
+    assert result.get('pose_stamp_ns') == (22 if tracks else None)
+    if not tracks:
+        assert result['error'] == '原厂正在重定位' and result['slam'] == 'kLoc:kInitializing'
+
+
+def test_reconnected_workbench_shows_boards_boot_result(tmp_path, monkeypatch):
+    from types import SimpleNamespace as S
+    from t1_map_workbench import MapWorkbench
+
+    view = MapWorkbench.__new__(MapWorkbench)
+    view.online = True
+    messages, errors = [], []
+    view.status = S(set=messages.append)
+    view.action_error = S(set=errors.append)
+    view.pause_layout = view.reset_costmap_feedback = view.draw = view.draw_obstacles = lambda: None
+    view.db = S(list=lambda: ([], dict.fromkeys(('selected', 'loaded', 'previous'))))
+    identity = {'map_id': '3', 'native_files': {}}
+    report = {'boot_id': 'boot', 'selection': identity,
+              'loaded': {'identity': identity, 'boot_id': 'boot', 'source': 'boot'},
+              'boot_restore': {'stage': 'localizing', 'ActiveState': 'activating', 'map_id': '3'}}
+    view.connected(report)
+    assert view.check_connection and '正在本机定位' in messages[-1]
+    report['boot_restore'].update(stage='tracking', ActiveState='active')
+    view.connected(report)
+    assert not view.check_connection and '已完成开机定位' in messages[-1]
+    report['boot_restore'].update(stage='failed', ActiveState='failed', error='原厂未进入跟踪')
+    view.connected(report)
+    assert not view.check_connection and '开机定位未确认' in messages[-1]
+    assert errors[-1] == '原厂未进入跟踪'
+
+
 def test_idle_map_connection_recovers_with_backoff_and_keeps_navigation_id(tmp_path, monkeypatch):
     import queue
     from types import SimpleNamespace as S

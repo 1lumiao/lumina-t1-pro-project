@@ -1510,9 +1510,9 @@ class MapWorkbench:
         self.status.set("已连接元仔 · 选择地图加载或新建地图")
         loaded = result.get("loaded") or {}
         selection = result.get("selection")
+        restore = result.get("boot_restore", {})
         if not boot or loaded.get("boot_id") != boot:
             if selection:
-                restore = result.get("boot_restore", {})
                 camera = restore.get("camera", {})
                 timer = restore.get("timer", {})
                 stage = restore.get("camera_stage")
@@ -1544,6 +1544,20 @@ class MapWorkbench:
                     self.check_connection = True
                     self.status.set("已连接元仔 · 等待本次开机地图加载回执")
             return
+        boot_result = None
+        if loaded.get("source") == "boot":
+            stage = restore.get("stage")
+            if restore.get("ActiveState") == "activating" and stage not in ("tracking", "failed"):
+                self.check_connection = True
+                self.status.set("已连接元仔 · 正在本机定位，等待原厂跟踪")
+                return
+            if stage == "tracking":
+                boot_result = f"元仔已完成开机定位 · 地图 {restore['map_id']}"
+            elif stage == "failed" or restore.get("ActiveState") == "failed":
+                boot_result = "元仔开机定位未确认"
+                self.action_error.set(restore.get("error", ""))
+            if boot_result:
+                self.status.set(boot_result)
         _, settings = self.db.list()
         actual = loaded.get("identity")
         for key in ("selected", "loaded", "previous"):
@@ -1557,7 +1571,8 @@ class MapWorkbench:
                     if ((row and row["artifact"] != candidate["artifact"])
                             or (not row and getattr(self, "navigation_only", False))):
                         self.refresh(candidate["id"])
-                    self.status.set("等待已加载版本的原厂定位状态")
+                    if not boot_result:
+                        self.status.set("等待已加载版本的原厂定位状态")
                     break
 
     def enable_boot(self):

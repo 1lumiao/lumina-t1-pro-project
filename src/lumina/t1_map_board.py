@@ -576,7 +576,7 @@ def run_site_navigation(workspace, run, payload, profile):
     return result
 
 
-def localize(backend, identity, profile, *, boot=False, workspace=None):
+def localize(backend, identity, profile, *, boot=False, workspace=None, on_localizing=None):
     mapped = localization(backend, identity, profile, workspace=workspace)
     verify_identity(mapped, identity)
     if boot:
@@ -605,7 +605,8 @@ def localize(backend, identity, profile, *, boot=False, workspace=None):
             raise RuntimeError(f"{error} · 等待原厂 SLAM 恢复超时") from error
         mapped.native.wait_idle(require_odom=True, allow_missing_map_tf=True)
         mapped.load_selected(verify_previous=True, restart_untracked=True)
-    return {"status": "localizing", "boot_id": backend.boot_id(), "map_id": identity["map_id"]}
+    receipt = {"status": "localizing", "boot_id": backend.boot_id(), "map_id": identity["map_id"]}
+    return on_localizing(mapped, receipt) if on_localizing else receipt
 
 
 class SemanticGridStream:
@@ -1184,6 +1185,67 @@ def wait_boot_odometry(backend):
         node.destroy_subscription(subscription)
 
 
+def restore_boot_map(backend, workspace, root, profile, lock, motion):
+    from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
+
+    selection = root / "boot-selection.json"
+    if not selection.exists():
+        return {"status": "no_selection"}
+    stage = root / "boot-restore.json"
+    record = {"boot_id": backend.boot_id()}
+
+    def report(state, **detail):
+        record.update(stage=state, **detail)
+        write_record(stage, record)
+
+    def confirm(mapped, receipt):
+        after_ns = backend.node.get_clock().now().nanoseconds
+        write_record(root / "last-loaded.json", {"identity": identity, "boot_id": receipt["boot_id"],
+                                                  "source": "boot"})
+        report("localizing")
+        report_progress("已启动本图定位 · 等待原厂跟踪与同帧位姿")
+        # Confirmation is read-only. Let manual map operations and other
+        # clients use the existing locks while the factory matches the map.
+        flock(motion, LOCK_UN)
+        flock(lock, LOCK_UN)
+        try:
+            pose = mapped.wait_localized_pose(timeout=30., after_ns=after_ns)
+            mapped.require_bound_base()
+        except RuntimeError:
+            slam, _ = mapped.robot.latest.get(SLAM, (None, 0))
+            if slam is not None:
+                record["slam"] = slam.state_msg
+            raise
+        report("tracking", pose_stamp_ns=pose["stamp_ns"])
+        return {**receipt, "status": "tracking", "pose_stamp_ns": pose["stamp_ns"]}
+
+    try:
+        report("waiting_for_odom")
+        report_progress("等待原厂里程计 · 请用原厂 App 让元仔稳定站立")
+        wait_boot_odometry(backend)
+        flock(lock, LOCK_EX | LOCK_NB)
+        flock(motion, LOCK_EX | LOCK_NB)
+        try:
+            identity = json.loads(selection.read_bytes())
+            expected = resolve_factory_map(identity["map_id"])
+            if native_inventory(Path(expected["map_path"]))[0] != identity["native_files"]:
+                raise ValueError("开机选定原厂地图完整性校验失败")
+        except (KeyError, OSError, ValueError):
+            previous = selection.with_name("previous-boot-selection.json")
+            if not previous.exists():
+                raise
+            identity = json.loads(previous.read_bytes())
+        report("waiting_for_navigation", map_id=identity["map_id"])
+        backend.start_modules()
+        state = backend.observe()
+        if state.get("stage") == 1 and state.get("state") == 1:
+            raise RuntimeError("原厂正在建图，暂不能加载所选版本")
+        return localize(backend, identity, profile, boot=True, workspace=workspace, on_localizing=confirm)
+    except (RuntimeError, ValueError, OSError, KeyError) as error:
+        report("failed", error=str(error))
+        raise
+
+
 def install_boot_service(workspace, release):
     # The user manager must be available at system boot without an SSH login.
     user = subprocess.run(["id", "-un"], check=True, capture_output=True, text=True).stdout.strip()
@@ -1288,9 +1350,8 @@ def site_map_status(root):
         restore["camera"] = unit_state(BOOT_CAMERA_UNIT)
         stage = record("boot-restore.json") or {}
         if stage.get("boot_id") == boot:
-            restore["stage"] = stage.get("stage")
-            if stage.get("error"):
-                restore["error"] = stage["error"]
+            restore.update({key: stage[key] for key in ("stage", "map_id", "pose_stamp_ns", "slam", "error")
+                            if key in stage})
         try:
             health = json.loads((root.parents[2] / "camera-health/camera-health.json").read_bytes())
             if health.get("boot_id") == boot:
@@ -1346,46 +1407,19 @@ def run_map_command(workspace, action, payload, profile):
                     raise RuntimeError("原厂当前地图已改变")
                 return {"status": "configured", **mapped.configure_radius(),
                         "map_id": mapped.map_id, "boot_id": backend.boot_id()}
-            if action in ("load", "restore"):
+            if action == "restore":
+                return restore_boot_map(backend, workspace, root, profile, lock, motion)
+            if action == "load":
                 selection = root / "boot-selection.json"
-                if action == "restore":
-                    if not selection.exists():
-                        return {"status": "no_selection"}
-                    stage = root / "boot-restore.json"
-                    boot = backend.boot_id()
-                    write_record(stage, {"boot_id": boot, "stage": "waiting_for_odom"})
-                    report_progress("等待原厂里程计 · 请用原厂 App 让元仔稳定站立")
-                    wait_boot_odometry(backend)
-                    flock(lock, LOCK_EX | LOCK_NB)
-                    flock(motion, LOCK_EX | LOCK_NB)
-                    write_record(stage, {"boot_id": boot, "stage": "waiting_for_navigation"})
-                    try:
-                        payload = json.loads(selection.read_bytes())
-                        expected = resolve_factory_map(payload["map_id"])
-                        if native_inventory(Path(expected["map_path"]))[0] != payload["native_files"]:
-                            raise ValueError("开机选定原厂地图完整性校验失败")
-                    except (KeyError, OSError, ValueError):
-                        previous = selection.with_name("previous-boot-selection.json")
-                        if not previous.exists():
-                            raise
-                        payload = json.loads(previous.read_bytes())
                 backend.start_modules()
                 state = backend.observe()
                 if state.get("stage") == 1 and state.get("state") == 1:
                     raise RuntimeError("原厂正在建图，暂不能加载所选版本")
-                try:
-                    result = localize(backend, payload, profile, boot=action == "restore", workspace=workspace)
-                except (RuntimeError, ValueError, OSError) as error:
-                    if action == "restore":
-                        write_record(stage, {"boot_id": boot, "stage": "failed", "error": str(error)})
-                    raise
-                if action == "load":
-                    previous = selection.with_name("previous-boot-selection.json")
-                    if selection.exists():
-                        saved = json.loads(selection.read_bytes())
-                        if saved != payload:
-                            write_record(previous, saved)
-                    write_record(selection, payload)
+                result = localize(backend, payload, profile, workspace=workspace)
+                previous = selection.with_name("previous-boot-selection.json")
+                if selection.exists() and (saved := json.loads(selection.read_bytes())) != payload:
+                    write_record(previous, saved)
+                write_record(selection, payload)
                 write_record(root / "last-loaded.json", {"identity": payload, "boot_id": result["boot_id"]})
                 return result
             if action in ("import", "start", "save", "cancel", "preview", "check-build"):
