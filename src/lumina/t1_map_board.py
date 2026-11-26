@@ -119,8 +119,8 @@ def subscribe_mapping_grid(backend):
     def receive_obstacles(message):
         backend.obstacle_grid = message
 
-    def receive_tf(message, info):
-        gid = bytes(info.get("publisher_gid") or b"")
+    def receive_tf(message, info=None):
+        gid = bytes((info or {}).get("publisher_gid") or b"")
         for transform in message.transforms:
             if transform.header.frame_id == "map" and transform.child_frame_id in ("base_link", "odom"):
                 backend.mapping_tf[(transform.child_frame_id, gid)] = transform

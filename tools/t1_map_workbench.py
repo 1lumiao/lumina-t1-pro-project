@@ -1333,6 +1333,7 @@ class MapWorkbench:
                 self.next_poll = time.monotonic() + .05
             elif error:
                 delay = 1 if self.build else 5
+                detail = str(error)
                 self.pose = self.live_pose = self.live_obstacles = None
                 self.reset_costmap_feedback("连接中断 · 等待原厂回执")
                 stream_interrupted = isinstance(error, MapStreamInterrupted)
@@ -1353,6 +1354,7 @@ class MapWorkbench:
                     label = f"等待重连 · {delay} 秒后重试"
                 elif stream_interrupted:
                     label = "恢复地图数据流"
+                    detail = detail.splitlines()[-1] if detail else label
                     delay = 1
                 elif done == self.connected:
                     self.online = False
@@ -1362,8 +1364,8 @@ class MapWorkbench:
                 if isinstance(error, (MapDisconnected, MapStreamInterrupted)) or done == self.connected:
                     self.record_link_error(error)
                 if not background or done == self.connected:
-                    self.action_error.set(str(error))
-                self.status.set(f"{label} · {error}")
+                    self.action_error.set(detail)
+                self.status.set(f"{label} · {detail}")
                 self.next_poll = time.monotonic() + delay
                 self.draw()
             else:

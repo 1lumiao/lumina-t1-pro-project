@@ -1480,6 +1480,43 @@ def test_costmap_button_accepts_one_snapshot_and_ignores_later_frames(tmp_path):
     assert not view.collect_costmap_snapshot(sample, {})
 
 
+@pytest.mark.parametrize("message_info", [(), ({"publisher_gid": [1, 2]},)])
+def test_mapping_subscription_keeps_running_after_tf_and_returns_first_grid(monkeypatch, message_info):
+    import sys
+    from types import SimpleNamespace as S
+    from lumina.t1_map_board import mapping_snapshot, subscribe_mapping_grid
+
+    qos = S(QoSProfile=lambda **_: object(), DurabilityPolicy=S(TRANSIENT_LOCAL=1),
+            ReliabilityPolicy=S(RELIABLE=1), qos_profile_sensor_data=object())
+    modules = {"aimdk_msgs.msg": S(SlamState=object), "nav_msgs.msg": S(OccupancyGrid=object, Odometry=object),
+               "rclpy.qos": qos, "sensor_msgs.msg": S(Image=object), "tf2_msgs.msg": S(TFMessage=object),
+               "tf2_ros": S(Buffer=object, TransformListener=lambda *_: None)}
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    callbacks = {}
+    now = 10_000_000_000
+    node = S(create_subscription=lambda _, topic, callback, qos: callbacks.setdefault(topic, callback),
+             get_clock=lambda: S(now=lambda: S(nanoseconds=now)),
+             get_publishers_info_by_topic=lambda _: [S(node_name="aimrt_vslam")])
+    backend = S(node=node)
+    subscribe_mapping_grid(backend)
+
+    header = S(stamp=S(sec=9, nanosec=0), frame_id="map")
+    transform = S(header=header, child_frame_id="odom")
+    callbacks["/tf"](S(transforms=[transform]), *message_info)
+    grid = S(header=header, info=S(width=2, height=2, resolution=.05, origin=S(
+        position=S(x=0., y=0.), orientation=S(x=0., y=0., z=0., w=1.))))
+    callbacks["/grid_map"](grid)
+
+    value = {"status": "building", "task_id": "owned", "recording_boot_id": "boot", "grid_after_ns": 1}
+    state = {"task_id": "owned", "stage": 1, "state": 1}
+    receipt, accepted = mapping_snapshot(backend, value, state, "boot")
+    key = bytes(message_info[0]["publisher_gid"]) if message_info else b""
+    assert backend.mapping_tf[("odom", key)] is transform
+    assert accepted is grid and receipt["grid_stamp_ns"] == 9_000_000_000
+
+
 def test_mapping_tf_accepts_humble_single_factory_publisher_and_rejects_ambiguous_tf(monkeypatch):
     import sys
     from types import SimpleNamespace as S
