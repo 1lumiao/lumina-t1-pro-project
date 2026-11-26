@@ -406,6 +406,7 @@ class MapWorkbench:
         self.point = None
         self.live_png = None
         self.live_geometry = None
+        self.build_preview = None
         self.live_pose = None
         self.live_obstacles = None
         self.live_pose_at = 0.
@@ -557,8 +558,8 @@ class MapWorkbench:
         self.button(settings, "启用板端开机恢复", self.enable_boot)
         self.button(settings, "核对原厂接口", self.inspect_factory)
         if not self.navigation_only:
+            self.button(settings, "恢复相机与感知", self.recover_camera)
             self.button(side, "补备份原厂定位数据", self.backup_selected, side="top")
-            self.button(side, "恢复相机与感知", self.recover_camera, side="top")
             self.button(side, "回放增量观测", self.replay_observations, side="top")
         maps, state = self.db.list()
         latest = max((version for item in maps for version in item["versions"] if version["id"] == item["current"]),
@@ -813,8 +814,11 @@ class MapWorkbench:
         if not body or geometry is None:
             canvas.delete("all")
             self.map_canvas_key = None
+            receipt = self.build_preview if self.build else None
+            detail = receipt["detail"] if receipt else "等待原厂扫描" if self.build else "选择地图版本"
             canvas.create_text(canvas.winfo_width()/2, canvas.winfo_height()/2,
-                               text="等待原厂扫描" if self.build else "选择地图版本", fill="#d5dce2")
+                               text=detail, width=max(100, canvas.winfo_width()-48),
+                               justify="center", fill="#d5dce2")
             return
         chat = getattr(self, "chat_view", None)
         matching_chat = bool(chat and self.row and chat["version"] == self.row["id"])
@@ -1363,7 +1367,7 @@ class MapWorkbench:
                 self.next_poll = time.monotonic() + delay
                 self.draw()
             else:
-                if self.pending_action is None or done == self.connected:
+                if self.pending_action is None or done in (self.connected, self.preview):
                     self.guard(lambda: done(result))
                 delay = 2 if self.check_connection else .12 if self.build else 0
                 if self.online and not (self.check_connection or self.build or self.watched):
@@ -1737,6 +1741,14 @@ class MapWorkbench:
 
     def preview(self, result):
         detail = result["detail"]
+        receipt = {"status": result["status"], "detail": detail}
+        if "preview_issue" in result:
+            receipt.update((key, result[key]) for key in ("preview_issue", "grid_publishers", "no_fresh_stereo"))
+        if "grid_stamp_ns" in result:
+            receipt["detail"] = "已收到本次扫描栅格"
+        if receipt != self.build_preview:
+            self.build_preview = receipt
+            self.record_link("map_preview", session=self.build["session"], **receipt)
         if result["status"] not in ("building", "waiting"):
             self.live_png = self.live_geometry = None
         elif "preview" in result:
@@ -1793,6 +1805,7 @@ class MapWorkbench:
     def clear_build(self):
         (STORE.parent / "pending-build.json").unlink(missing_ok=True)
         self.live_png = self.live_geometry = self.live_pose = self.live_obstacles = self.build = None
+        self.build_preview = None
         self.draw_obstacles()
         self.draw()
 

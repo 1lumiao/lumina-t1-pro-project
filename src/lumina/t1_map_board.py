@@ -62,11 +62,12 @@ class SiteMapping(TeachingMap):
             self.value["map_name"] = "lumina_site_" + self.session
             self.value["grid_after_ns"] = self.backend.node.get_clock().now().nanoseconds
             self.persist()
-        if action == "start":
             report_progress("正在提交原厂手动建图请求")
         super().send(action)
         if action == "start":
             report_progress("原厂已受理 · 等待本会话建图状态")
+        elif action == "save":
+            report_progress("原厂已受理保存 · 等待本次地图出现在原厂列表")
 
     def finish_alignment(self):
         return self.value
@@ -273,14 +274,29 @@ def mapping_snapshot(backend, value, state, boot_id):
     grid = backend.grid
     now = backend.node.get_clock().now().nanoseconds
     after = value["grid_after_ns"]
-    if grid is None or not after < stamp_ns(grid) <= now or not factory_slam_publisher(backend, "/grid_map"):
-        detail = "原厂已进入建图 · 尚未收到本次扫描栅格"
-        if now-after > 6_000_000_000 and not any(
-                0 <= now-stamp <= 2_000_000_000 for stamp in backend.stereo_stamps.values()):
-            detail += " · 校正双目也没有新帧"
-        return {"status": "building", "detail": detail, "obstacles": realtime_obstacles(backend, now, after)}, None
+    publishers = sorted({source.node_name for source in backend.node.get_publishers_info_by_topic("/grid_map")})
+    grid_ns = stamp_ns(grid) if grid is not None else None
+    issue = detail = None
+    if not publishers:
+        issue, detail = "no_grid_publisher", "原厂已进入建图 · 未发现扫描栅格发布端"
+    elif publishers != ["aimrt_vslam"]:
+        issue, detail = "unverified_grid_publisher", "原厂已进入建图 · 扫描栅格来源未通过核验"
+    elif grid_ns is None:
+        issue, detail = "waiting_for_grid", "原厂已进入建图 · 尚未收到本次扫描栅格"
+    elif grid_ns <= after:
+        issue, detail = "grid_before_session", "只收到本次建图之前的扫描栅格 · 等待本次新图"
+    elif grid_ns > now:
+        issue, detail = "grid_after_board_clock", "扫描栅格时间晚于板端时钟 · 等待时间有效的新图"
+    if issue:
+        no_stereo = now-after > 6_000_000_000 and not any(
+            0 <= now-stamp <= 2_000_000_000 for stamp in backend.stereo_stamps.values())
+        if no_stereo:
+            detail += "\n校正双目没有新帧 · 保持元仔静止，点「恢复相机与感知」"
+        return {"status": "building", "detail": detail, "preview_issue": issue,
+                "grid_publishers": publishers, "no_fresh_stereo": no_stereo,
+                "obstacles": realtime_obstacles(backend, now, after)}, None
     geometry = grid_geometry(grid)
-    age = (now-stamp_ns(grid))/1e9
+    age = (now-grid_ns)/1e9
     pose, reason = mapping_body_pose(backend, geometry, now, after)
     detail = "原厂手动建图中 · " + f"上一帧栅格 {age:.1f} 秒前"
     if reason:
@@ -291,7 +307,7 @@ def mapping_snapshot(backend, value, state, boot_id):
     if age >= 4:
         detail += " · 等待原厂发布新栅格"
     return {"status": "building", "detail": detail, "geometry": asdict(geometry),
-            "grid_stamp_ns": stamp_ns(grid), "mapping_pose": pose,
+            "grid_stamp_ns": grid_ns, "mapping_pose": pose,
             "obstacles": realtime_obstacles(backend, now, after)}, grid
 
 

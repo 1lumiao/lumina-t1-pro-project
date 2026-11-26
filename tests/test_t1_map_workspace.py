@@ -846,18 +846,51 @@ def test_live_preview_distinguishes_owned_empty_grid_from_camera_loss(tmp_path, 
     now = 12_000_000_000
     build_state = {"task_id": "owned", "stage": 1, "state": 1}
     backend = S(grid=None, stereo_stamps={}, observe=lambda: build_state, boot_id=lambda: "boot",
-                node=S(get_clock=lambda: S(now=lambda: S(nanoseconds=now))))
+                node=S(get_clock=lambda: S(now=lambda: S(nanoseconds=now)),
+                       get_publishers_info_by_topic=lambda _: [S(node_name="aimrt_vslam")]))
     journal = S(value={"status": "building", "task_id": "owned", "recording_boot_id": "boot",
                        "grid_after_ns": 1_000_000_000})
     monkeypatch.setattr(board, "subscribe_mapping_grid", lambda backend: None)
     result = board.preview_mapping(backend, tmp_path, journal)
-    assert result["status"] == "building" and "校正双目也没有新帧" in result["detail"]
+    assert result["status"] == "building" and "校正双目没有新帧" in result["detail"]
     backend.stereo_stamps[board.MAPPING_CAMERA_TOPICS[0]] = now
     result = board.preview_mapping(backend, tmp_path, journal)
     assert result["status"] == "building" and "尚未收到本次扫描栅格" in result["detail"]
     assert "校正双目" not in result["detail"]
     build_state.update(stage=3, state=2)
     assert board.preview_mapping(backend, tmp_path, journal)["status"] == "cancelled"
+
+
+def test_queued_save_keeps_the_last_scan_diagnostic_visible(tmp_path):
+    import json
+    import tkinter as tk
+    from t1_map_workbench import MapWorkbench
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        view = MapWorkbench(root, MapWorkspace(tmp_path / "maps.sqlite3"))
+        view.link_log = tmp_path / "link.jsonl"
+        view.build = {"session": "current"}
+        view.busy = view.background = True
+        detail = "原厂已进入建图 · 尚未收到本次扫描栅格"
+        result = {"status": "building", "detail": detail, "preview_issue": "waiting_for_grid",
+                  "grid_publishers": ["aimrt_vslam"], "no_fresh_stereo": False}
+
+        def start_save(label, *_):
+            view.status.set(label)
+            view.busy = True
+
+        view.run = start_save
+        view.pending_action = ("正在保存原厂地图", None, None)
+        view.jobs.put((view.preview, result, None))
+        view.poll()
+
+        assert view.status.get() == "正在保存原厂地图"
+        assert view.canvas.itemcget(view.canvas.find_all()[0], "text") == detail
+        assert json.loads(view.link_log.read_bytes())["preview_issue"] == "waiting_for_grid"
+    finally:
+        root.destroy()
 
 
 def test_new_map_click_queues_once_behind_preview():
@@ -1213,6 +1246,29 @@ def test_mapping_snapshot_keeps_old_grid_and_uses_only_fresh_map_body_pose():
     pose.header = header(5_000_000_000, "map")
     assert board.mapping_snapshot(backend, value, state, "boot")[0]["mapping_pose"] is None
     assert board.mapping_snapshot(backend, value, {**state, "task_id": "foreign"}, "boot")[1] is None
+
+
+@pytest.mark.parametrize('publishers,grid_ns,camera_fresh,reason', [
+    ([], None, True, 'no_grid_publisher'),
+    (['aimrt_vslam'], None, False, 'waiting_for_grid'),
+    (['aimrt_vslam'], 1_000_000_000, True, 'grid_before_session'),
+    (['aimrt_vslam'], 11_000_000_000, True, 'grid_after_board_clock'),
+    (['other'], 9_000_000_000, True, 'unverified_grid_publisher'),
+])
+def test_mapping_snapshot_reports_why_the_canvas_has_no_grid(publishers, grid_ns, camera_fresh, reason):
+    from types import SimpleNamespace as S
+    from lumina.t1_map_board import mapping_snapshot
+
+    now = 10_000_000_000
+    node = S(get_clock=lambda: S(now=lambda: S(nanoseconds=now)),
+             get_publishers_info_by_topic=lambda _: [S(node_name=name) for name in publishers])
+    grid = None if grid_ns is None else S(header=S(stamp=S(sec=grid_ns // 10**9, nanosec=0)))
+    backend = S(node=node, grid=grid, stereo_stamps={'right': now} if camera_fresh else {})
+    value = {'status': 'building', 'task_id': 'owned', 'recording_boot_id': 'boot', 'grid_after_ns': 1_000_000_000}
+    status, accepted = mapping_snapshot(backend, value, {'task_id': 'owned', 'stage': 1, 'state': 1}, 'boot')
+    assert accepted is None
+    assert status['preview_issue'] == reason
+    assert ('恢复相机与感知' in status['detail']) is not camera_fresh
 
 
 def test_preview_stream_reuses_channel_and_sends_png_only_on_grid_change():
