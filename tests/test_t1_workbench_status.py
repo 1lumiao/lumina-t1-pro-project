@@ -8,6 +8,7 @@ import pytest
 from lumina.t1_dialogue_model import write_packet
 from t1_codex_trigger import DeliveryUnknown, acknowledge, resolve_thread, submit_current, trigger
 from t1_workbench_status import operator_handoff_reply, record_progress, view
+from windows_tk import create_root
 
 
 RUN = "20261118_203000_teaching_a1b2c3d4"
@@ -485,22 +486,25 @@ def test_visible_chat_name_resolves_without_using_old_chat_or_recency(tmp_path):
         resolve_thread('当前元仔', tmp_path)
 
 
-@pytest.mark.parametrize(('buttons', 'composer', 'allowed'), [
-    (['GPT-6.2 Sol'], '和 Codex 一起工作', True),
-    ([], 'Work with Codex', True),
-    (['当前模式：Codex'], '输入消息', True),
-    (['当前模式：ChatGPT'], '和 Codex 一起工作', False),
-    ([], '问问 ChatGPT', False),
+@pytest.mark.parametrize(('buttons', 'editor_names', 'allowed'), [
+    (['GPT-6.2 Sol'], ['和 Codex 一起工作'], True),
+    ([], ['Work with Codex'], True),
+    (['当前模式：Codex'], ['输入消息'], True),
+    (['当前模式：ChatGPT'], ['和 Codex 一起工作'], False),
+    ([], ['问问 ChatGPT'], False),
+    (['当前模式：Codex'], ['筛选文件', '和 Codex 一起工作'], True),
+    (['当前模式：Codex'], ['和 Codex 一起工作', '和 Codex 一起工作'], False),
+    (['当前模式：Codex'], ['输入消息', '筛选文件'], False),
 ])
-def test_current_target_recognizes_the_codex_composer_when_mode_button_is_absent(
-        monkeypatch, buttons, composer, allowed):
+def test_current_target_requires_a_unique_codex_composer(monkeypatch, buttons, editor_names, allowed):
     import t1_codex_trigger as bridge
 
     document = SimpleNamespace(CurrentAutomationId='RootWebArea', CurrentName='元仔任务', GetRuntimeId=lambda: [2])
-    editor = SimpleNamespace(CurrentName=composer, CurrentIsEnabled=True, CurrentIsOffscreen=False,
-                             GetRuntimeId=lambda: [3])
+    editors = [SimpleNamespace(CurrentName=name, CurrentIsEnabled=True, CurrentIsOffscreen=False,
+                               GetRuntimeId=lambda index=index: [index])
+               for index, name in enumerate(editor_names, 3)]
     uia = SimpleNamespace(UIA_DocumentControlTypeId=1, UIA_ButtonControlTypeId=2, UIA_EditControlTypeId=3)
-    controls = {1: [document], 2: [SimpleNamespace(CurrentName=name) for name in buttons], 3: [editor]}
+    controls = {1: [document], 2: [SimpleNamespace(CurrentName=name) for name in buttons], 3: editors}
     monkeypatch.setattr(bridge, 'codex_window', lambda: (1, Path('ChatGPT.exe')))
     monkeypatch.setattr(bridge, 'elements', lambda api, scope, kind, types: controls[kind])
     checked = []
@@ -511,7 +515,9 @@ def test_current_target_recognizes_the_codex_composer_when_mode_button_is_absent
             bridge.current_target(api, uia)
         assert not checked
         return
-    assert bridge.current_target(api, uia)[2]['thread_id'] == 'saved-codex-thread'
+    _, editor, target = bridge.current_target(api, uia)
+    assert target['thread_id'] == 'saved-codex-thread'
+    assert editor is editors[-1]
     assert checked == ['元仔任务']
 
 
@@ -685,7 +691,7 @@ def test_show_task_replaces_old_summary_and_preserves_run_log():
     import teach_t1_board as ui
 
     try:
-        root = tk.Tk()
+        root = create_root()
     except tk.TclError as error:
         pytest.skip(f"Tk display unavailable: {error}")
     root.withdraw()

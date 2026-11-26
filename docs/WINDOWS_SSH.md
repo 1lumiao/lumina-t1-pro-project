@@ -21,12 +21,13 @@ python tools/recover_t1_camera.py --inventory-run 20261106_p1_firstlink_004 --ru
 
 ### 新电脑首次录入
 
-在项目根目录打开 PowerShell，将命令中的地址和指纹替换为实际值。每条命令提示输入对应板卡的密码，输入时不显示。元仔走运控板中转时按以下顺序配置。
+按工作台文档装好环境后，在项目根目录打开 PowerShell，将命令中的地址和指纹替换为实际值。每条命令提示输入对应板卡的密码，输入时不显示。元仔走运控板中转时按以下顺序配置。 [工作台安装](TEACHING_WORKBENCH.md#新-windows-电脑首次使用)
 
 ```powershell
-python -X utf8 tools/ssh_readonly.py configure --board motion_control --host '运控板地址' --host-key-sha256 '运控板SHA256指纹' --set-password
-python -X utf8 tools/ssh_readonly.py configure --board brain --host '大脑板地址' --host-key-sha256 '大脑板SHA256指纹' --via-motion-control --set-password
-python -X utf8 tools/teach_t1_board.py --map
+$WorkbenchPython = '.\.venv\Scripts\python.exe'
+& $WorkbenchPython -X utf8 tools/ssh_readonly.py configure --board motion_control --host '运控板地址' --host-key-sha256 '运控板SHA256指纹' --set-password
+& $WorkbenchPython -X utf8 tools/ssh_readonly.py configure --board brain --host '大脑板地址' --host-key-sha256 '大脑板SHA256指纹' --via-motion-control --set-password
+& $WorkbenchPython -X utf8 tools/teach_t1_board.py --map
 ```
 
 确认电脑可直连大脑板时，仅配置 `brain`，把 `--via-motion-control` 换成 `--direct`。连接完成后在工作台点「新建地图」。改地址或指纹时可省略 `--set-password`，沿用该板在此 Windows 账号下已录入的密码。录入不连接机器人。
@@ -47,7 +48,7 @@ python tools/ssh_readonly.py configure --board brain --host <已确认地址> --
 python tools/ssh_readonly.py plan --board brain
 ```
 
-该操作校验`configs/readonly_delivery.json`指向的包、包内白名单及逐文件SHA256，读取目标配置，输出尚缺的配置项。它不解密密码、不导入Paramiko、不使用网络、不创建远端目录。ready_to_connect仅表示本地目标配置齐全，不表示设备可达或已获真机验收。
+该操作校验 `configs/readonly_delivery.json` 指向的包、包内白名单及逐文件 SHA-256。干净副本缺少默认的历史 ZIP 时，从当前九个白名单文件在内存生成包并校验，回执的 `bundle_source` 为 `workspace_sources`。显式传 `--delivery` 时使用它指定的归档与哈希。尚未录入本机凭据时，离线计划返回相应配置缺项。此步骤只读本机数据，`ready_to_connect` 表示本地目标配置检查结果。板卡可达性和真机验收另查实测回执。
 
 ## 3. 上传并执行只读采集
 

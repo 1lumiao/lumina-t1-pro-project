@@ -25,6 +25,7 @@ from t1_control import control_request, folder_for, prepare_live, run_status, un
 from lumina.t1_action_session import TERMINAL
 from t1_workbench_status import read as read_record, view as task_view
 from t1_workbench_status import stop_receipt_pending
+from windows_tk import create_root
 
 
 RESTORE = ACTIVE.with_name("workbench-restore.json")
@@ -42,6 +43,7 @@ CONTROL_STATUS = {"awaiting_codex": "等待当前对话接收", "chat_received":
 class BoardWorkbench:
     def __init__(self, root):
         self.root = root
+        ACTIVE.parent.mkdir(parents=True, exist_ok=True)
         self.job = None
         self.run_id = json.loads(ACTIVE_RUN.read_bytes())["session"] if ACTIVE_RUN.is_file() else None
         if self.run_id is None:
@@ -407,7 +409,7 @@ class BoardWorkbench:
     def verify_trigger(self):
         session = new_session_id()
         folder = ROOT / "runs" / ("dialogue_" + session)
-        folder.mkdir(exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         save(folder / "request.json", {"run_id": session, "operation": "verification", "cue": "对话投递验证", "execute": False})
         self.launch("trigger", lambda: {"status": "awaiting_codex", "run_id": session, "windows_run": str(folder)}, notify_codex=True)
 
@@ -1465,7 +1467,7 @@ def main(argv=None):
     map_mode.add_argument("--map", action="store_true", help="Open the map tab")
     map_mode.add_argument("--connect-map", action="store_true", help="Open the map tab and connect to the robot")
     args = parser.parse_args(argv)
-    root = tk.Tk()
+    root = create_root()
     ui = BoardWorkbench(root)
     if args.replay_navigation:
         ui.tabs.select(ui.map_panel)

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from lumina.teaching_memory import export_memory, recall_memory, save_memory
 from lumina.teaching_recording import Recording, rtsp_input
 from lumina.teaching_session import learn_task, new_run, write_json
+from windows_tk import create_root
 
 
 class TeachingWindow:
@@ -297,6 +298,6 @@ class TeachingWindow:
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
+    root = create_root()
     TeachingWindow(root)
     root.mainloop()

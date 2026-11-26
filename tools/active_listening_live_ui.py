@@ -8,6 +8,7 @@ from tkinter import ttk
 
 import cv2
 from PIL import Image, ImageTk
+from .windows_tk import create_root
 
 
 class ListeningWindow:
@@ -31,7 +32,7 @@ class ListeningWindow:
         self._closed = False
         self._timer = None
 
-        self.root = tk.Tk()
+        self.root = create_root()
         self.root.title("元仔主动倾听" + (" · 回放" if replay else ""))
         self.root.geometry("1040x680")
         self.root.minsize(660, 455)

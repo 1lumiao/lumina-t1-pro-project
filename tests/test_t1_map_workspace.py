@@ -12,6 +12,7 @@ from lumina.t1_map_board import write_record
 from lumina.t1_map_extension import GridExtension, PoseGate, PoseSample, decode_keepout_mask, live_keepout_mask
 from lumina.t1_map_workspace import Geometry, MapWorkspace, digest, migrate_visual, native_inventory, render_grid
 from t1_map_replay import archived_cells, replay
+from windows_tk import create_root
 
 
 def test_factory_costmap_uses_native_geometry_and_cost_values():
@@ -141,7 +142,7 @@ def test_map_workbench_paints_a_stroke_and_undoes_the_last_edit(tmp_path, monkey
     metadata, png, _ = artifact()
     row = store.read(store.create("实验室", "一层", "测试", metadata, png))
     geometry = Geometry.factory(metadata)
-    root = tk.Tk()
+    root = create_root()
     root.withdraw()
     try:
         first = ui.MapWorkbench(ttk.Frame(root), store, can_start_navigation=lambda: True)
@@ -832,6 +833,8 @@ def test_whole_directory_snapshot_and_preview_archive(tmp_path):
 
 def test_real_archive_pixels_and_geometry():
     path = Path(__file__).resolve().parents[1] / "data/maps/factory_map_1_20261102"
+    if not path.is_dir():
+        pytest.skip("需本机归档的原厂地图 1，源码副本未附带")
     metadata = json.loads((path / "metadata.json").read_bytes())
     geometry = Geometry.factory(metadata)
     cells = archived_cells((path / "factory-map.png").read_bytes())
@@ -863,10 +866,9 @@ def test_live_preview_distinguishes_owned_empty_grid_from_camera_loss(tmp_path, 
 
 def test_queued_save_keeps_the_last_scan_diagnostic_visible(tmp_path):
     import json
-    import tkinter as tk
     from t1_map_workbench import MapWorkbench
 
-    root = tk.Tk()
+    root = create_root()
     root.withdraw()
     try:
         view = MapWorkbench(root, MapWorkspace(tmp_path / "maps.sqlite3"))
@@ -932,7 +934,7 @@ def test_map_navigation_connect_does_not_reopen_a_saved_build(tmp_path, monkeypa
     monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", tmp_path / "navigation.json")
     record = tmp_path / "pending-build.json"
     record.write_text('{"session":"previous"}', encoding="utf-8")
-    root = tk.Tk()
+    root = create_root()
     root.withdraw()
     try:
         frame = ttk.Frame(root)
@@ -952,11 +954,10 @@ def test_map_navigation_connect_does_not_reopen_a_saved_build(tmp_path, monkeypa
         root.destroy()
 
 def test_new_map_draws_live_costmap_without_replacing_the_scan(tmp_path, monkeypatch):
-    import tkinter as tk
     import t1_map_workbench as ui
 
     monkeypatch.setattr(ui, 'STORE', tmp_path / 'maps.sqlite3')
-    root = tk.Tk()
+    root = create_root()
     root.withdraw()
     try:
         view = ui.MapWorkbench(root, can_start_navigation=lambda: True)
@@ -2381,7 +2382,7 @@ def test_navigation_page_adds_selected_pose_and_deletes_landmark(tmp_path, monke
     store = MapWorkspace(tmp_path / "maps.sqlite3")
     metadata, png, _ = artifact()
     original = store.create("实验室", "一层", "测试", metadata, png)
-    root = tk.Tk()
+    root = create_root()
     root.withdraw()
 
     def widgets(parent, kind):

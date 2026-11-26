@@ -2,6 +2,8 @@
 
 目标为启元 T1「元仔」从一次示教视频拆解任务、生成可执行程序，并保存可重启恢复的任务记忆。Codex 在学习阶段编写程序。执行阶段由程序调用板端已有的定位、规划、避障、动作和观测能力，根据回执推进，目标是无需 Codex 接手。以后通过语音或对话召回任务。具体任务由示教决定，「88」视频里的跑腿路线是应用示例。执行技能优先采用原厂能力。
 
+- [新 Windows 电脑安装与工作台启动](docs/TEACHING_WORKBENCH.md#新-windows-电脑首次使用)
+- [给接手人的示教操作流程](docs/TEACHING_HANDOFF.md)
 - [Codex 控制与地图核验交接](docs/HANDOFF_CONTROL.md)
 - [Codex 真机直接控制](docs/TEACHING_WORKBENCH.md#codex-直接控制)
 - [项目实施计划](docs/PROJECT_PLAN.md)
@@ -30,6 +32,6 @@
 
 `third_party/bumble/` 固定为上游commit `4ff5ac0d8475b233179ad71bda82cddbb568f5af`，使用源码快照保存，逐文件哈希见`references/bumble/source-lock.json`；不在这里修改上游代码。
 
-论文参考资产的离线验证使用 `python tools/verify_project.py`。项目回归使用 `python -m unittest discover -s tests -v`。两项均在本地运行。
+论文参考资产的离线验证使用 `python tools/verify_project.py`，依赖本机归档资产。项目回归使用 `python -m pytest -o "pythonpath=src tools" tests`，按所测模块安装其依赖。两项均在本地运行。
 
 Windows部署预览：`python tools/ssh_readonly.py plan --board brain`，该操作不解密密码或连接设备。当前板端包的统一入口是`configs/readonly_delivery.json`；实际SSH操作与中断回收见WINDOWS_SSH。

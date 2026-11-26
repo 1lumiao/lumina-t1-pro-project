@@ -784,13 +784,18 @@ def learning_operation_timeout():
     return 2 * max(timeout, 600) + 300 if timeout is not None else None
 
 
+def remember_pending_dialogue(record):
+    ACTIVE.parent.mkdir(parents=True, exist_ok=True)
+    save(ACTIVE.with_name("pending-codex.json"), record)
+
+
 def _start_learning_dialogue(launch):
     from t1_dialogue_relay import relay_request
     from t1_workbench_status import read
 
     run_id = launch["run_id"]
     folder = ROOT / "runs" / f"dialogue_{run_id}"
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     try:
         result = relay_request(folder, run_id, {"action": "start", "launch": launch}, ROOT / "tools/t1_dialogue_remote.py")
     except (OSError, RuntimeError) as error:
@@ -800,7 +805,7 @@ def _start_learning_dialogue(launch):
     uncertain = (result['status'] in ('start_unconfirmed', 'relay_error', 'not_found')
                  and read(folder / 'request.json') == launch)
     if uncertain or result["status"] in ("launched", "attached", "running", "starting"):
-        save(ACTIVE.with_name("pending-codex.json"), {"run_id": run_id, "operation": "learning", "cue": launch["cue"]})
+        remember_pending_dialogue({"run_id": run_id, "operation": "learning", "cue": launch["cue"]})
         result.update(status="awaiting_codex", run_id=run_id, windows_run=str(folder), start_unconfirmed=uncertain)
     return result
 
@@ -959,7 +964,7 @@ def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=N
                  route_binding=None, program_watch=False):
     from t1_dialogue_relay import relay_request
     folder = ROOT / "runs" / f"dialogue_{session_id}"
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     launch = {"run_id": session_id, "cue": cue, "execute": execute, "task_session": task_session,
               "listen": listen}
     if max_decisions is not None:
@@ -983,7 +988,7 @@ def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=N
         pending = {"run_id": session_id, "operation": "execution", "cue": cue}
         if program_watch:
             pending['program_watch'] = True
-        save(ACTIVE.with_name("pending-codex.json"), pending)
+        remember_pending_dialogue(pending)
         status = "awaiting_codex"
         if program_watch:
             status = "program_start_unknown" if uncertain else "program_started"
@@ -1005,7 +1010,7 @@ def cancel_teaching(session_id):
     terminal = saved_terminal(folder, command)
     if terminal is not None:
         return terminal
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     return relay_request(folder, session_id, command, ROOT / 'tools/t1_dialogue_remote.py')
 
 
@@ -1343,12 +1348,12 @@ def main():
                 video = connection.brain.upload_video(source)
             from t1_dialogue_relay import relay_request
             folder = ROOT / "runs" / f"dialogue_{session}"
-            folder.mkdir(exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             launch = {"run_id": session, "operation": "learn", "video": video, "cue": args.cue, "notes": args.notes}
             result = relay_request(folder, session, {"action": "start", "launch": launch},
                                    ROOT / "tools/t1_dialogue_remote.py")
             if result["status"] in ("launched", "attached"):
-                save(ACTIVE.with_name("pending-codex.json"), {"run_id": session, "operation": "learning", "cue": args.cue})
+                remember_pending_dialogue({"run_id": session, "operation": "learning", "cue": args.cue})
                 result.update(status="awaiting_codex", run_id=session, windows_run=str(folder))
         print(json.dumps(result, ensure_ascii=False))
         return int(result["status"] in ("blocked", "failed", "relay_error"))

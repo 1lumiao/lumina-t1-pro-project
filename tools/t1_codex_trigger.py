@@ -97,17 +97,20 @@ def current_target(api, uia):
     document = main[0]
     editors = [element for element in elements(api, document, uia.UIA_EditControlTypeId, uia)
                if element.CurrentIsEnabled and not element.CurrentIsOffscreen]
-    if len(editors) != 1:
+    # The file tree can expose another visible Edit element in the same document.
+    composers = [element for element in editors
+                 if " ".join((element.CurrentName or "").split()).casefold()
+                 in ("和 codex 一起工作", "work with codex")]
+    candidates = composers or editors
+    if len(candidates) != 1:
         raise RuntimeError("无法唯一识别 Codex 输入框，未发送")
-    editor = editors[0]
+    editor = candidates[0]
     buttons = [element.CurrentName or "" for element in elements(api, document, uia.UIA_ButtonControlTypeId, uia)]
     mode = [label for label in buttons if "当前模式" in label or "current mode" in label.casefold()]
     if mode:
         codex_page = any(re.search(r"\bCodex\b", label, re.IGNORECASE) for label in mode)
     else:
-        # Current desktop builds expose the composer name instead of a mode button.
-        name = " ".join((editor.CurrentName or "").split()).casefold()
-        codex_page = name in ("和 codex 一起工作", "work with codex")
+        codex_page = bool(composers)
     if not codex_page:
         raise RuntimeError("无法核验当前页面是 Codex 对话，未发送")
     models = [label for label in buttons if re.match(r"^(GPT-|o\d)", label) and len(label) < 70]
@@ -198,15 +201,20 @@ def trigger(folder, run_id, operation, target=None, *, verification=False, reque
             packet['request_id'] = request_id
         write_packet(path, packet)
     if operation == "control":
-        command = f"chat_t1.py control accept {run_id} --ticket {ticket_id}"
+        entry, arguments = "chat_t1.py", f"control accept {run_id} --ticket {ticket_id}"
     elif verification:
-        command = f"t1_codex_trigger.py acknowledge {run_id} --ticket {ticket_id}"
+        entry, arguments = "t1_codex_trigger.py", f"acknowledge {run_id} --ticket {ticket_id}"
     else:
-        command = f"chat_t1.py dialogue next {run_id} --ticket {ticket_id} --wait 24"
+        entry, arguments = "chat_t1.py", f"dialogue next {run_id} --ticket {ticket_id} --wait 24"
+    executable = Path(sys.executable)
+    if executable.name.lower() == "pythonw.exe":
+        executable = executable.with_name("python.exe")
+    python_path = executable.as_posix().replace("'", "''")
+    script_path = (ROOT / "tools" / entry).as_posix().replace("'", "''")
     label = {"finish": "结束并学习", "relearn": "用原录制重学", "run": "运行／预览", "trigger": "对话触发验证"}.get(operation, operation)
     prompt = (f"【元仔工作台 · {label} · 票据 {ticket_id}】用户已在工作台点击此操作，本条由按钮自动发送。"
-        f"项目 D:/1_science_research/Lumina，运行编号 {run_id}。"
-        f"先在该目录执行 python -X utf8 tools/{command}。")
+        f"项目 {ROOT.as_posix()}，运行编号 {run_id}。"
+        f"先用 PowerShell 执行下面的命令。\n& '{python_path}' -X utf8 '{script_path}' {arguments}\n")
     if operation == "control":
         cue = read(folder / "request.json").get("cue")
         if isinstance(cue, str) and 0 < len(cue) <= 240:

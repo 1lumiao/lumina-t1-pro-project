@@ -23,7 +23,7 @@ Set-Location lumina-t1-pro-project
 
 ## 本地环境与运行命令
 
-在 Lumina 项目根目录启动。原机验证用带 CUDA 的 Python 环境，包含 PyTorch 2.7.1+cu118、OpenCV 4.13、NumPy、faster-whisper 1.2.1、CTranslate2 4.9.1、PyAV、Pillow 和 Tk。实时版的 Whisper 用 CUDA 的 `int8_float16`，固定方向离线版的 Whisper 用 CPU INT8。FFmpeg 和 FFprobe 需在 PATH 上，实时设备采集还需 FFmpeg 支持 DirectShow。若使用接手人的 Python 环境，把两个启动脚本的 `-PythonExecutable` 指向该解释器。
+在 Lumina 项目根目录启动。主动倾听使用单独的 CUDA Python 环境。先安装适合本机 CUDA 环境的 PyTorch，再用该解释器执行 `-m pip install -r configs/active-listening-requirements.txt`。原机通过验证的 PyTorch 版本为 2.7.1+cu118。实时版 Whisper 用 CUDA 的 `int8_float16`，固定方向离线版的 Whisper 用 CPU INT8，两个入口的 MoMuSE 均使用 CUDA。实时界面需要 Tk，Windows 摄像头及麦克风采集需要支持 DirectShow 的 FFmpeg。FFmpeg 和 FFprobe 可位于 PATH，也可给固定方向脚本传 `-FFmpeg` 和 `-FFprobe`，给实时脚本传 `-FFmpeg`。新设备用 `-PythonExecutable` 指向自己的环境，放在 `.venv/active-listening` 时脚本可以直接找到。
 
 ```powershell
 # 摄像头与麦克风现场入口。打开窗口后点「开始」，完成后点「停止」。

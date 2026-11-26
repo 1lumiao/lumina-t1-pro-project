@@ -66,7 +66,7 @@ def target_info(store_path, board):
 
 def validate_bundle(package, expected_sha256):
     """A manifest alone is not trusted: first match the independently saved ZIP hash."""
-    content = Path(package).read_bytes()
+    content = package if isinstance(package, bytes) else Path(package).read_bytes()
     if len(content) > 10 * 1024 * 1024 or hashlib.sha256(content).hexdigest() != expected_sha256:
         raise ValueError("Bundle SHA256 or size check failed")
     members = {}

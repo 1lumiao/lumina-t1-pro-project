@@ -38,9 +38,21 @@
 
 ## 启动与使用
 
+### 新 Windows 电脑首次使用
+
+在有仓库读取权限的 Windows 电脑上取得项目。安装 64 位 Python 3.13，启用安装器的 Tcl/Tk 项。从项目根目录打开 PowerShell。首次安装依赖后，工作台、地图页及本地 CLI 共用这一个环境。ROS 2 和原厂程序在元仔端运行。
+
 ```powershell
-& D:/anaconda3/python.exe D:/1_science_research/Lumina/tools/teach_t1_board.py
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r configs/windows-workbench-requirements.txt
+.\.venv\Scripts\python.exe -X utf8 tools/teach_t1_board.py
 ```
+
+加 `--map` 可以直接打开地图页，窗口能够在未连接元仔时启动。若 Python 安装缺少 `init.tcl` 或 `tk.tcl`，在同一个 Python 安装器中补装 Tcl/Tk，再用上面的解释器重开。项目目录可以含中文与空格，放在当前 Windows 用户有写权限的位置。
+
+首次连接前，按 Windows SSH 文档在该用户下录入实际地址、主机指纹和凭据。需要录制学习或使用「Codex 控制」时，打开 Windows Codex 桌面里的一个已经建立的本机对话，先在「任务与回执」点「验证对话触发（不连接元仔）」并查看接收结果。票据使用启动工作台的 Python 和当前项目的绝对路径。Codex 桌面界面及投递失败可在同页查看，地图页的连接错误单独显示。 [首次录入 SSH](WINDOWS_SSH.md#新电脑首次录入) · [新示教流程](TEACHING_HANDOFF.md)
+
+### 日常示教
 
 1. 填写召回词，点 **开始示教**，显示录制已开始后走完整个任务。录制机载 RGB-D、里程计和实测关节。
 2. 转弯前后和任务交界处留下清楚视野；可以使用 **记录当前节点** 补充说明。

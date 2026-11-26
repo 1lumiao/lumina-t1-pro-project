@@ -7,12 +7,15 @@ param(
     [string]$AudioDevice,
     [string]$Receipt,
     [switch]$Headless,
-    [string]$PythonExecutable = 'D:/anaconda3/envs/torch_gpu/python.exe'
+    [string]$PythonExecutable,
+    [string]$FFmpeg = 'ffmpeg'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path -Parent $PSScriptRoot
-$liveArguments = @('-X', 'utf8', '-m', 'tools.active_listening_live', '--language', $Language)
+. (Join-Path $PSScriptRoot 'active_listening_python.ps1')
+$PythonExecutable = Resolve-ActiveListeningPython $PythonExecutable $projectDirectory
+$liveArguments = @('-X', 'utf8', '-m', 'tools.active_listening_live', '--language', $Language, '--ffmpeg', $FFmpeg)
 if ($Replay) {
     $liveArguments += @('--replay', (Resolve-Path -LiteralPath $Replay).Path)
 }

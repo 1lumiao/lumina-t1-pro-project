@@ -40,7 +40,7 @@ def prepare(cue, mode, *, board="brain", scenario="normal"):
         raise ValueError("无效的模拟反馈场景")
     run_id = new_session_id()
     folder = folder_for(run_id)
-    folder.mkdir()
+    folder.mkdir(parents=True)
     write_packet(folder / "request.json", {"run_id": run_id, "operation": "control", "mode": mode,
         "execute": mode == "live", "cue": cue, "board": board, "scenario": scenario})
     return {"status": "awaiting_codex", "run_id": run_id, "windows_run": str(folder)}

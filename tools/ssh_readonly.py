@@ -28,13 +28,20 @@ def save(path, value):
 
 
 def inputs(args):
-    delivery_path = args.delivery.resolve()
+    delivery_path = (args.delivery or DEFAULT_DELIVERY).resolve()
     if not delivery_path.is_relative_to(ROOT):
         raise ValueError("Delivery metadata must remain in the project")
     delivery = json.loads(delivery_path.read_text(encoding="utf-8"))
     package = (ROOT / delivery["package"]).resolve()
     if not package.is_relative_to(ROOT):
         raise ValueError("Package path escapes the project")
+    if args.delivery is None and not package.exists():
+        from build_readonly_bundle import build_bytes
+
+        package, metadata = build_bytes(ROOT)
+        delivery = {"sha256": metadata["sha256"], "bundle_source": "workspace_sources"}
+    else:
+        delivery["bundle_source"] = "configured_archive"
     members = validate_bundle(package, delivery["sha256"])
     expected = None
     if args.expected_map:
@@ -45,7 +52,13 @@ def inputs(args):
         raise ValueError("Localization requires --expected-map")
     if not 3 <= args.duration <= 30:
         raise ValueError("Duration must be 3–30 seconds")
-    target = target_info(args.credentials, args.board)
+    try:
+        target = target_info(args.credentials, args.board)
+    except FileNotFoundError:
+        if args.operation != "plan":
+            raise ValueError("此电脑尚未录入板卡凭据，见 docs/WINDOWS_SSH.md") from None
+        target = {"board": args.board, "blockers": ["local_ssh_configuration_missing"],
+                  "setup_help": "docs/WINDOWS_SSH.md"}
     return delivery, members, expected, target
 
 
@@ -212,7 +225,7 @@ def main():
         sub.add_argument("--board", required=True, choices=("brain", "motion_control"))
         sub.add_argument("--credentials", type=Path, default=DEFAULT_STORE)
         if operation in ("plan", "capture"):
-            sub.add_argument("--delivery", type=Path, default=DEFAULT_DELIVERY)
+            sub.add_argument("--delivery", type=Path)
             sub.add_argument("--mode", choices=("inventory", "localization"), default="inventory")
             sub.add_argument("--expected-map", type=Path)
             sub.add_argument("--duration", type=float, default=8.0)
@@ -234,6 +247,7 @@ def main():
         if args.operation == "plan":
             delivery, members, expected, target = inputs(args)
             result = {"operation": "offline_plan", "target": target, "bundle_sha256": delivery["sha256"],
+                      "bundle_source": delivery["bundle_source"],
                       "source_files": len(members), "mode": args.mode, "ready_to_connect": not target["blockers"],
                       "password_decrypted": False, "connected": False, "motion_commands_sent": False}
         elif args.operation == "configure": result = configure(args)
