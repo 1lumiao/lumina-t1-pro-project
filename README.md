@@ -1,11 +1,12 @@
 # Lumina：启元 T1 一次示教、自主学习与长程记忆
 
-目标为启元 T1「元仔」从一次示教自动拆解任务、为导航段生成 VLN 指令，并保存可重启恢复的任务记忆。示教解析、学习、重学和任务中的模型判断统一交给当前本机 Codex 对话；Windows 转发观测和回复，板端采集、同图定位并使用原厂规划、避障和技能执行。以后通过语音或对话召回任务。具体任务由示教决定，「88」视频里的跑腿路线是应用示例。执行技能优先采用原厂能力。
+目标为启元 T1「元仔」从一次示教视频拆解任务、生成可执行程序，并保存可重启恢复的任务记忆。Codex 在学习阶段编写程序。执行阶段由程序调用板端已有的定位、规划、避障、动作和观测能力，根据回执推进，目标是无需 Codex 接手。以后通过语音或对话召回任务。具体任务由示教决定，「88」视频里的跑腿路线是应用示例。执行技能优先采用原厂能力。
 
 - [Codex 控制与地图核验交接](docs/HANDOFF_CONTROL.md)
 - [Codex 真机直接控制](docs/TEACHING_WORKBENCH.md#codex-直接控制)
 - [项目实施计划](docs/PROJECT_PLAN.md)
 - [最近交接、当前状态与下一步](docs/STATUS.md)
+- [元仔示教路线交接](docs/TEACHING_HANDOFF.md)
 - [主动倾听本机程序与技术路线](docs/ACTIVE_LISTENING.md)
 - [主动倾听开发交接](docs/ACTIVE_LISTENING_HANDOFF.md)
 - [本机 Codex 示教学习与任务执行](docs/TEACHING_WORKBENCH.md#本机-codex-对话执行)
