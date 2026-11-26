@@ -1,4 +1,38 @@
 {
+  "20261122_171418_teaching_75f11e3d": {
+    "version": 4,
+    "map_id": "3",
+    "map_version": "1f3fc98dc7984c4281faff214d6aa319",
+    "route_evidence": {"S1W1": ["F05", "F06", "F07"], "S4W1": ["F11", "F12"]},
+    "exact_stations": ["S1W1", "S4W1"],
+    "handoff_kinds": {"3": "pickup", "5": "delivery"},
+    "verified_action_conditions": {"2": "机身保持停稳，承接侧前臂已向机身前方伸到递袋人可放置袋子的姿态，并能保持"},
+    "board_perception": {
+      "3": {
+        "prompt": "请把袋子递给我。松手后请让开，我会确认袋子挂稳再返回。",
+        "checks": [
+          {"model": "handoff-s-v1", "facts": {"bag_supported": true, "giver_released": true}},
+          {"model": "departure-region-v1", "facts": {"departure_clear": true}}
+        ]
+      },
+      "5": {
+        "prompt": "我已到交付位置，请取走袋子。",
+        "checks": [
+          {"model": "receiver-transfer-v1", "facts": {"bag_transferred": true}}
+        ]
+      }
+    },
+    "program": {
+      "schema_version": 1,
+      "cells": [
+        "robo.navigate()",
+        "robo.learned_action()",
+        "scene = robo.observe()\nif scene.vision_status == 'unavailable':\n    robo.ask_user('pickup', '请把袋子递给我。松手、挂稳并让开后，请在工作台确认。')\nelse:\n    robo.ask_codex('需要结合本次门外观测核对交接。')",
+        "robo.navigate()",
+        "robo.ask_user('delivery', '已到{target}。请取走袋子，然后在工作台确认交付。')"
+      ]
+    }
+  },
   "20261120_205935_teaching_167f7b62": {
     "version": 3,
     "source_session_id": "20261120_171406_teaching_8e713dce",

@@ -192,7 +192,8 @@ def _clearance_check(swept, resolution, endpoint_clearance, probe):
     return clear, constrained
 
 
-def plan_clearance_route(raster, start, goal, radius, *, local, factory_path=None, reference_path=None, cancelled):
+def plan_clearance_route(raster, start, goal, radius, *, local, factory_path=None, reference_path=None,
+                         return_factory_path=False, cancelled):
     """Prefer clearance up to one footprint diameter, keeping JPS on ties."""
     original = None
     if factory_path:
@@ -237,7 +238,7 @@ def plan_clearance_route(raster, start, goal, radius, *, local, factory_path=Non
         probe = min(maximum, radius + level * step)
         clear, constrained = _clearance_check(swept, raster[0].resolution, endpoints, probe)
         if original is not None and clear(original):
-            best = ([], probe)
+            best = (original if return_factory_path else [], probe)
             low = level + 1
             continue
         if reference is not None and clear(reference):
@@ -404,3 +405,29 @@ def stop_candidates(static, global_costs, local_costs, taught, *, footprint_m, s
                            'offset_m': offset, 'obstacle_cost': cost})
     candidates.sort(key=lambda p: (p['offset_m'] != 0, p['offset_m']/search_m + p['obstacle_cost']/99, p['offset_m']))
     return candidates
+
+
+def wider_passage_stops(rasters, candidates, radius):
+    """Rank footprint-valid passage candidates by their usable clearance."""
+    scored = []
+    ceiling = 2 * radius
+    tolerance = rasters[0][0].resolution / 8
+    for choice in candidates:
+        point = choice['x_m'], choice['y_m']
+
+        def clears(reach):
+            return all(footprint_cost(raster, point, reach, require_coverage=index < 2) is not None
+                       for index, raster in enumerate(rasters))
+
+        if clears(ceiling):
+            scored.append((choice, ceiling))
+            continue
+        low, high = radius, ceiling
+        while high - low > tolerance:
+            middle = (low + high) / 2
+            if clears(middle):
+                low = middle
+            else:
+                high = middle
+        scored.append((choice, low))
+    return sorted(scored, key=lambda item: (-item[1], item[0]['offset_m'], item[0]['obstacle_cost']))

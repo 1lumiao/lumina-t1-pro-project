@@ -13,6 +13,371 @@ from t1_workbench_status import operator_handoff_reply, record_progress, view
 RUN = "20261118_203000_teaching_a1b2c3d4"
 
 
+def test_stop_reaches_command_channel_while_data_requests_are_busy(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge
+
+    bridge = LiveRunBridge(tmp_path, RUN)
+    calls = []
+    monkeypatch.setattr(bridge, '_board', lambda: SimpleNamespace(cancel=lambda: (
+        calls.append(RUN) or {'status': 'cancel_requested'})))
+    monkeypatch.setattr(bridge, 'watch_stop', lambda: None)
+    with bridge.data_lock:
+        assert bridge.run({'action': 'stop'})['status'] == 'cancel_requested'
+    assert calls == [RUN]
+
+
+def test_inferred_process_exit_keeps_original_stop_action(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge
+
+    write_packet(tmp_path / 'request.json', {'run_id': RUN, 'execute': True})
+    write_packet(tmp_path / 'terminal.json', {
+        'status': 'blocked', 'error': '板端进程已退出，未写出终态'})
+    calls = []
+    bridge = LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: SimpleNamespace(cancel=lambda: (
+        calls.append(RUN) or {'status': 'cancel_requested'})))
+    monkeypatch.setattr(bridge, 'watch_stop', lambda: None)
+    assert bridge.run({'action': 'stop'})['status'] == 'cancel_requested'
+    assert calls == [RUN] and not bridge.finished
+
+
+def test_stop_pending_displays_current_upper_receipt_before_prior_navigation_stop(tmp_path):
+    write_packet(tmp_path / 'dialogue-progress.json', {'status': 'running', 'receipt': {'stop_confirmed': True}})
+    write_packet(tmp_path / 'terminal.json', {'status': 'upper_stop_unconfirmed', 'brain_stop_confirmed': True,
+        'upper_stop': {'stop_confirmed': False}, 'upper_release': {'released': True}})
+    assert view(tmp_path)['stop'] == '停稳未确认 · 上肢约束已解除'
+
+
+def test_event_cursor_is_reused_after_pending_read_fails(tmp_path, monkeypatch):
+    import t1_dialogue_remote as dialogue
+
+    event = {'event': 'motion_feedback', 'tool': 'navigate_to_stop',
+             'waypoint_id': 'via', 'action_id': 'A0001'}
+    offsets = []
+
+    def events(_sftp, _path, offset, emit):
+        offsets.append(offset)
+        if not offset:
+            emit(event)
+        return 1
+
+    source = dialogue.BoardRun(SimpleNamespace(base='/board', sftp=None), RUN)
+    monkeypatch.setattr(source, 'status', lambda: {'status': 'running'})
+    monkeypatch.setattr(dialogue, 'read_run_events', events)
+    bridge = dialogue.LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: source)
+    reads = iter((OSError('待处理请求短时断线'), FileNotFoundError()))
+
+    def get(*_args):
+        raise next(reads)
+
+    monkeypatch.setattr(source, 'get', get)
+    with pytest.raises(OSError, match='短时断线'):
+        bridge.run({'action': 'next', 'wait': 0, 'after_id': None})
+    bridge.run({'action': 'next', 'wait': 0, 'after_id': None})
+    assert offsets == [0, 0]
+    assert json.loads((tmp_path / 'waypoint-receipts.json').read_bytes()) == [event]
+    assert json.loads((tmp_path / 'event-cursor.json').read_bytes()) == {'offset': 1}
+
+
+def test_missing_launch_recovers_the_prepared_run_without_changing_identity(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge
+
+    launch = {'run_id': RUN, 'cue': '取外卖', 'task_session': None, 'execute': True, 'program_watch': True}
+    write_packet(tmp_path / 'request.json', launch)
+    calls = []
+    statuses = iter(({'status': 'not_found'}, {'status': 'running'}))
+
+    def run(command, **_options):
+        calls.append(command)
+        return {'status': 'launched'}
+
+    def get(*_args):
+        raise FileNotFoundError()
+
+    source = SimpleNamespace(brain=SimpleNamespace(release='/release', run=run),
+                             status=lambda: next(statuses), get=get)
+    bridge = LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: source)
+    command = {'action': 'next', 'wait': 0., 'after_id': None}
+    assert bridge.run(command)['status'] == 'launched'
+    assert bridge.run(command)['status'] == 'running'
+    assert len(calls) == 1 and calls[0][calls[0].index('--run-id') + 1] == RUN
+
+
+def test_watcher_continues_after_bad_packet_and_reads_new_request_after_lost_ack(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge
+
+    bridge = LiveRunBridge(tmp_path, RUN)
+    observed = []
+    first, second = 'a' * 32, 'b' * 32
+    monkeypatch.setattr(bridge.program_changed, 'wait', lambda _seconds: None)
+
+    def request(command):
+        observed.append(command)
+        if len(observed) == 1:
+            raise ValueError('单条状态包格式错误')
+        if len(observed) == 2:
+            return {'status': 'decision_required', 'request': {'request_id': first}}
+        bridge.finished = True
+        return {'status': 'operator_confirmation_required', 'request': {'request_id': second}}
+
+    monkeypatch.setattr(bridge, 'run', request)
+    bridge._follow_program()
+    assert [row['action'] for row in observed] == ['next', 'next', 'next']
+    assert [row['after_id'] for row in observed] == [None, None, first]
+    assert observed[-1]['wait'] == 0.
+
+
+def test_definitive_codex_failure_is_forwarded_to_current_perception_request(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge, LocalRun
+
+    request_id = 'a' * 32
+    peer = tmp_path / 'peer'
+    folder = peer / 'dialogue' / request_id
+    folder.mkdir(parents=True)
+    (tmp_path / request_id).mkdir()
+    write_packet(folder.parent / 'pending.json', {'request_id': request_id})
+    write_packet(tmp_path / request_id / 'request.json', {'stage': 'perception-exception'})
+    bridge = LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: LocalRun(peer))
+    command = {'action': 'exception_unavailable', 'request_id': request_id, 'error': '未取得已绑定的对话'}
+    assert bridge.run(command)['status'] == 'exception_provider_unavailable'
+    assert json.loads((folder / 'codex-unavailable.json').read_bytes()) == {
+        'request_id': request_id, 'error': command['error']}
+    assert bridge.run({**command, 'request_id': 'b' * 32})['status'] == 'request_changed'
+
+
+def test_prepared_codex_ticket_can_continue_in_same_reopened_conversation(tmp_path, monkeypatch):
+    import t1_codex_trigger as delivery
+
+    request_id = 'a' * 32
+    thread_id = '01a1ed83-eccc-7003-b106-f0ee35db4ec1'
+    target = {'thread_id': thread_id, 'title': '原对话', 'window': 1}
+    write_packet(tmp_path / 'codex-trigger.json', {'request_id': request_id, 'status': 'prepared', 'target': target})
+    assert view(tmp_path)['retry_allowed']
+    observed = {**target, 'title': '原对话重开', 'window': 2}
+    monkeypatch.setattr(delivery, 'capture_target', lambda: observed)
+    monkeypatch.setattr(delivery, 'find_codex_cli', lambda _target: 'codex.exe')
+    monkeypatch.setattr(delivery.subprocess, 'run', lambda *_args, **_kwargs: SimpleNamespace(returncode=0,
+        stdout=f'Queued message aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa for thread {thread_id}.', stderr=''))
+    result = trigger(tmp_path, RUN, 'run', target, request_id=request_id, retry=True)
+    assert result['status'] == 'submitted' and result['target_thread_id'] == thread_id
+    assert result['request_id'] == request_id
+
+
+def test_grounding_list_reply_keeps_workbench_status_readable(tmp_path):
+    response = [{'label': '外卖袋', 'box_2d': [20, 25, 60, 75]}]
+    record_progress(tmp_path, {'status': 'submitted'}, {'action': 'reply', 'response': response})
+    values = view(tmp_path)
+    assert values['decision'] == '目标列表（1 项）'
+    assert values['status'] == '决策已提交，等待新回执'
+
+
+def test_execution_with_lost_launch_ack_keeps_original_run(tmp_path, monkeypatch):
+    import t1_agent_remote as agent
+    import t1_dialogue_relay as relay
+
+    active = tmp_path / 'active.json'
+    (tmp_path / 'runs').mkdir()
+    monkeypatch.setattr(agent, 'ROOT', tmp_path)
+    monkeypatch.setattr(agent, 'ACTIVE', active)
+
+    def lost_response(folder, run_id, command, _entry):
+        assert run_id == RUN
+        if command['action'] == 'status':
+            return {'status': 'running'}
+        write_packet(folder / 'request.json', command['launch'])
+        raise RuntimeError('启动回执断开')
+
+    monkeypatch.setattr(relay, 'relay_request', lost_response)
+    uncertain = agent.run_teaching('取外卖', RUN, execute=True, program_watch=True)
+    assert uncertain['status'] == 'program_start_unknown' and uncertain['run_id'] == RUN
+    saved = json.loads(active.with_name('pending-codex.json').read_bytes())
+    assert saved['run_id'] == RUN and saved['program_watch'] is True
+    resumed = agent.resume_teaching_run()
+    assert resumed['run_id'] == RUN and resumed['status'] == 'program_started'
+
+
+def test_learning_with_lost_launch_ack_preserves_the_original_request(tmp_path, monkeypatch):
+    import t1_agent_remote as agent
+    import t1_dialogue_relay as relay
+
+    active = tmp_path / 'active.json'
+    (tmp_path / 'runs').mkdir()
+    monkeypatch.setattr(agent, 'ROOT', tmp_path)
+    monkeypatch.setattr(agent, 'ACTIVE', active)
+
+    def lost_response(folder, run_id, command, _entry):
+        assert run_id == RUN and command['launch']['operation'] == 'relearn'
+        write_packet(folder / 'request.json', command['launch'])
+        raise RuntimeError('启动回执断开')
+
+    monkeypatch.setattr(relay, 'relay_request', lost_response)
+    result = agent.relearn_teaching('取外卖', RUN)
+    assert result['status'] == 'awaiting_codex' and result['start_unconfirmed'] is True
+    assert agent.resume_teaching_run()['run_id'] == RUN
+    assert json.loads(active.with_name('pending-codex.json').read_bytes())['operation'] == 'learning'
+
+
+def test_board_start_with_lost_ack_starts_same_run_watch(tmp_path, monkeypatch):
+    from t1_dialogue_remote import LiveRunBridge
+
+    def lost_response(*_args, **_kwargs):
+        raise RuntimeError('无法读回板端的启动结果')
+
+    bridge = LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: SimpleNamespace(
+        brain=SimpleNamespace(release='/release', run=lost_response)))
+    watched = []
+    monkeypatch.setattr(bridge, 'watch_program', lambda: watched.append(RUN))
+    launch = {'run_id': RUN, 'cue': '取外卖', 'task_session': None, 'execute': True, 'program_watch': True}
+    result = bridge.run({'action': 'start', 'launch': launch})
+    assert result['status'] == 'start_unconfirmed'
+    assert watched == [RUN] and json.loads((tmp_path / 'request.json').read_bytes()) == launch
+
+
+def test_stop_ack_timeout_recovers_same_run_without_relaunching(tmp_path, monkeypatch):
+    import threading
+    from t1_dialogue_remote import LiveRunBridge
+
+    calls = []
+    finished = threading.Event()
+    bridge = LiveRunBridge(tmp_path, RUN)
+    bridge.board_upper_peer = True
+
+    def request(action, _command):
+        calls.append(action)
+        if calls == ['stop']:
+            raise RuntimeError('首次停止回执丢失')
+        if action == 'stop':
+            return {'status': 'cancel_requested'}
+        if 'stop' == calls[-2] and calls.count('stop') == 2:
+            bridge.finished = True
+            finished.set()
+            return {'status': 'cancelled', 'stop_confirmed': True}
+        return {'status': 'running'}
+
+    monkeypatch.setattr(bridge, '_request', request)
+    result = bridge.run({'action': 'stop'})
+    assert result['status'] == 'stop_feedback_lost'
+    assert finished.wait(2)
+    assert calls == ['stop', 'status', 'stop', 'status']
+    assert json.loads((tmp_path / 'stop-intent.json').read_bytes())['board_acknowledged'] is True
+
+
+def test_cancelled_before_start_has_no_motion_terminal(tmp_path, monkeypatch):
+    import t1_agent
+    from lumina.t1_teaching_capture import cancellation_file
+
+    run = tmp_path / RUN
+    cancellation_file(run).touch()
+    monkeypatch.setattr(t1_agent.subprocess, 'Popen', lambda *_a, **_kw: pytest.fail('取消后不能启动任务'))
+    ready = t1_agent.detached_status(run)
+    assert ready['status'] == 'cancelled' and ready['stop_confirmed'] and not ready['motion_commands_sent']
+    assert t1_agent.launch_detached(run, None)['status'] == 'cancelled'
+
+
+@pytest.mark.parametrize("confirmation", ["pickup", "delivery"])
+def test_program_confirmation_is_shown_as_operator_work(tmp_path, confirmation):
+    request_id = "a" * 32
+    write_packet(tmp_path / 'request.json', {'run_id': RUN, 'execute': True})
+    request = {'request_id': request_id, 'stage': 'operator-confirmation',
+               'task': json.dumps({'confirmation': confirmation, 'step_number': 3,
+                                   'prompt': '现场确认', 'target': '本次地点'})}
+    record_progress(tmp_path, {'status': 'operator_confirmation_required', 'request': request}, {'action': 'next'})
+    values = view(tmp_path)
+    assert values['handoff_confirmation_request_id'] == request_id
+    assert values['operator_confirmation'] == confirmation
+    assert values['operator_prompt'] == '现场确认'
+
+
+def test_result_folder_preserves_route_and_each_waypoint_readback(tmp_path):
+    route = {'map': {'map_id': '3'}, 'stages': [{'step': 1, 'goals': [{'id': 'via'}, {'id': 'end'}]}]}
+    first = {'event': 'motion_feedback', 'tool': 'navigate_to_stop', 'action_id': 'A000001',
+             'waypoint_id': 'via', 'stop_confirmed': True}
+    second = {**first, 'action_id': 'A000002', 'waypoint_id': 'end'}
+    record_progress(tmp_path, {'status': 'running', 'events': [{'event': 'route_plan', 'route': route}, first]},
+                    {'action': 'next'})
+    record_progress(tmp_path, {'status': 'completed_by_stage_confirmation', 'events': [first, second]},
+                    {'action': 'next'})
+    assert json.loads((tmp_path / 'route-plan.json').read_bytes()) == route
+    assert json.loads((tmp_path / 'waypoint-receipts.json').read_bytes()) == [first, second]
+
+
+@pytest.mark.parametrize('action', ['next', 'status'])
+def test_terminal_reads_remaining_waypoint_events(tmp_path, monkeypatch, action):
+    import t1_dialogue_remote as dialogue
+
+    source = dialogue.BoardRun(SimpleNamespace(base='/board', sftp=None), RUN)
+    monkeypatch.setattr(source, 'status', lambda: {'status': 'cancelled', 'stop_confirmed': True})
+    events = [{'event': 'motion_feedback', 'tool': 'navigate_to_stop', 'waypoint_id': goal, 'action_id': f'A{i}'}
+              for i, goal in enumerate(('via', 'end'))]
+
+    def read_batch(_sftp, _path, offset, emit):
+        if offset < len(events):
+            emit(events[offset])
+            return offset + 1
+        return offset
+
+    monkeypatch.setattr(dialogue, 'read_run_events', read_batch)
+    bridge = dialogue.LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: source)
+    result = bridge.run({'action': action, 'wait': 0., 'after_id': None})
+    assert result['status'] == 'cancelled'
+    assert json.loads((tmp_path / 'waypoint-receipts.json').read_bytes()) == events
+
+
+@pytest.mark.parametrize('action', ['next', 'status'])
+def test_terminal_receipt_survives_event_channel_failure(tmp_path, monkeypatch, action):
+    import t1_dialogue_remote as dialogue
+
+    source = dialogue.BoardRun(SimpleNamespace(base='/board', sftp=None), RUN)
+    monkeypatch.setattr(source, 'status', lambda: {'status': 'cancelled', 'stop_confirmed': True})
+
+    def unavailable(*_args, **_options):
+        raise TimeoutError('暂时读不到日志')
+
+    monkeypatch.setattr(source, 'events', unavailable)
+    bridge = dialogue.LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: source)
+    result = bridge.run({'action': action, 'wait': 0., 'after_id': None})
+    assert result['status'] == 'cancelled' and result['stop_confirmed'] is True
+    assert result['event_read_error'] == '暂时读不到日志'
+    assert json.loads((tmp_path / 'terminal.json').read_bytes())['stop_confirmed']
+
+
+def test_cancel_during_upload_prevents_publication_of_new_operator_reply(tmp_path, monkeypatch):
+    import t1_dialogue_remote as dialogue
+
+    request_id = 'a' * 32
+    folder = tmp_path / request_id
+    folder.mkdir()
+    peer_run = tmp_path / 'peer'
+    reply_dir = peer_run / 'dialogue' / request_id
+    reply_dir.mkdir(parents=True)
+    pending = {'request_id': request_id}
+    write_packet(reply_dir.parent / 'pending.json', pending)
+    write_packet(tmp_path / 'request.json', {'run_id': RUN, 'execute': True})
+    request = {**pending, 'stage': 'operator-confirmation',
+               'task': json.dumps({'confirmation': 'pickup', 'prompt': '请确认', 'step_number': 3})}
+    write_packet(folder / 'request.json', request)
+    record_progress(tmp_path, {'status': 'operator_confirmation_required', 'request': request}, {'action': 'next'})
+    source = dialogue.LocalRun(peer_run)
+    bridge = dialogue.LiveRunBridge(tmp_path, RUN)
+    monkeypatch.setattr(bridge, '_board', lambda: source)
+    original = source.store
+
+    def upload(name, response, **options):
+        bridge.upper_cancelled.set()
+        original(name, response, **options)
+
+    monkeypatch.setattr(source, 'store', upload)
+    with pytest.raises(ValueError, match='已请求取消'):
+        bridge.run({'action': 'confirm_handoff', 'request_id': request_id})
+    assert not (reply_dir / 'reply.json').exists()
+
+
 def test_workbench_handoff_uses_only_current_live_hold_and_saved_route(tmp_path):
     context = {'stage_context': {'operator_handoff_confirmation': True}, 'next_saved_route': 2,
                'last_tool_feedback': {'tool': 'upper_pose', 'holding': True, 'verified': False},
@@ -76,6 +441,31 @@ def test_chat_receipt_rejects_wrong_ticket_and_other_thread(tmp_path):
         acknowledge(tmp_path, RUN, result["ticket_id"], "thread-b")
     terminal = json.loads((tmp_path / "terminal.json").read_bytes())
     assert terminal["status"] == "trigger_verified" and terminal["motion_commands_sent"] is False
+
+
+def test_late_ticket_delivery_cannot_overwrite_the_current_ticket(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release = Event(), Event()
+    target = {'thread_id': 'active-thread'}
+
+    def slow(*_args):
+        started.set()
+        assert release.wait(2)
+        return {'status': 'submitted'}
+
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(trigger, tmp_path, RUN, 'run', target, request_id='old', sender=slow)
+        try:
+            assert started.wait(2)
+            current = trigger(tmp_path, RUN, 'run', target, request_id='current',
+                              sender=lambda *_: {'status': 'submitted'})
+            accepted = acknowledge(tmp_path, RUN, current['ticket_id'], target['thread_id'])
+        finally:
+            release.set()
+        assert first.result() == accepted
+    assert acknowledge(tmp_path, RUN, current['ticket_id'], target['thread_id']) == accepted
 
 
 def test_visible_chat_name_resolves_without_using_old_chat_or_recency(tmp_path):
@@ -634,7 +1024,16 @@ def test_run_button_reaches_board_with_motion_peer_enabled(tmp_path, monkeypatch
 
     workbench.run(execute=True)
 
-    assert workbench.run_id == RUN and launch_result[0]["status"] == "awaiting_codex"
+    assert workbench.run_id == RUN and launch_result[0]["status"] == "program_started"
     assert len(issued) == 1 and issued[0][:2] == ["run", "takeout"]
     assert {"--execute", "--upper-peer", "--native-waypoints", "--dialogue-model"}.issubset(issued[0])
     assert "--motion-relay" not in issued[0]
+
+
+def test_cancelled_with_stop_receipt_keeps_same_run_release_retry():
+    from t1_workbench_status import stop_receipt_pending
+
+    result = {'status': 'cancelled', 'motion_commands_sent': True, 'stop_confirmed': True,
+              'upper_release': {'released': False, 'error': '等待 WBC 回执'}}
+    assert stop_receipt_pending(result)
+    assert not stop_receipt_pending({**result, 'upper_release': {'released': True}})

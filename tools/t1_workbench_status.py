@@ -16,6 +16,23 @@ def read(path):
         return {}
 
 
+def stop_receipt_pending(result):
+    status = result.get('status')
+    if status == 'stop_pending':
+        return True
+    release = result.get('upper_release') or (result.get('upper_stop') or {}).get('upper_release') or {}
+    if release.get('released') is False:
+        return True
+    if result.get('motion_commands_sent') is False:
+        return False
+    if status in ('upper_stop_unconfirmed', 'upper_release_unconfirmed'):
+        return True
+    if status == 'cancelled' and result.get('motion_commands_sent') is True:
+        return result.get('stop_confirmed') is not True
+    return (status == 'blocked' and result.get('stop_confirmed') is not True and
+            (result.get('process_exited') is True or result.get('error') == '板端进程已退出，未写出终态'))
+
+
 def sync_relearned_selection(root, run_id, result, launch):
     """Replace the Windows selection only when it points to the discarded revision."""
     discarded = result.get("discarded_version")
@@ -59,7 +76,7 @@ def operator_handoff_reply(context):
         return None
     actions = [
         {'action': 'confirm_step', 'reason': '现场操作员确认已松手，袋柄稳定挂在前臂上，人员已让开通道。'},
-        {'action': 'follow_saved_route', 'reason': '沿已保存路线返回原工位和朝向。'},
+        {'action': 'follow_saved_route', 'reason': '接续本趟已绑定的送达路线和停靠朝向。'},
     ]
     if confirmations == 2:
         feedback = context.get('last_tool_feedback') or {}
@@ -73,29 +90,54 @@ def record_progress(folder, result, command):
     previous = read(folder / "dialogue-progress.json")
     action = command["action"]
     if action in ("next", "status"):
-        receipt = {key: result[key] for key in ("status", "phase", "stop_confirmed", "cancelled", "localization_fault") if key in result}
+        receipt = {key: result[key] for key in ("status", "phase", "stop_confirmed", "cancelled", "localization_fault",
+                   "process_exited", "error", "upper_stop", "upper_release") if key in result}
         feedback = result.get("feedback") or result.get("receipt")
         if isinstance(feedback, dict):
             receipt.update(feedback)
-        previous.update(status=result["status"], updated_ns=time.time_ns(), events=result.get("events", []), receipt=receipt)
         request = result.get("request") or {}
-        previous.update(request_id=request.get("request_id"), stage=request.get("stage"))
-        previous.pop('handoff_confirmation_request_id', None)
+        status = result['status']
+        if (status == 'running' and result.get('pending_request_id')
+                and result['pending_request_id'] == previous.get('request_id')
+                and previous.get('status') in ('decision_required', 'operator_confirmation_required', 'reply_submitted')):
+            status = previous['status']
+        previous.update(status=status, updated_ns=time.time_ns(), events=result.get('events', []), receipt=receipt)
+        if request or result['status'] not in ('running', 'starting'):
+            previous.update(request_id=request.get("request_id"), stage=request.get("stage"))
+            for key in ('handoff_confirmation_request_id', 'operator_confirmation', 'operator_prompt', 'reply_error'):
+                previous.pop(key, None)
         if request:
+            if result.get('reply_error'):
+                previous['reply_error'] = result['reply_error']
             try:
                 context = json.loads(request["task"])
             except (ValueError, TypeError, KeyError):
+                context = {}
+            if not isinstance(context, dict):
                 context = {}
             previous["context"] = {k: context[k] for k in ("goal", "step_number", "stage_number", "stage",
                 "current_map_pose", "next_taught_goal", "previous_receipt") if k in context}
             if request.get('stage') == 'decision' and operator_handoff_reply(context):
                 previous['handoff_confirmation_request_id'] = request['request_id']
+            if (request.get('stage') == 'operator-confirmation'
+                    and context.get('confirmation') in ('pickup', 'delivery', 'verification')):
+                previous.update(handoff_confirmation_request_id=request['request_id'],
+                                operator_confirmation=context['confirmation'], operator_prompt=context.get('prompt'))
+        route_receipts_changed = False
         for event in result.get("events", []):
             name = event.get("event")
             if name == "task_selected":
                 previous["task_source"] = event
+            elif name == 'route_plan' and isinstance(event.get('route'), dict):
+                write_packet(folder / 'route-plan.json', event['route'])
             elif name == "motion_feedback":
                 previous["last_feedback"] = event
+                if (event.get('tool') == 'navigate_to_stop' and event.get('waypoint_id')
+                        and isinstance(action_id := event.get('action_id'), str) and action_id):
+                    receipts = previous.setdefault('waypoint_receipts', {})
+                    if action_id not in receipts:
+                        receipts[action_id] = event
+                        route_receipts_changed = True
             elif name == "step_completed":
                 previous["last_completed_step"] = event.get("step")
             elif name == "map_localized":
@@ -104,62 +146,91 @@ def record_progress(folder, result, command):
                 previous["navigation_progress"] = event
             if name in ("decision", "stage_check", "step_completed") and event.get("step"):
                 previous["current_step"] = event["step"]
+        if route_receipts_changed:
+            write_packet(folder / 'waypoint-receipts.json', list(previous['waypoint_receipts'].values()))
     elif action == "reply" and result.get("status") in ("submitted", "already_submitted"):
         previous.update(latest_decision=command["response"], decision_submitted_ns=time.time_ns())
         previous["events"] = []
         previous["status"] = "reply_submitted"
         previous.pop('handoff_confirmation_request_id', None)
+        previous.pop('reply_error', None)
     elif action == "stop":
         now = time.time_ns()
         previous.update(status=result["status"], events=[], cancel_requested_ns=now, updated_ns=now)
+        previous.pop('handoff_confirmation_request_id', None)
     previous["ssh_sessions_opened"] = result.get("ssh_sessions_opened")
     write_packet(folder / "dialogue-progress.json", previous)
 
 
 STATUS = {"launched": "板端已启动", "attached": "已找到原运行", "running": "板端处理中",
+    "not_found": "启动回执待核对", "start_unconfirmed": "启动回执待核对",
+    "launch_retryable": "等待同编号续启", "stop_pending": "本次停稳或上肢交还待核对",
     "starting": "板端启动中", "decision_required": "等待对话判断", "reply_submitted": "决策已提交，等待新回执",
+    "operator_confirmation_required": "等待现场确认",
     "cancel_requested": "已请求取消，等待板端确认", "stop_feedback_lost": "停止回执暂未取回",
     "cancelled": "本次运行已取消", "learned": "学习已保存",
     "blocked": "处理受阻", "failed": "执行未完成", "complete": "任务完成", "completed": "任务完成",
     "completed_by_decision_confirmation": "任务完成", "completed_by_stage_confirmation": "任务完成",
+    "upper_stop_unconfirmed": "任务步骤完成，运控停稳未确认",
     "upper_release_unconfirmed": "任务步骤完成，上肢约束解除未确认",
     "pending_execution_check": "预览结束，待真机核对", "trigger_verified": "对话触发已确认"}
 STAGE = {"learning": "解析示教", "decision": "判断下一步", "stage-check": "核对阶段",
+    "perception-exception": "判断感知异常",
     "goal-check": "核对目标", "grounding-boxes": "框选操作目标", "grounding-visibility": "识别操作目标",
     "map-navigation": "二维地图导航"}
+NAV_PHASE = {'waiting_for_follow_acceptance': '等待本段跟踪受理回执',
+             'waiting_for_follow_feedback': '等待本段跟踪反馈',
+             'waiting_for_stop_feedback': '等待本段停稳反馈',
+             'waiting_for_factory_start_receipt': '等待原厂导航受理回执',
+             'waiting_for_factory_navigation': '等待原厂导航反馈',
+             'waiting_for_factory_cancel': '等待原厂取消反馈',
+             'recovering_owned_follow_stop': '核对同一原厂动作的停止回执',
+             'follow_stop_unconfirmed': '该段停稳未确认'}
 
 
 def view(folder, selected=None, now_ns=None):
     launch = read(folder / "request.json")
     progress = read(folder / "dialogue-progress.json")
     terminal = read(folder / "terminal.json")
+    pending_stop = {}
+    if stop_receipt_pending(terminal):
+        pending_stop, terminal = terminal, {}
     trigger = read(folder / "codex-trigger.json")
     source = progress.get("task_source") or {}
     selected = selected or {}
     context = progress.get("context") or {}
-    status = terminal.get("status") or progress.get("status") or "awaiting_codex"
+    status = terminal.get('status') or progress.get('status') or 'awaiting_codex'
+    if pending_stop and status not in ('stop_feedback_lost', 'cancel_requested'):
+        status = 'stop_pending'
     operation = launch.get("operation", "run")
     mode = ("对话投递验证" if operation == "verification" else "示教学习" if operation in ("learn", "learn-session")
             else "重新学习" if operation == "relearn" else "真机执行" if launch.get("execute") else "预览（不发送动作）")
-    states = {"prepared": "正在发送", "submitted": "已送入对话，等待接收确认", "received": "对话已确认接收",
+    states = {"prepared": "票据已准备，可续送", "dispatching": "正在核对投递", "submitted": "已送入对话，等待接收确认", "received": "对话已确认接收",
               "delivery_failed": "发送失败，可重试", "delivery_unknown": "发送结果待核对，禁止自动重发"}
     received = trigger.get("received_thread_id")
     target = trigger.get("target") or {}
     conversation = (f"{target.get('title') or 'Codex'} · {received}" if received else
                     f"目标：{target['title']} · 尚未确认接收" if target.get("title") else "尚未登记接收对话")
     last = progress.get("last_feedback") or {}
-    decision = progress.get("latest_decision") or {}
+    decision = progress.get("latest_decision")
+    if isinstance(decision, list):
+        decision = {'action': f'目标列表（{len(decision)} 项）'}
+    elif not isinstance(decision, dict):
+        decision = {}
     block = decision.get('actions')
     if isinstance(block, list):
         labels = [row['action'] for row in block if isinstance(row, dict) and isinstance(row.get('action'), str)]
         decision = {'action': ' → '.join(labels)}
-    receipt = terminal or progress.get("receipt") or last
+    receipt = terminal or pending_stop or progress.get('receipt') or last
     receipt = receipt if isinstance(receipt, dict) else {}
     stopped = receipt.get("stop_confirmed")
+    upper_stopped = (receipt.get('upper_stop') or {}).get('stop_confirmed')
+    if upper_stopped is False:
+        stopped = False
     stop = "已停稳（回执确认）" if stopped is True else "停稳未确认" if stopped is False else "未取得停稳回执"
-    if stopped is not True and (terminal.get("upper_stop") or {}).get("stop_confirmed") is True:
+    if stopped is not True and upper_stopped is True:
         stop = "运控板已确认停稳" if stopped is None else stop + " · 运控板已确认停稳"
-    release = terminal.get("upper_release") or {}
+    release = receipt.get("upper_release") or {}
     if release:
         stop += " · 上肢约束已解除" if release["released"] else " · 上肢约束解除未确认"
     cancelled = receipt.get("cancelled")
@@ -171,8 +242,11 @@ def view(folder, selected=None, now_ns=None):
     current_step = context.get("step_number") or context.get("stage_number") or progress.get("current_step")
     navigation = progress.get("navigation_progress") or {}
     stage = STAGE.get(progress.get("stage"), "等待阶段回传")
-    if status == "running" and navigation.get("step") == current_step and navigation.get("path_wait"):
-        stage = navigation["path_wait"]
+    if status == "operator_confirmation_required":
+        stage = progress.get("operator_prompt") or "等待现场确认"
+    if status == 'running' and navigation.get('step') == current_step:
+        phase = navigation.get('phase') or receipt.get('phase')
+        stage = navigation.get('path_wait') or NAV_PHASE.get(phase, stage)
     task_map = f"地图 {map_id}" if map_id else "未取得任务地图绑定"
     stamp = progress.get("updated_ns")
     age = max(0., ((now_ns or time.time_ns()) - stamp) / 1e9) if stamp else None
@@ -187,12 +261,16 @@ def view(folder, selected=None, now_ns=None):
         "decision": str(decision.get("action") or "尚无本轮决策") + (" · " + decision["reason"] if decision.get("reason") else ""),
         "stop": stop, "cancel": cancel, "localization": "定位异常，等待核对恢复" if fault else "尚无本轮定位异常回执",
         "freshness": f"最近板端记录：{age:.1f} 秒前" if age is not None else "尚无本轮板端记录",
-        "error": terminal.get("upper_control_fault") or trigger.get("error") or terminal.get("error")
+        "error": terminal.get("upper_control_fault") or progress.get('reply_error') or trigger.get("error") or receipt.get("error")
                  or release.get("error") or "", "folder": str(folder),
-        "retry_allowed": trigger.get("status") == "delivery_failed",
+        "retry_allowed": trigger.get('status') in ('prepared', 'delivery_failed'),
+        'operator_confirmation': progress.get('operator_confirmation') if status == 'operator_confirmation_required' else None,
+        'operator_prompt': progress.get('operator_prompt') if status == 'operator_confirmation_required' else None,
         'handoff_confirmation_request_id': (progress.get('handoff_confirmation_request_id')
-            if launch.get('execute') and status == 'decision_required' else None)}
+            if launch.get('execute') and status in ('decision_required', 'operator_confirmation_required') else None)}
     if operation == "verification":
         values.update(map="本次不使用地图", selected_version="本次不读取示教", actual_version="本次不读取示教",
                       stop="本次不连接元仔", cancel="本次不连接元仔", localization="本次不采集定位")
+    if terminal.get('learning_gaps'):
+        values['status'] = '示教待补证'
     return values

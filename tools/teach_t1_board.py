@@ -4,6 +4,7 @@ import argparse
 import traceback
 import json
 import os
+import re
 from pathlib import Path
 import queue
 import threading
@@ -16,11 +17,14 @@ from t1_agent_remote import (ACTIVE, ACTIVE_RUN, ROOT, cancel_teaching, close_te
                              new_session_id, recall_teaching, relearn_teaching, resume_teaching_run,
                              run_teaching, start_teaching, mark_teaching_node)
 from lumina.t1_teaching_capture import SESSION_ID
+from lumina.t1_teaching_program import BOARD_RECEIPTS_POLICY, MAP_ARRIVAL_CONDITION
+from lumina.teaching_memory import normalize_cue
 from ssh_readonly import save
 from t1_map_workbench import MapWorkbench
 from t1_control import control_request, folder_for, prepare_live, run_status, undelivered_control
 from lumina.t1_action_session import TERMINAL
 from t1_workbench_status import read as read_record, view as task_view
+from t1_workbench_status import stop_receipt_pending
 
 
 RESTORE = ACTIVE.with_name("workbench-restore.json")
@@ -45,6 +49,8 @@ class BoardWorkbench:
         self.last_run = None
         self.handoff_request = None
         self.handoff_submitting = False
+        self.route_options = None
+        self.last_program_exception = None
         self.restored = None
         self.replay_source = None
         self.selected_result = None
@@ -89,7 +95,7 @@ class BoardWorkbench:
         panel.rowconfigure(9, weight=1)
         ttk.Label(panel, text="元仔一次示教", font=("Microsoft YaHei UI", 17, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
-        model_label = "推理：Codex 对话 · 执行：原厂工具"
+        model_label = "学习：Codex · 执行：示教程序与原厂工具"
         ttk.Label(panel, text=model_label).grid(
             row=0, column=1, sticky='e', padx=(0, 8), pady=(0, 12))
         for row, label, value in ((1, "召回词", self.cue), (2, "意图补充（可选）", self.notes),
@@ -102,7 +108,8 @@ class BoardWorkbench:
         self.buttons = {}
         for row, entries in (
             (4, (("restore", "载入上次示教", self.restore_last), ("play", "播放示教回放", self.play_demo),
-                 ("clear", "使用其他任务", self.clear_restore))),
+                 ("clear", "使用其他任务", self.clear_restore), ("program", "查看程序", self.show_program),
+                 ("route", "设置本次路线", self.configure_route))),
             (5, (("start", "开始示教", self.start), ("finish", "结束并学习", self.finish),
                  ("abandon", "结束且保留记录", self.abandon), ("discard", "丢弃本次录制", self.discard),
                  ("recall", "查看已学任务", self.recall),
@@ -350,11 +357,15 @@ class BoardWorkbench:
                    "discard": idle and active,
                    'node': idle and active,
                    "recall": idle, "preview": available, "execute": teaching_ready, "resume": idle and (ACTIVE_RUN.is_file() or pending),
-                   "stop": self.run_id is not None, "folder": self.last_run is not None, "relearn": available,
+                   "stop": self.run_id is not None or pending or ACTIVE_RUN.is_file(),
+                   "folder": self.last_run is not None, "relearn": available,
                    "restore": available and RESTORE.is_file(), "clear": available and self.restored is not None,
                    "play": self.restored is not None and self.replay_source is None}
         allowed.update(trigger=idle and self.run_id is None and not active,
-                       retry_send=idle and getattr(self, "retry_allowed", False), handoff=False)
+                       retry_send=idle and getattr(self, "retry_allowed", False), handoff=False,
+                       program=self.restored is not None,
+                       route=teaching_ready and bool(self.restored and
+                             self.restored['result'].get('teaching_map', {}).get('navigation_ready')))
         for key, button in self.buttons.items():
             button.configure(state="normal" if allowed[key] else "disabled")
         self.update_task_details()
@@ -384,7 +395,10 @@ class BoardWorkbench:
         if 'handoff' in self.buttons:
             request_id = values.get('handoff_confirmation_request_id')
             self.handoff_request = (run_id, request_id) if request_id and self.run_id == run_id else None
-            self.buttons['handoff'].configure(state='normal' if self.handoff_request and not self.handoff_submitting else 'disabled')
+            label = {'delivery': '已取走并交付', 'verification': '确认观察结果'}.get(
+                values.get('operator_confirmation'), '已挂稳并让开')
+            self.buttons['handoff'].configure(text=label,
+                state='normal' if self.handoff_request and not self.handoff_submitting else 'disabled')
 
     def confirm_handoff(self):
         if not self.handoff_request or self.handoff_submitting:
@@ -411,8 +425,10 @@ class BoardWorkbench:
         session = self.view_run_id
         if session and self.retry_allowed:
             folder = ROOT / "runs" / ("dialogue_" + session)
-            operation = read_record(folder / "codex-trigger.json").get("operation", "run")
-            self.launch("retry_send", lambda: trigger(folder, session, operation, verification=operation == "trigger"))
+            previous = read_record(folder / "codex-trigger.json")
+            operation = previous.get("operation", "run")
+            self.launch("retry_send", lambda: trigger(folder, session, operation, previous.get('target'),
+                        verification=operation == "trigger", request_id=previous.get('request_id'), retry=True))
 
     def can_start_navigation(self):
         return (self.job is None and self.run_id is None and not ACTIVE.is_file() and not ACTIVE_RUN.is_file()
@@ -428,6 +444,332 @@ class BoardWorkbench:
         path = filedialog.askopenfilename(title="选择同一次示教的第三人视频")
         if path:
             self.external.set(path)
+
+    def saved_program(self):
+        if not self.restored:
+            return None
+        result = self.restored['result']
+        if program := result.get('pyrua_program'):
+            return program
+        candidate = read_record(ROOT / 'configs' / 't1_task_execution.json').get(self.restored.get('task_session'), {})
+        identity = result.get('teaching_map', {}).get('map', {})
+        if (candidate.get('version'), candidate.get('map_id'), candidate.get('map_version')) == (
+                result.get('version'), identity.get('map_id'), identity.get('version')):
+            return candidate.get('program')
+        return None
+
+    def show_program(self):
+        if program := self.saved_program():
+            cells = '\n\n'.join(f'# 步骤 {number}\n{source}' for number, source in enumerate(program['cells'], 1))
+            self.log(cells)
+        else:
+            self.status.set('此示教版本尚未保存 PyRUA 程序，可用原录制重学。')
+
+    def configure_route(self):
+        import io
+        import math
+        from zipfile import BadZipFile, ZipFile
+
+        from PIL import Image, ImageTk
+        from lumina.t1_map_extension import render_saved_layout
+        from lumina.t1_map_workspace import Geometry, heading
+        from lumina.t1_mapped_route import recover_recorded_waypoints
+        from t1_map_workbench import align_costmap_layer
+
+        result = self.restored['result']
+        identity = result['teaching_map']['map']
+        map_scope = {key: identity[key] for key in ('map_id', 'version')}
+        session = self.restored['task_session']
+        db = self.map_navigation.db
+        try:
+            row = db.read(identity['version'])
+            if row['metadata']['map_id'] != identity['map_id']:
+                raise ValueError('找不到本次示教绑定的地图')
+            base = Geometry.factory(row['metadata'])
+            artifact = row['artifact']
+            verified, _ = db.read_layout_state(artifact)
+            manual_map, manual_costs = db.read_grid_edits(artifact)
+            geometry, png = render_saved_layout(row, verified | manual_map)
+            with Image.open(io.BytesIO(png)) as saved:
+                image = saved.convert('RGBA')
+            snapshot = db.read_costmap_snapshots(artifact).get(('global', artifact))
+            if snapshot:
+                costmap_image = image.copy()
+                layer = align_costmap_layer(snapshot[3], snapshot[2], geometry, geometry.width, geometry.height)
+                costmap_image.alpha_composite(layer.convert('RGBA'))
+        except (OSError, KeyError, ValueError) as error:
+            self.status.set(str(error))
+            return
+        annotated = Image.new('RGBA', image.size)
+        for (column, row_index), cost in manual_costs.items():
+            if cost == 100:
+                u, v = geometry.pixel(*base.world(column + .5, row_index + .5))
+                if 0 <= u < geometry.width and 0 <= v < geometry.height:
+                    annotated.putpixel((int(u), geometry.height - 1 - int(v)), (110, 46, 175, 210))
+        image.alpha_composite(annotated)
+        if snapshot:
+            costmap_image.alpha_composite(annotated)
+        landmarks = [item for item in row['visual']['landmarks'] if not item.get('review')]
+        steps = result['task']['steps']
+        navigation = {number: step for number, step in enumerate(steps, 1) if step['kind'] == 'navigation'}
+        if not navigation:
+            self.status.set('此示教版本没有可设置的地图导航步骤。')
+            return
+        final_number = max(navigation)
+        can_replace = final_number == len(steps) or (
+            final_number == len(steps) - 1 and steps[-1]['kind'] == 'interaction')
+        saved_task = result
+        if not saved_task.get('mapped_route'):
+            try:
+                with ZipFile(ROOT / 'runs' / f'board_{session}' / 'task.zip') as package:
+                    saved_task = json.loads(package.read('task.json'))
+            except (OSError, BadZipFile, KeyError, ValueError):
+                pass
+        taught = {}
+        saved_route = saved_task.get('mapped_route') or {}
+        if saved_route.get('map') == identity:
+            setup = read_record(ROOT / 'configs' / 't1_task_execution.json').get(session, {})
+            if (setup.get('route_evidence') and (setup.get('version'), setup.get('map_id'), setup.get('map_version'))
+                    == (result['version'], identity['map_id'], identity['version'])):
+                try:
+                    saved_route = recover_recorded_waypoints(saved_route, saved_task['demonstration_telemetry'],
+                                                             setup['route_evidence'])
+                except (KeyError, ValueError) as error:
+                    self.status.set(f'无法核对原示教途经点：{error}')
+                    return
+            taught = {stage['step']: stage['goals'] for stage in saved_route.get('stages', [])}
+        prior = self.route_options
+        previous = prior[1]['stages'] if prior and prior[0] == session and prior[1]['map'] == map_scope else {}
+        vias = {number: list(previous.get(str(number), {}).get('via', [])) for number in navigation}
+        destination = previous.get(str(final_number), {}).get('destination')
+
+        window = tk.Toplevel(self.root)
+        window.title('本次示教路线')
+        window.transient(self.root)
+        panel = ttk.Frame(window, padding=16)
+        panel.pack(fill='both', expand=True)
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(1, weight=1)
+        ttk.Label(panel, text=f"{row['name']} · 地图 {identity['map_id']} · 版本 {identity['version']}").grid(
+            row=0, column=0, sticky='w', pady=(0, 8))
+        show_costmap = tk.BooleanVar(window, value=bool(snapshot))
+        canvas = tk.Canvas(panel, width=610, height=590, bg='#252b31', highlightthickness=0)
+        canvas.grid(row=1, column=0, sticky='nsew')
+        editor = ttk.Frame(panel, padding=(12, 0, 0, 0))
+        editor.grid(row=0, column=1, rowspan=3, sticky='nsew')
+        ttk.Label(editor, text='导航步骤').pack(anchor='w')
+        selector = ttk.Combobox(editor, values=[f'步骤 {number} · {step["target"]}' for number, step in navigation.items()],
+                                width=42, state='readonly')
+        selector.pack(fill='x')
+        selector.current(0)
+        number_at = list(navigation)
+        mode = tk.StringVar(window, 'via')
+        choices = ttk.Frame(editor)
+        choices.pack(fill='x', pady=(8, 2))
+        ttk.Radiobutton(choices, text='添加途经点', value='via', variable=mode).pack(side='left')
+        replace = ttk.Radiobutton(choices, text='替换终点', value='destination', variable=mode)
+        replace.pack(side='left', padx=(8, 0))
+        ttk.Label(editor, text='按行进顺序点击地图或添加地标。紫色为手工代价障碍。', wraplength=330).pack(anchor='w')
+        landmark_row = ttk.Frame(editor)
+        landmark_row.pack(fill='x', pady=(6, 0))
+        landmark_entry = ttk.Combobox(landmark_row, values=[item['name'] for item in landmarks], width=25)
+        landmark_entry.pack(side='left', fill='x', expand=True)
+        ttk.Label(editor, text='地图朝向（度，逆时针为正）').pack(anchor='w', pady=(7, 0))
+        angle = ttk.Entry(editor)
+        angle.pack(fill='x')
+        ttk.Label(editor, text='留空时途经点采用路线方向，替换终点沿用原站位朝向。', wraplength=330).pack(anchor='w')
+        ttk.Label(editor, text='地图终点名称（可选）').pack(anchor='w', pady=(6, 0))
+        end_name = ttk.Entry(editor)
+        end_name.pack(fill='x')
+        points = tk.Listbox(editor, width=42, height=9, exportselection=False)
+        points.pack(fill='both', expand=True, pady=(8, 0))
+        list_controls = ttk.Frame(editor)
+        list_controls.pack(fill='x', pady=(3, 0))
+        final_text = tk.StringVar(window)
+        ttk.Label(editor, textvariable=final_text, wraplength=330).pack(anchor='w', pady=(6, 0))
+        error_text = tk.StringVar(window)
+        ttk.Label(editor, textvariable=error_text, wraplength=330, foreground='#a22721').pack(anchor='w')
+        display = None
+
+        def redraw():
+            canvas.delete('route-pins')
+            if not display:
+                return
+            _, left, top, sx, sy = display
+            number = number_at[selector.current()]
+
+            def draw_point(point, label, color, radius, orient=False):
+                u, v = geometry.pixel(point['x_m'], point['y_m'])
+                x, y = left + u*sx, top + (geometry.height - v)*sy
+                if orient:
+                    yaw = point['yaw_rad'] - geometry.yaw
+                    canvas.create_line(x, y, x + 16*math.cos(yaw), y - 16*math.sin(yaw),
+                                       fill=color, width=2, arrow='last', tags='route-pins')
+                canvas.create_oval(x-radius, y-radius, x+radius, y+radius, fill=color,
+                                   outline='white', tags='route-pins')
+                canvas.create_text(x+radius+2, y-9, text=label, fill=color, anchor='w', tags='route-pins')
+
+            for item in landmarks:
+                draw_point(item['pose'], item['name'], '#146d51', 3)
+            chosen = vias[number]
+            originals = taught.get(number, [])
+            if originals:
+                for index, original in enumerate(originals[:-1], 1):
+                    if not chosen or original.get('required_passage'):
+                        label = '原必经点' if original.get('required_passage') else f'原途经点 {index}'
+                        draw_point(original, label, '#495360', 3)
+                draw_point(originals[-1], '原站位', '#3b4756', 5, orient=True)
+            for index, point in enumerate(chosen, 1):
+                draw_point(point, str(index), '#005cba', 5, orient=True)
+            if number == final_number and destination:
+                draw_point(destination, '新终点', '#a82c28', 6, orient=True)
+
+        def resize_map():
+            nonlocal display
+            cw, ch = canvas.winfo_width(), canvas.winfo_height()
+            scale = min(max(1, cw-28) / geometry.width, max(1, ch-28) / geometry.height)
+            width, height = max(1, round(geometry.width*scale)), max(1, round(geometry.height*scale))
+            left, top = (cw-width)/2, (ch-height)/2
+            display = geometry, left, top, width/geometry.width, height/geometry.height
+            bitmap = costmap_image if show_costmap.get() else image
+            canvas.photo = ImageTk.PhotoImage(bitmap.resize((width, height), Image.Resampling.NEAREST), master=window)
+            canvas.delete('all')
+            canvas.create_image(left, top, image=canvas.photo, anchor='nw')
+            redraw()
+
+        def point_text(point):
+            return (f"{point['name']} · {point['x_m']:.2f}, {point['y_m']:.2f} m · "
+                    f"{math.degrees(point['yaw_rad']):.1f}°")
+
+        def refresh(selected=None):
+            number = number_at[selector.current()]
+            editable_endpoint = can_replace and number == final_number
+            replace.state(['!disabled'] if editable_endpoint else ['disabled'])
+            end_name.state(['!disabled'] if editable_endpoint else ['disabled'])
+            reset_end.state(['!disabled'] if editable_endpoint and destination else ['disabled'])
+            if not editable_endpoint:
+                mode.set('via')
+            points.delete(0, tk.END)
+            for index, point in enumerate(vias[number], 1):
+                points.insert(tk.END, f'{index}. {point_text(point)}')
+            if selected is not None:
+                points.selection_set(selected)
+                points.see(selected)
+            final_text.set(f'新终点 · {point_text(destination)}' if number == final_number and destination else '')
+            error_text.set('')
+            redraw()
+
+        def append(points_to_add):
+            nonlocal destination
+            number = number_at[selector.current()]
+            if mode.get() == 'destination':
+                if len(points_to_add) != 1:
+                    raise ValueError('替换终点时请选择一个位置。')
+                destination, = points_to_add
+                refresh()
+            else:
+                vias[number].extend(points_to_add)
+                refresh(len(vias[number]) - 1)
+
+        def add_landmark():
+            selected = []
+            for name in filter(None, map(str.strip, re.split('[,，、]', landmark_entry.get()))):
+                matches = [item for item in landmarks if name in (item['id'], item['name'])]
+                if len(matches) != 1:
+                    error_text.set(f'找不到唯一且已核对的地图地标：{name}')
+                    return
+                point, = matches
+                pose = point['pose']
+                if not base.contains(pose['x_m'], pose['y_m']):
+                    error_text.set(f'地标超出原厂导航栅格：{name}')
+                    return
+                selected.append({'landmark_id': point['id'], 'name': point['name'], **pose})
+            if selected:
+                try:
+                    append(selected)
+                except ValueError as error:
+                    error_text.set(str(error))
+
+        def pick(event):
+            if display is None:
+                return
+            point = self.map_navigation.canvas_world(event, within_map=True, display=display)
+            if point is None or not base.contains(*point):
+                error_text.set('请选择原厂导航栅格内的位置。')
+                return
+            x, y = point
+            number = number_at[selector.current()]
+            originals = taught.get(number, [])
+            replacing = mode.get() == 'destination'
+            text = angle.get().strip()
+            if text:
+                try:
+                    degrees = float(text)
+                    if not math.isfinite(degrees):
+                        raise ValueError
+                    yaw = heading(math.radians(degrees))
+                except ValueError:
+                    error_text.set('请填写有限的地图朝向角度。')
+                    return
+            elif replacing:
+                if not originals:
+                    error_text.set('请填写新终点的地图朝向。')
+                    return
+                yaw = originals[-1]['yaw_rad']
+            elif vias[number]:
+                prior_point = vias[number][-1]
+                yaw = math.atan2(y - prior_point['y_m'], x - prior_point['x_m'])
+            elif originals:
+                endpoint = originals[-1]
+                yaw = math.atan2(endpoint['y_m'] - y, endpoint['x_m'] - x)
+            else:
+                yaw = geometry.yaw
+            label = '地图终点' if replacing else '地图点'
+            name = (end_name.get().strip() if replacing else '') or f'{label} ({x:.2f}, {y:.2f})'
+            append([{'map_point_id': uuid4().hex, 'name': name, 'x_m': x, 'y_m': y, 'yaw_rad': yaw}])
+
+        def edit_order(offset):
+            selection = points.curselection()
+            if not selection:
+                return
+            index, = selection
+            current = vias[number_at[selector.current()]]
+            if offset == 0:
+                current.pop(index)
+                refresh(min(index, len(current) - 1) if current else None)
+            elif 0 <= index + offset < len(current):
+                current[index], current[index+offset] = current[index+offset], current[index]
+                refresh(index + offset)
+
+        def clear_destination():
+            nonlocal destination
+            destination = None
+            refresh()
+
+        def save_route():
+            stages = {str(number): {'via': chosen} for number, chosen in vias.items()
+                      if chosen or previous.get(str(number), {}).get('via') == []}
+            if destination:
+                stages.setdefault(str(final_number), {})['destination'] = destination
+            self.route_options = (session, {'map': map_scope, 'stages': stages}) if stages else None
+            self.status.set('已为下一趟保留选定路线。' if stages else '下一趟使用原示教路线。')
+            window.destroy()
+
+        if snapshot:
+            stamp = time.strftime('%m-%d %H:%M', time.localtime(snapshot[4]/1e9))
+            ttk.Checkbutton(panel, text=f'全局代价图快照 · {stamp}', variable=show_costmap,
+                            command=resize_map).grid(row=2, column=0, sticky='w', pady=(5, 0))
+        ttk.Button(landmark_row, text='添加地标', command=add_landmark).pack(side='left')
+        for label, offset in (('上移', -1), ('下移', 1), ('删除', 0)):
+            ttk.Button(list_controls, text=label, command=lambda value=offset: edit_order(value)).pack(side='left')
+        reset_end = ttk.Button(editor, text='恢复原终点', command=clear_destination)
+        reset_end.pack(anchor='w')
+        ttk.Button(editor, text='应用到本次运行', command=save_route).pack(anchor='e', pady=(8, 0))
+        selector.bind('<<ComboboxSelected>>', lambda _: refresh())
+        canvas.bind('<Configure>', lambda _: resize_map())
+        canvas.bind('<Button-1>', pick)
+        refresh()
+        window.grab_set()
 
     def restore_last(self):
         try:
@@ -463,6 +805,7 @@ class BoardWorkbench:
 
     def clear_restore(self):
         self.restored = None
+        self.route_options = None
         self.selected_result = None
         self.root.title("Lumina · 元仔一次示教")
         self.status.set("可按召回词查看或运行其他已学任务。")
@@ -507,6 +850,12 @@ class BoardWorkbench:
                     except Exception as error:
                         target_error = str(error)
                 result = action()
+                if result.get('status') in ('program_started', 'program_start_unknown'):
+                    session = result['run_id']
+                    folder = ROOT / 'runs' / ('dialogue_' + session)
+                    save(LAST_VIEW, {'run_id': session, 'operation': job})
+                    if notify_codex:
+                        save(folder / 'program-codex-target.json', {'target': target, 'error': target_error})
                 if notify_codex and result.get("status") == "awaiting_codex":
                     session = result["run_id"]
                     folder = ROOT / "runs" / ("dialogue_" + session)
@@ -593,15 +942,28 @@ class BoardWorkbench:
             self.launch("discard", lambda: close_teaching(discard=True, expected_session=session))
 
     def relearn(self):
-        cue = self.restored["cue"] if self.restored else self.need_cue()
+        pending = read_record(LEARNING_RETRY) if self.restored is None else {}
+        failed_run = pending.get('run_id')
+        failed_cue = pending.get('cue')
+        if isinstance(failed_run, str) and SESSION_ID.fullmatch(failed_run):
+            if not failed_cue:
+                failed_cue = read_record(ROOT / 'runs' / f'dialogue_{failed_run}' / 'request.json').get('cue')
+        else:
+            failed_run = None
+        cue = self.restored["cue"] if self.restored else self.cue.get().strip() or failed_cue or self.need_cue()
         if cue:
             source_session = self.restored["result"]["source_session_id"] if self.restored else None
             self.cue.set(cue)
             session = new_session_id()
-            self.status.set("正在用原录制重新学习停靠位置和到点朝向…")
+            self.status.set("正在用原录制重新学习示教程序…")
             notes = self.notes.get().strip() or None
-            self.launch("relearn", lambda: relearn_teaching(cue, session, source_session_id=source_session, notes=notes),
-                        notify_codex=True)
+            if failed_run and failed_cue and normalize_cue(cue) == normalize_cue(failed_cue):
+                from t1_agent_remote import retry_teaching
+
+                self.launch("relearn", lambda: retry_teaching(failed_run, session, notes=notes), notify_codex=True)
+            else:
+                self.launch("relearn", lambda: relearn_teaching(cue, session, source_session_id=source_session, notes=notes),
+                            notify_codex=True)
 
     def recall(self):
         self.sync_restore()
@@ -633,6 +995,13 @@ class BoardWorkbench:
             return
         listen = self.listen.get()
         task_session = self.restored["task_session"] if self.restored else None
+        route = getattr(self, 'route_options', None)
+        if route and route[0] != task_session:
+            self.status.set('示教版本已变更，请核对该版本并重新选本次路线。')
+            return
+        options = {'program_watch': True} if execute else {}
+        if route and route[0] == task_session:
+            options['route_binding'] = route[1]
         self.run_id = session_id = new_session_id()
         self.status.set("正在停止录制，再启动测试…" if recording else "正在连接元仔…")
 
@@ -640,9 +1009,10 @@ class BoardWorkbench:
             if recording:
                 close_teaching(discard=discard, expected_session=recording)
             return run_teaching(cue, session_id, listen=listen, execute=execute, task_session=task_session,
-                                on_event=lambda event: self.events.put(("event", "run", event)))
+                                on_event=lambda event: self.events.put(("event", "run", event)), **options)
 
-        self.launch("run", launch_run, notify_codex=True)
+        policy = self.restored["result"].get('execution_policy') if self.restored else None
+        self.launch("run", launch_run, notify_codex=not execute or policy != BOARD_RECEIPTS_POLICY)
 
     def sync_restore(self):
         """Refresh a restored demonstration when its selected revision changes."""
@@ -652,14 +1022,19 @@ class BoardWorkbench:
                 self.restore_last()
 
     def stop(self):
-        session_id = self.run_id
+        session_id = self.run_id or self.saved_run_id()
         if session_id:
+            self.run_id = session_id
             terminal = read_record(ROOT / "runs" / f"dialogue_{session_id}" / "terminal.json")
-            if terminal:
+            if terminal and not stop_receipt_pending(terminal):
                 self.events.put(("done", "stop", {**terminal, "run_id": session_id}))
                 return
             self.status.set("正在发出停止请求…")
             self.launch("stop", lambda: {**cancel_teaching(session_id), "run_id": session_id}, auxiliary=True)
+
+    def saved_run_id(self):
+        return (read_record(ACTIVE.with_name('pending-codex.json')).get('run_id')
+                or read_record(ACTIVE_RUN).get('session'))
 
     def resume(self):
         pending = read_record(ACTIVE.with_name("pending-codex.json"))
@@ -692,8 +1067,18 @@ class BoardWorkbench:
             for part in step.get("route", []):
                 evidence = "、".join(part["evidence"])
                 lines.append(f"   · {part['direction']}｜{part['landmark']}｜{part['instruction']} [{evidence}]")
-            lines.append(f"   完成条件  {step['success_condition']}")
-            if step.get('stage'):
+            map_navigation = (step.get('kind') == 'navigation'
+                              and step['success_condition'] == MAP_ARRIVAL_CONDITION)
+            if map_navigation:
+                lines.append("   按原厂同图到达、朝向和停稳回执推进")
+                if policy := step.get('station_policy'):
+                    mode = '固定原位' if policy['mode'] == 'fixed' else '同区可调整'
+                    if 'max_shift_m' in policy:
+                        mode += f"，任务允许偏移 {policy['max_shift_m']:g} m"
+                    lines.append(f"   作业站位  {mode} · {policy['reason']}")
+            else:
+                lines.append(f"   完成条件  {step['success_condition']}")
+            if step.get('stage') and not map_navigation:
                 stage = step['stage']
                 lines.append(f"   阶段类型  {'VLN 导航' if step['kind'] == 'navigation' else '技能 · ' + step['kind']}")
                 lines.append(f"   开始条件  {stage['entry_condition']} [{'、'.join(stage['entry_evidence'])}]")
@@ -713,6 +1098,41 @@ class BoardWorkbench:
             self.output.see("end")
         finally:
             self.output.configure(state="disabled")
+
+    def offer_program_exception(self, folder, run_id, request_id):
+        if getattr(self, 'last_program_exception', None) == (run_id, request_id):
+            return
+        target_file = folder / 'program-codex-target.json'
+        receipt = read_record(target_file)
+        if not receipt:
+            return
+        previous = read_record(folder / 'codex-trigger.json')
+        if previous.get('request_id') == request_id:
+            if not previous.get('definitive_unavailable'):
+                return
+        self.last_program_exception = (run_id, request_id)
+        from t1_codex_trigger import trigger
+
+        def deliver():
+            delivery = previous if previous.get('request_id') == request_id else None
+            if delivery is None:
+                if receipt.get('target'):
+                    delivery = trigger(folder, run_id, 'run', receipt['target'], request_id=request_id)
+                else:
+                    delivery = {'run_id': run_id, 'operation': 'run', 'request_id': request_id,
+                                'status': 'delivery_failed', 'definitive_unavailable': True,
+                                'error': receipt.get('error') or '未取得对话'}
+                    save(folder / 'codex-trigger.json', delivery)
+            if (delivery.get('definitive_unavailable')
+                    and read_record(folder / request_id / 'request.json').get('stage') == 'perception-exception'):
+                from t1_dialogue_relay import relay_request
+
+                reply = relay_request(folder, run_id, {'action': 'exception_unavailable',
+                    'request_id': request_id, 'error': delivery['error']}, ROOT / 'tools/t1_dialogue_remote.py')
+                return {**delivery, 'board_notice': reply}
+            return delivery
+
+        self.launch('program_exception', deliver, auxiliary=True)
 
     def poll(self):
         if time.monotonic() >= self.next_details_refresh:
@@ -735,15 +1155,27 @@ class BoardWorkbench:
                             self.events.put(("event", "run", event))
                         if current["status"] == "decision_required":
                             label = {"learning": "解析示教", "decision": "判断下一步", "stage-check": "核对阶段",
+                                     "perception-exception": "判断感知异常",
                                      "goal-check": "核对目标", "map-navigation": "选择导航目标",
                                      "grounding-boxes": "定位操作目标", "grounding-visibility": "识别当前目标"}
                             self.status.set("正在等待当前 Codex 对话 · " + label.get(current.get("stage"), "分析观察"))
+                        if pending.get('program_watch') and current['status'] == 'decision_required' and current.get('request_id'):
+                            self.offer_program_exception(folder, pending['run_id'], current['request_id'])
+                        if current['status'] == 'operator_confirmation_required':
+                            self.status.set(current.get('operator_prompt') or '等待现场确认。')
                         elif current["status"] == "stop_feedback_lost":
                             self.status.set("停止请求已登记，暂未取回板端确认。可点「停止」续查。")
+                        elif current['status'] == 'stop_pending':
+                            self.status.set('本次停稳或上肢交还待核对，可点「停止」继续。')
                 terminal = folder / "terminal.json"
                 # The launcher can still be returning its earlier awaiting_codex response.
                 if self.job is None and terminal.is_file():
                     result = json.loads(terminal.read_bytes())
+                    if stop_receipt_pending(result):
+                        result = None
+                else:
+                    result = None
+                if result:
                     if pending["operation"] == "learning":
                         if result["status"] == "learned":
                             saved = read_record(LEARNING_RETRY)
@@ -753,7 +1185,8 @@ class BoardWorkbench:
                             launch = read_record(folder / "request.json")
                             if launch.get("operation") == "learn-session" and launch.get("run_id") == pending["run_id"]:
                                 save(LEARNING_RETRY, {"run_id": pending["run_id"],
-                                                      "source_session_id": launch.get("source_session_id") or pending["run_id"]})
+                                                      "source_session_id": launch.get("source_session_id") or pending["run_id"],
+                                                      "cue": launch["cue"]})
                     marker.unlink()
                     self.run_id = None
                     self.events.put(("done", "finish" if pending["operation"] == "learning" else "run", result))
@@ -780,6 +1213,10 @@ class BoardWorkbench:
                     elif event == "map_localized":
                         self.status.set('已在本次示教地图中定位，开始执行记录的路线。')
                         self.log('地图导航 · 已定位 · 地图 ' + result['map_id'])
+                    elif event == 'route_plan':
+                        route = result['route']
+                        counts = '，'.join(f"第 {row['step']} 步 {len(row['goals'])} 点" for row in route['stages'])
+                        self.log('本次有序路线 · ' + counts)
                     elif event == "decision":
                         step = f"步骤 {result['step']} · " if 'step' in result else ''
                         self.log(f"计划 · {step}{result.get('action_id', '')} · {result['action_candidate']} · {result['reason']}")
@@ -866,10 +1303,16 @@ class BoardWorkbench:
                         self.log(json.dumps(result, ensure_ascii=False))
                     continue
                 record = result if isinstance(result, dict) else {}
+                if job == 'program_exception':
+                    self.log('示教程序 · 对话投递 · ' + str(record.get('status') or result))
+                    if kind == 'error' or (record.get('board_notice') or {}).get('status') == 'relay_error':
+                        self.last_program_exception = None
+                    self.update_task_details()
+                    continue
                 if job == 'handoff':
                     self.handoff_submitting = False
                     if record.get('status') == 'submitted':
-                        self.status.set('已记录现场确认，正在接续原返程。')
+                        self.status.set('已记录现场确认，等待本趟执行回执。')
                     elif kind == 'error' or record.get('status') == 'relay_error':
                         self.status.set(record.get('error') or str(result))
                     self.update_task_details()
@@ -905,8 +1348,9 @@ class BoardWorkbench:
                     self.refresh()
                     self.update_control()
                     continue
-                if job == "run" and not ACTIVE_RUN.is_file() and record.get("status") != "awaiting_codex":
-                    self.run_id = None
+                if job == 'run' and record.get('status') not in (
+                        'awaiting_codex', 'program_started', 'program_start_unknown', 'stop_pending'):
+                    self.run_id = self.saved_run_id()
                 if job != "stop":
                     self.job = None
                 if record.get("run_id") and SESSION_ID.fullmatch(record["run_id"]):
@@ -975,7 +1419,14 @@ class BoardWorkbench:
                 elif job == "run":
                     self.last_run = result.get("windows_run")
                     self.log(json.dumps(result, ensure_ascii=False))
-                    if result["status"] == "awaiting_codex":
+                    if result['status'] in ('program_started', 'program_start_unknown', 'stop_pending'):
+                        self.run_id = result['run_id']
+                        self.route_options = None
+                        message = {'program_start_unknown': '启动回执待核对。仍可查看或停止本次运行。',
+                                   'stop_pending': '本次停稳或上肢交还待核对，可点「停止」继续。',
+                                   'program_started': '任务已启动。进度和现场确认见「任务与回执」。'}[result['status']]
+                        self.status.set(message)
+                    elif result["status"] == "awaiting_codex":
                         self.run_id = result["run_id"]
                         label = "正在续看示教学习。" if result.get("operation") == "learning" else "任务已启动。"
                         self.status.set(label + "对话接收及处理状态见「任务与回执」。")
@@ -994,6 +1445,8 @@ class BoardWorkbench:
                 elif job == "stop" and self.run_id:
                     if result["status"] == "cancel_requested":
                         self.status.set("停止请求已登记，等待本次运行的结束回执。")
+                    elif result["status"] == "stop_feedback_lost":
+                        self.status.set("停止请求已登记，板端回执暂未收到，正在续查本次运行。")
                     elif result["status"] == "relay_error":
                         self.status.set(f"停止请求未确认。{result.get('error', '')}")
                     else:

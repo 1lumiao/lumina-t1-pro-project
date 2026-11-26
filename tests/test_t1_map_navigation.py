@@ -60,6 +60,25 @@ def test_global_service_receives_saved_xy_and_right_turn(controller):
     assert nav.robot.motion_frames==1 and stopped
 
 
+def test_global_start_reply_loss_is_recovered_from_the_same_goal_without_cancelling(controller):
+    nav, requests, stopped, _ = controller
+    goal = {'id':'same-start', 'x_m':1., 'y_m':2., 'yaw_rad':0.}
+    request = nav.native.request
+
+    def send(command):
+        reply = request(command)
+        if command.action == command.ACTION_START:
+            raise OSError('start acknowledgement lost')
+        return reply
+
+    nav.native.request = send
+    result = nav.navigate(goal, object())
+    assert result['verified'] and len(stopped) == 1
+    assert len(requests) == nav.robot.motion_frames == 1
+    assert result['start_response_error'] == 'start acknowledgement lost'
+    assert result['navigation_receipt'] == 'recovered_from_owned_factory_state'
+
+
 def test_wrong_loaded_map_cannot_receive_saved_goal(controller):
     nav,requests,_,_=controller
     nav.current_map=lambda:'another-map'
@@ -72,6 +91,27 @@ def test_cancel_before_dispatch_sends_nothing(controller):
     nav,requests,_,cancel=controller;cancel[0]=True
     with pytest.raises(InterruptedError):nav.navigate({},object())
     assert not requests
+
+
+def test_ordered_point_recovers_from_settled_native_abort_even_if_path_is_clear(controller, monkeypatch):
+    nav, _, _, _ = controller
+    nav.identity['native_files'] = {}
+    goal = {'id': 'S4V1', 'x_m': 1., 'y_m': 2., 'yaw_rad': 0., 'role': 'passage', 'required_passage': True}
+    calls = []
+    monkeypatch.setattr(nav, 'verify_factory_path', lambda *_args, **_opts: [(0., 0.), (1., 2.)])
+
+    def native(actual, _origin, **_options):
+        calls.append(('native', actual))
+        return {'factory_state': 'failed', 'stop_confirmed': True, 'stopped_ns': 100}
+
+    def recovered(actual, _origin, **_options):
+        calls.append(('recover', actual))
+        return {'factory_state': 'arrived', 'stop_confirmed': True, 'verified': True}
+
+    monkeypatch.setattr(nav, 'navigate_factory', native)
+    monkeypatch.setattr(nav, 'navigate_with_footprint', recovered)
+    assert nav.navigate(goal, learned_stop=True)['verified']
+    assert calls == [('native', goal), ('recover', goal)]
 
 
 def test_factory_navigation_tf_limits_only_dynamic_subscription_backlog(monkeypatch):
@@ -118,6 +158,22 @@ def test_cancel_owned_waits_for_terminal_and_still(controller):
     nav.cancel_owned(goal)
     assert [r.action for r in requests]==[3]
     assert stopped==[{'factory_terminal':True,'confirm_cancel':True}]
+
+
+def test_owned_global_cancel_recovers_lost_reply_from_real_terminal(controller):
+    nav, requests, stopped, _ = controller
+    goal = {'id':'cancel-reply-lost', 'x_m':1., 'y_m':2., 'yaw_rad':0.}
+    nav.native.latest = (S(goal=stamped_pose(1., 2.), state=2, description='active'), 0.)
+    request = nav.native.request
+
+    def send(command):
+        request(command)
+        raise OSError('cancel acknowledgement lost')
+
+    nav.native.request = send
+    result = nav.cancel_owned(goal)
+    assert result['stop_confirmed'] and result['cancel_response_error'] == 'cancel acknowledgement lost'
+    assert len(requests) == len(stopped) == 1
 
 
 def test_cancel_does_not_cancel_someone_elses_goal(controller):
@@ -203,10 +259,16 @@ def test_site_preflight_calls_factory_planner_without_starting_motion(controller
         return validity
 
     nav.costmap_request = check_path
-    nav.read_costmap = lambda scope: ((module.Geometry(3, 1, 1., 0., 0., 0.),
-                                       module.np.zeros((1, 3), dtype=module.np.uint8)), 1)
+    snapshots = []
+
+    def read_costmap(scope):
+        snapshots.append(scope)
+        return ((module.Geometry(3, 1, 1., 0., 0., 0.), module.np.zeros((1, 3), dtype=module.np.uint8)), 1)
+
+    nav.read_costmap = read_costmap
     goal = {'id':'site', 'x_m':1.1, 'y_m':.5, 'yaw_rad':.8}
     nav.verify_factory_path(goal)
+    assert snapshots == ['global']
     assert sent[0].goal.pose.position.x == 1.1 and not sent[0].use_start
     assert checks == [path]
     validity.is_valid = False
@@ -222,6 +284,14 @@ def test_site_preflight_calls_factory_planner_without_starting_motion(controller
     with pytest.raises(ValueError, match='已知空地'):
         nav.verify_factory_path(goal)
     assert len(sent) == 3
+
+    nav.read_costmap = read_costmap
+    end.pose.position.x = goal['x_m']
+    validity.is_valid = True
+    waits = []
+    planner.wait_for_server = lambda **_: bool(waits)
+    assert nav.wait_for_navigation_data(lambda: nav.verify_factory_path(goal), waits.append)[-1] == (1.1, .5)
+    assert len(waits) == 1 and len(sent) == 4 and not requests and nav.robot.motion_frames == 0
 
 
 def test_preflight_rejects_footprint_overlap_between_clear_factory_poses(controller, monkeypatch):
@@ -486,8 +556,35 @@ def test_footprint_route_accepts_inflated_centers_when_real_footprint_fits():
     assert path_footprint_collision(raster, [start, target], .25)[2] == 254
 
 
+def test_checked_path_requires_current_local_grid_even_with_a_legacy_map_identity():
+    nav = module.MapNavigation.__new__(module.MapNavigation)
+    nav.identity = {}
+    nav.expected = {'width': 40, 'height': 40, 'resolution': .1, 'origin': [0., 0., 0.]}
+    geometry = module.Geometry(40, 40, .1, 0., 0., 0.)
+    empty = module.np.zeros((40, 40), dtype=module.np.uint8)
+    occupied = empty.copy()
+    occupied[9, 15] = 254
+    reads = []
+
+    def maps(*, local=False):
+        reads.append(local)
+        result = {'global': ((geometry, empty), 1)}
+        if local:
+            result['local'] = ((geometry, occupied), 2)
+        return result
+
+    nav.read_navigation_costmaps = maps
+    end = (2.5, .95)
+    goal = {'x_m': end[0], 'y_m': end[1], 'follow_checked_path': True}
+    with pytest.raises(module.FactoryPathClearanceUnavailable, match='足迹净空不足'):
+        nav.verify_path_clearance(goal, [(.55, .95), end])
+    assert reads == [True]
+
+
 @pytest.mark.parametrize('near_wall', [True, False])
-def test_dispatch_prefers_open_route_and_keeps_factory_when_its_path_is_open(controller, near_wall):
+@pytest.mark.parametrize('follow_checked_path', [True, False])
+def test_dispatch_uses_checked_path_when_required_or_when_a_wider_route_is_selected(
+        controller, near_wall, follow_checked_path):
     nav, requests, stopped, _ = controller
     geometry = module.Geometry(56, 30, .1, 0., 0., 0.)
     raw = module.np.zeros((30, 56), dtype=module.np.uint8)
@@ -495,6 +592,8 @@ def test_dispatch_prefers_open_route_and_keeps_factory_when_its_path_is_open(con
         raw[15:, 10:45] = 254
     start, target = (.55, 1.19), (5.05, 1.19)
     goal = {'id': 'same-goal', 'x_m': target[0], 'y_m': target[1], 'yaw_rad': .4}
+    if follow_checked_path:
+        goal['follow_checked_path'] = True
     pose = dict(x=start[0], y=start[1], yaw=0., stamp_ns=1)
     nav.wait_localized_pose = nav.localized_pose = lambda **_: pose.copy()
     nav.verify_path_clearance = lambda *args, **kwargs: {'global': ((geometry, raw), 1),
@@ -523,7 +622,7 @@ def test_dispatch_prefers_open_route_and_keeps_factory_when_its_path_is_open(con
     nav.native.follow = follow
     result = nav.navigate(goal, preflight_path=[start, target], before_dispatch=lambda: body_checks.append(True))
     assert body_checks == [True] and nav.robot.motion_frames == 1 and stopped
-    if near_wall:
+    if near_wall or follow_checked_path:
         assert not requests
         _, points, yaw = followed[0]
         assert points[0] == start and points[-1] == target and yaw == .4
@@ -577,6 +676,7 @@ def test_footprint_navigation_keeps_goal_while_blocked_and_can_resume_or_cancel(
         target, points, yaw = followed[0]
         assert target.pose.position.x == goal['x_m'] and points[-1] == (goal['x_m'], goal['y_m'])
         assert yaw == goal['yaw_rad'] and result['verified'] and result['stop_confirmed']
+        assert len(stopped) == 1 and callable(stopped[0].pop('on_wait'))
         assert stopped == [{'factory_terminal': True, 'confirm_cancel': True, 'timeout': None}]
 
 
@@ -627,6 +727,186 @@ def test_footprint_follow_uses_factory_receipt_during_application_tf_gap(control
     assert len(stopped) == 1
 
 
+def test_progress_write_error_never_bypasses_footprint_settle(controller):
+    nav, _, stopped, _ = controller
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    goal = {'id': 'progress-error', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': 0.}
+    nav.wait_localized_pose = lambda: dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.read_costmap = lambda _: ((geo, raw), 1)
+    nav.native.wait_idle = lambda **kwargs: None
+    nav.native.controller = S(wait_for_server=lambda **kwargs: True)
+    nav.native.path_request = lambda *args: args
+    nav.native.last_follow_detail = {'accepted': True}
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.follow = lambda *args, **kwargs: 4
+    nav.confirm_arrival = lambda goal, feedback, *_: feedback
+    progress = []
+
+    def report(feedback):
+        progress.append(feedback)
+        if feedback['navigation_phase'] == 'settling' and not stopped:
+            raise OSError('progress file busy')
+
+    result = nav.navigate_with_footprint(goal, on_feedback=report)
+    assert result['factory_state'] == 'arrived' and result['stop_confirmed']
+    assert len(stopped) == 1 and progress[-1]['stop_confirmed']
+    assert result['progress_error'] == 'progress file busy'
+
+
+@pytest.mark.parametrize('lost', ['goal_response', 'action_result'])
+def test_follow_recovers_owned_action_by_uuid_without_a_second_send(lost, monkeypatch):
+    from concurrent.futures import Future
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    nav = FactoryNavigation.__new__(FactoryNavigation)
+    nav.goal_status = S(STATUS_UNKNOWN=0, STATUS_ACCEPTED=1, STATUS_EXECUTING=2,
+                        STATUS_CANCELING=3, STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    owned = S(uuid=list(range(16)))
+    foreign = S(goal_info=S(goal_id=S(uuid=list(range(1, 17)))), status=4)
+    send, result = Future(), Future()
+    submitted, targeted, phases = [], [], []
+    tick = 0
+
+    def spin(_):
+        nonlocal tick
+        tick += 1
+        assert tick < 15, 'same action must recover even without the lost reply'
+        nav.receive_follow_status(S(status_list=[foreign, S(goal_info=S(goal_id=owned), status=2 if tick < 8 else 5)]))
+
+    def cancel(uuid):
+        targeted.append(uuid)
+        response = Future()
+        response.set_result(S(goals_canceling=[S(goal_id=uuid)], return_code=0))
+        return response
+
+    def dispatch(request, **kwargs):
+        assert phases[-1] == 'submitting'
+        assert nav.last_follow_detail['goal_uuid'] == bytes(owned.uuid).hex()
+        submitted.append((request, kwargs['goal_uuid']))
+        return send
+
+    if lost == 'action_result':
+        send.set_result(S(accepted=True, get_result_async=lambda: result,
+                          cancel_goal_async=lambda: cancel(owned)))
+    nav.make_follow_goal_id = lambda: owned
+    nav.cancel_follow_goal = cancel
+    nav.controller = S(send_goal_async=dispatch)
+    nav.robot = S(cancelled=lambda: tick >= 4, motion_frames=0, spin=spin)
+    request = object()
+    assert nav.follow(request, on_state=phases.append) == 5
+    assert submitted == [(request, owned)] and targeted == [owned] and nav.robot.motion_frames == 1
+    assert nav.last_follow_detail['goal_uuid'] == bytes(owned.uuid).hex()
+    assert nav.last_follow_detail['cancel_accepted'] is True
+    assert nav.last_follow_detail['terminal_receipt_source'] == 'factory_action_status'
+
+
+def test_follow_retries_lost_cancel_reply_only_for_the_same_action_uuid(monkeypatch):
+    import sys
+    from concurrent.futures import Future
+    from lumina import t1_native_navigation as native
+
+    nav = native.FactoryNavigation.__new__(native.FactoryNavigation)
+    nav.goal_status = S(STATUS_UNKNOWN=0, STATUS_CANCELING=3, STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    owned = S(uuid=list(range(16)))
+    pending, result, missing_cancel = Future(), Future(), Future()
+    elapsed = 0.
+    submits, cancels = [], []
+
+    def spin(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        assert elapsed < 11., 'one lost cancel reply should not block cancellation of the owned goal'
+
+    def cancel_via_handle():
+        cancels.append(owned)
+        return missing_cancel
+
+    def cancel_by_uuid(goal):
+        cancels.append(goal)
+        result.set_result(S(status=5, result={}))
+        response = Future()
+        response.set_result(S(return_code=0, goals_canceling=[goal]))
+        return response
+
+    pending.set_result(S(accepted=True, get_result_async=lambda: result, cancel_goal_async=cancel_via_handle))
+    nav.make_follow_goal_id, nav.cancel_follow_goal = lambda: owned, cancel_by_uuid
+    nav.controller = S(send_goal_async=lambda request, **kwargs: submits.append(kwargs['goal_uuid']) or pending)
+    nav.robot = S(cancelled=lambda: elapsed >= .1, motion_frames=0, spin=spin)
+    monkeypatch.setattr(native.time, 'monotonic', lambda: elapsed)
+    monkeypatch.setitem(sys.modules, 'rosidl_runtime_py.convert', S(message_to_ordereddict=dict))
+    assert nav.follow(object()) == 5
+    assert submits == [owned] and cancels == [owned, owned]
+    assert nav.last_follow_detail['cancel_accepted'] is True
+
+
+def test_nonfinite_factory_path_progress_can_be_sent_as_json(monkeypatch):
+    import json
+    import sys
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    nav = FactoryNavigation.__new__(FactoryNavigation)
+    nav.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.robot = S(cancelled=lambda: False, motion_frames=0)
+    result = S(done=lambda: True, result=lambda: S(status=4, result={}))
+    goal = S(accepted=True, get_result_async=lambda: result)
+
+    def send(request, *, feedback_callback):
+        feedback_callback(S(feedback=S(distance_to_goal=float('nan'), speed=float('inf'))))
+        return S(done=lambda: True, result=lambda: goal)
+
+    nav.controller = S(send_goal_async=send)
+    monkeypatch.setitem(sys.modules, 'rosidl_runtime_py.convert', S(message_to_ordereddict=dict))
+    assert nav.follow(object()) == 4
+    assert nav.last_follow_detail['last_progress'] == {'distance_to_goal_m': None, 'speed_m_s': None}
+    json.dumps(nav.last_follow_detail, allow_nan=False)
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_recovery_after_process_exit_uses_only_recorded_goal_and_requires_real_stop(expired):
+    from concurrent.futures import Future
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    nav = FactoryNavigation.__new__(FactoryNavigation)
+    nav.make_follow_goal_id = lambda: S(uuid=None)
+    nav.goal_status = S(STATUS_UNKNOWN=0, STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.follow_cancel_type = S(Response=S(ERROR_UNKNOWN_GOAL_ID=2))
+    owned = bytes(range(16)).hex()
+    original_result = Future()
+    goals, stops, progress = [], [], []
+
+    def cancel(goal):
+        assert bytes(goal.uuid).hex() == owned
+        goals.append(goal)
+        response = Future()
+        response.set_result(S(return_code=2 if expired else 0, goals_canceling=[] if expired else [goal]))
+        return response
+
+    def result(goal):
+        assert bytes(goal.uuid).hex() == owned
+        return original_result
+
+    def spin(_):
+        original_result.set_result(S(status=0 if expired else 5))
+
+    def still(*, on_wait, **kwargs):
+        on_wait('odometry unavailable')
+        stops.append(kwargs)
+        assert not progress[-1]['stop_confirmed']
+        return None, 13
+
+    nav.cancel_follow_goal, nav.read_follow_result = cancel, result
+    nav.robot = S(spin=spin, wait_until_still=still)
+    feedback = nav.stop_follow_goal(owned, on_state=progress.append)
+    assert len(goals) == 1 and feedback['goal_uuid'] == owned
+    if expired:
+        assert not feedback['stop_confirmed'] and feedback['reason'] == 'owned_goal_unknown' and not stops
+    else:
+        assert feedback['stop_confirmed'] and feedback['action_status'] == 5 and feedback['stopped_ns'] == 13
+        assert stops == [{'factory_terminal': True, 'confirm_cancel': True, 'timeout': None}]
+        assert any(event['navigation_phase'] == 'waiting_for_stop_feedback' for event in progress)
+
+
 def test_second_footprint_dispatch_clears_prior_stop_before_waiting_for_acceptance(controller):
     nav, _, _, _ = controller
     geo = module.Geometry(24, 24, .1, 0., 0., 0.)
@@ -655,6 +935,46 @@ def test_second_footprint_dispatch_clears_prior_stop_before_waiting_for_acceptan
         nav.navigate_with_footprint(goal, on_feedback=receipts.append)
     assert len(dispatched) == 2
     assert dispatched[0][1][-1] == dispatched[1][1][-1] == (goal['x_m'], goal['y_m'])
+
+
+@pytest.mark.parametrize('follow_checked_path', (False, True))
+def test_follow_abort_replans_after_real_stop_and_holds_repeated_unchanged_attempts(controller, follow_checked_path):
+    nav, _, stopped, _ = controller
+    geo = module.Geometry(24, 24, .1, 0., 0., 0.)
+    raw = module.np.zeros((24, 24), dtype=module.np.uint8)
+    goal = {'id': 'retry-same', 'role': 'passage', 'x_m': 1.85, 'y_m': .9, 'yaw_rad': -.7}
+    if follow_checked_path:
+        goal['follow_checked_path'] = True
+    pose = dict(x=.55, y=.9, yaw=0., stamp_ns=1)
+    nav.wait_localized_pose = nav.localized_pose = lambda: pose.copy()
+    nav.read_costmap = lambda _: ((geo, raw.copy()), 1)
+    nav.native.wait_idle = lambda **kw: None
+    nav.native.controller = S(wait_for_server=lambda **kw: True)
+    nav.native.path_request = lambda target, points, yaw: (target, points, yaw)
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.last_follow_detail = {}
+    waits, followed = [], []
+
+    def spin(seconds):
+        if seconds == .3:
+            waits.append(seconds)
+            if follow_checked_path and len(waits) == 3:
+                raw[20, 20] = 1
+            assert len(waits) <= (3 if follow_checked_path else 2)
+
+    def follow(request, **kwargs):
+        assert len(stopped) == len(followed)
+        followed.append(request)
+        if len(followed) <= 2:
+            return 6
+        assert len(waits) == (3 if follow_checked_path else 2)
+        pose.update(x=goal['x_m'], y=goal['y_m'], yaw=goal['yaw_rad'], stamp_ns=2_000_000_001)
+        return 4
+
+    nav.robot.spin, nav.native.follow = spin, follow
+    result = nav.navigate_with_footprint(goal)
+    assert result['verified'] and len(followed) == len(stopped) == 3
+    assert all(command[1][-1] == (goal['x_m'], goal['y_m']) for command in followed)
 
 
 @pytest.mark.parametrize(('terminal', 'expected_state'), [(4, 'arrived'), (5, 'cancelled'), (6, 'failed')])
@@ -767,6 +1087,53 @@ def test_fine_local_cell_blocks_route_between_global_centers():
     local_raw[37, 35] = 253
     points = plan_footprint_route((global_geo, global_raw), start, goal, .25, local=local)
     assert points and all(y == start[1] for _, y in points)
+
+
+@pytest.mark.parametrize(('case', 'clear', 'reason'), [
+    ('clear', True, 'clear'),
+    ('obstacle', False, 'lethal_cell'),
+    ('unknown_cell', None, 'unknown_cell'),
+    ('outside', None, 'outside_local_costmap'),
+    ('assumed_free', None, 'unknown_space_not_tracked'),
+    ('old_update_but_new_reply', None, 'costmap_unavailable'),
+    ('different_bound_map', None, 'costmap_unavailable'),
+])
+def test_passage_evidence_checks_post_action_cells_on_the_same_local_map(
+        controller, monkeypatch, case, clear, reason):
+    import sys
+
+    nav, requests, _, _ = controller
+    nav.identity.update(native_files={}, version='saved-version')
+    grid = module.np.zeros((30, 30), dtype=module.np.uint8)
+    if case == 'obstacle':
+        grid[12, 12] = 254  # An off-center cell within the 25 cm swept footprint.
+    if case == 'unknown_cell':
+        grid[12, 12] = 255
+    base = object(), 100
+    current_base = iter([base, (object(), 101) if case == 'different_bound_map' else base])
+    nav.require_bound_base = lambda: next(current_base)
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=2_000_000_000))
+    nav.local_costmap_tracks_unknown = lambda: case != 'assumed_free'
+    update = 1_500_000_000 if case == 'old_update_but_new_reply' else 1_800_000_000
+    clock_stamp = lambda value: S(sec=value // 1_000_000_000, nanosec=value % 1_000_000_000)
+    calls = []
+
+    def read(_service_type, service, _request):
+        calls.append(service)
+        return S(map=S(header=S(frame_id='map', stamp=clock_stamp(2_000_000_000)),
+                       metadata=S(size_x=30, size_y=30, resolution=.05, origin=stamped_pose().pose,
+                                  map_load_time=clock_stamp(100), update_time=clock_stamp(update)),
+                       data=grid.ravel()))
+
+    nav.costmap_request = read
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(GetCostmap=S(Request=S)))
+    points = [(0.1 if case == 'outside' else 0.35, .55), (1.1, .55)]
+    result = nav.passage_evidence(points, after_ns=1_600_000_000)
+
+    assert result['passage_clear'] is clear and result['details']['reason'] == reason
+    assert result['capture_ns'] == (None if reason == 'costmap_unavailable' else update)
+    assert calls == [module.bound_costmap_service('local')]
+    assert not requests and nav.robot.motion_frames == 0 and 'door_open' not in result
 
 
 @pytest.mark.parametrize('id_first', [False, True])
@@ -1218,6 +1585,46 @@ def test_prepared_saved_route_uses_factory_start_without_application_tf(controll
     points, yaw = sent[0]
     assert points[0] == path[0] and points[-1] == path[-1] and yaw == goal['yaw_rad']
     assert result['factory_state'] == 'arrived' and result['stop_confirmed']
+
+
+@pytest.mark.parametrize('obstructed', [False, True])
+def test_saved_checked_route_replans_only_when_current_grid_rejects_it(controller, monkeypatch, obstructed):
+    nav, _, stopped, _ = controller
+    start, target = (.55, .95), (1.85, .95)
+    checked = [start, target]
+    goal = {'id': 'door', 'x_m': target[0], 'y_m': target[1], 'yaw_rad': .4,
+            'footprint_replan': True, 'footprint_preflight_path': checked}
+    grid = module.Geometry(30, 30, .1, 0., 0., 0.)
+    raw = module.np.zeros((30, 30), dtype=module.np.uint8)
+    if obstructed:
+        raw[9, 12] = 254
+    raster = grid, raw
+    snapshots = {'global': (raster, 1), 'local': (raster, 1)}
+    nav.wait_localized_pose = lambda: {'x': start[0], 'y': start[1]}
+    nav.read_navigation_costmaps = lambda **_: snapshots
+    nav.native.wait_idle = lambda **_: None
+    nav.native.controller = S(wait_for_server=lambda **_: True)
+    nav.native.goal_status = S(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6)
+    nav.native.last_follow_detail = {}
+    nav.native.path_request = lambda _target, points, _yaw: points
+    sent = []
+    nav.native.follow = lambda request, **_: sent.append(request) or 4
+    nav.confirm_arrival = lambda _goal, feedback, *_: feedback
+    planner = module.plan_clearance_route
+    planned = []
+
+    def record_plan(*args, **kwargs):
+        planned.append(args[:3])
+        return planner(*args, **kwargs)
+
+    monkeypatch.setattr(module, 'plan_clearance_route', record_plan)
+    result = nav.navigate(goal)
+    (points,) = sent
+    assert len(planned) == int(obstructed)
+    assert (points != checked) == obstructed
+    assert points[0] == start and points[-1] == target
+    assert module.path_footprint_collision(raster, points, .25) is None
+    assert result['factory_state'] == 'arrived' and len(stopped) == 1
 
 
 def test_delayed_arrival_pose_keeps_the_confirmed_native_stop(controller):

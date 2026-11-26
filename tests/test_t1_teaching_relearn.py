@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from learning_fixtures import learning_response
+from learning_fixtures import learning_response as covered_reply
 
 from lumina import t1_dialogue_model
 from lumina.t1_teaching_evidence import extract_recording
@@ -15,7 +15,20 @@ from lumina.teaching_session import new_run, write_json
 from test_t1_teaching_workflow import record_fixture
 import t1_agent
 import t1_agent_remote
+import teach_t1_board
 from t1_dialogue_remote import LiveRunBridge
+
+
+def learning_response(plan, prompt):
+    for step in plan['steps']:
+        step['evidence'] = ['F01', 'F02']
+        step['evidence_checks'] = [{
+            'model': 'visual-reference', 'facts': {'fixture_result_visible': True},
+            'settings': {'region': [.1, .1, .9, .9], 'positive': ['F02'], 'negative': ['F01']},
+        }]
+    plan['pyrua_program'] = {'schema_version': 1, 'cells': [
+        'robo.verify_evidence()' for _ in plan['steps']]}
+    return covered_reply(plan, prompt)
 
 
 def test_discard_removes_only_the_unlearned_capture_after_stopping(tmp_path, monkeypatch):
@@ -81,6 +94,37 @@ def test_workbench_relearn_carries_the_original_source_to_board(tmp_path, monkey
     assert board_commands == [["relearn", "inspect", "--run-id", run_id, "--detach",
                                "--source-session-id", source, "--notes", "Choose by task role",
                                "--discard-version", "1"]]
+
+
+def test_workbench_relearn_can_open_the_unsaved_original_recording(tmp_path, monkeypatch):
+    source = "20261119_190000_teaching_12345678"
+    run_id = "20261119_190100_teaching_12345679"
+    active = tmp_path / "active-board.json"
+    monkeypatch.setattr(t1_agent_remote, 'ROOT', tmp_path)
+    monkeypatch.setattr(t1_agent_remote, 'ACTIVE', active)
+    monkeypatch.setattr(teach_t1_board, 'ROOT', tmp_path)
+    monkeypatch.setattr(teach_t1_board, 'LEARNING_RETRY', active.with_name('workbench-learning-retry.json'))
+    monkeypatch.setattr(teach_t1_board, 'new_session_id', lambda: run_id)
+    write_json(teach_t1_board.LEARNING_RETRY, {'run_id': source, 'source_session_id': source})
+    folder = tmp_path / 'runs' / f'dialogue_{source}'
+    folder.mkdir(parents=True)
+    write_json(folder / 'request.json', {'run_id': source, 'operation': 'learn-session', 'cue': 'inspect',
+                                        'notes': '原提示', 'external': '录像.mp4'})
+    write_json(folder / 'terminal.json', {'status': 'blocked', 'proposal_preserved': True})
+    commands = []
+    monkeypatch.setattr(t1_agent_remote, '_start_learning_dialogue', commands.append)
+    workbench = teach_t1_board.BoardWorkbench.__new__(teach_t1_board.BoardWorkbench)
+    workbench.restored = None
+    workbench.status = SimpleNamespace(set=lambda _: None)
+    workbench.need_cue = lambda: 'inspect'
+    workbench.cue = SimpleNamespace(get=lambda: 'inspect', set=lambda _: None)
+    workbench.notes = SimpleNamespace(get=lambda: '补充同一次示教的说明')
+    workbench.launch = lambda _job, callback, **_: callback()
+    workbench.relearn()
+
+    assert commands == [{'operation': 'learn-session', 'cue': 'inspect', 'run_id': run_id,
+                         'source_session_id': source, 'notes': '补充同一次示教的说明',
+                         'external': '录像.mp4', 'retry_of': source}]
 
 
 def test_board_relearn_uses_selected_capture_and_rejects_unrelated_cue(tmp_path, monkeypatch, capsys):

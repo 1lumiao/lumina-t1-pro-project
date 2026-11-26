@@ -58,11 +58,12 @@ ordered_joint_samples 按 sample_columns 给出实测时间、角度、角速度
 净角度变化为零不代表没有动作。所有关节均可作为证据；正式电机名不能未经映射就猜成物理左右手。
 推门等接触操作要结合关节变化、机身移动和门的可见变化确定意图、接触过程及完成条件，
 不可把关节 effort 当作手端接触力，也不可仅凭力矩变化断言已接触或推开。
-操作阶段保留支撑动作过程的中间画面证据，不只引用起止图。执行时由模型结合新现场选择工具及参数，不预设推门轨迹。
+操作阶段保留支撑动作过程与效果的画面证据。学习时据此组合已有技能和现场核验，
+召回后程序用当前观测和原厂反馈执行已教流程。推门等接触操作不直接回放原始关节轨迹。
 每个步骤是一个独立阶段，navigation 为 VLN 导航，operation/interaction/speech 为对应技能阶段。
 teaching_nodes 是示教停留或人工标记的节点，辅助划分阶段，不把每次无关停顿强制变成任务。
 节点类别为 navigation/skill 时尊重用户的类别提示，仍依据真实画面和反馈确定具体动作。
-完成条件写可核对的地标相对位置、朝向、机身或关节状态，避免“已到达”这种循环定义。
+只有决定任务是否完成或能否进入下一阶段的关键结果需要单独的现场完成条件。普通同图导航由原厂到点回执确认。
 阶段范围与任务一致；改变目标、导航转为操作或操作后继续导航应分段，不能把所有动作塞进一条 VLN。
 关节时间对齐为 segment_only 时，仅用 joint_window_ms 范围的变化理解动作，
 不要断言关节读数与某一帧同步。区间证据含糊时记入 uncertainties。
@@ -80,7 +81,7 @@ EVIDENCE_COVERAGE = """
 召回词、明确意图和口述用于判断哪些变化影响任务。看似静止时也要检查关节变化，不能把准备动作归为等待。
 如果机器人需要先调整身体或伸臂才能交接，应在等待递交前独立写 operation 步骤，给出目标姿态的可观察条件。
 在 target、success_condition 和对应证据中写明物体实际由哪里支撑或挂靠、对方松手后怎样确认仍承载，以及这种关系要跨步骤保持到何时。
-引用能显示准备成功、交接成功和持续承载的画面。实测末端姿态及使它成功的对象关系作为参考，执行时结合现场选参数，只有用户明确指定的数值才作为约束。
+引用能显示准备成功、交接成功和持续承载的画面。能从示教和已接通接口核实的动作目标与参数在学习期写入动作块。只有用户明确指定的数值才作为固定约束。
 响应必须在任务字段外增加 evidence_coverage 对象，逐类使用 evidence_requirements.channels 中的所有键。
 每类为一个或多个 {"status":"used|operation|context|uncertain|unavailable","note":"具体事实及其处理理由",
 "evidence":["F01"],"steps":[1]}。按同一事实合并连续帧。各类要求的 evidence 编号必须合计覆盖。
@@ -95,24 +96,56 @@ stationary_joint_windows 给出每段连续停稳画面附近变化最大的实�
 LEARNED_SKILLS = """
 对已接通的技能，结合本次画面、实测反馈和 skill_tools 的契约选择工具。reusable_skill_examples 中符合本次现场的技能可以复用，
 仍用本次帧核对操作对象、动作、姿态和条件。如当前为紧接地图导航的 operation 步骤，原站位到点停稳后可直接做，
-且参数有本次具体证据时，可在该步骤加 action_block，形如
+且参数有本次具体证据时，在学习期保存 action_block，形如
 {"trigger":"verified_map_stop","evidence":["本次实际帧编号"],"actions":[{"action":"工具名","reason":"本次证据与参数依据","parameters":{}}]}。
 只将已知进入条件、无需新画面选参数的操作放进预先生成的动作块。接触、递接、物体承载或到点结果必须用运行中的新反馈验收，
-不能预先放入 confirm_step、导航或操作结果。证据不足留下可执行的技能描述，由正式运行中的 Codex 观察后生成动作块。
+不能预先放入 confirm_step、导航或操作结果。学习时标明缺少的模型、动作接口或视角，供选型、补充示教或接入技能，
+常规动作、验收和已知异常分支在学习阶段完成编排。运行时由板端回执推进，无法核验时保留当前步骤和所缺证据。
 只有示教记录提供了本机物理侧别、有效站姿、对齐反馈及足够证据时，才给出上肢工具的姿态值。不要直接沿用其他任务的关节数值。
-若 interaction 是接袋、松手挂稳且让开后才允许返程，可加 "operator_handoff_confirmation":true。
+交接步骤使用 handoff_kind 标明 pickup（松手挂稳并让开）或 delivery（接收方取走）。
+若动作工具的核验回执足以证明本步骤的全部完成条件，可在 operation 步骤加 "action_completion":"tool_receipt"。
+推门是否打开、物品是否移到目标位置等实际效果，按示教画面写出动作后的可观察事实，
+并选择能输出这些事实的板载模型。紧接已学动作的效果核验写入步骤的 after_action，例如
+{"evidence_checks":[{"model":"实际模型标识","facts":{"door_open":true}}]}。
+主程序用 robo.learned_action() 执行动作块。板端收到动作回执后采集新证据并判断完成条件。
+关键节点要用独立现场证据证明目标状态，关节移动、发帧或动作受理只能证明工具过程。
+每次按示教的不同目标和关键节点决定可观察事实，再在 board_perception_models 中选能证明它的方法。
+有可比较的正反画面时，可用 visual-reference 核验一个由本次任务命名的布尔事实。
+在该条 evidence_checks 中保存 settings {"region":[左,上,右,下],"positive":["F帧"],"negative":["F帧"]}。
+region 是 0 至 1 坐标，应覆盖能区分事实的实际物体关系，positive 是事实成立的示教帧，negative 是不成立的帧。
+颜色是任务明确条件或区分对象的证据时，可在 settings 设 color 为 true。
+当验收条件是实际通道可通行，可用 local-passage-grid，settings 为 {"from_frame":"F帧","to_frame":"F帧"}。
+两帧来自本次所选地图的同步实测，覆盖所需核验路段。这两点只用于感知绑定。局部代价图只提供 passage_clear。
+这些是可选工具，其他已接入的板载模型按事实契约选用。确实缺少能判断该事实的本地模型时，
+当前 Codex 可主动查找公开发布的合适候选，下载到开发电脑并用示教录像检验该事实。比较准确性、视野不足下的表现和用时，
+留存模型来源、版本、运行依赖和验证结果。板载服务就绪后用其实际事实契约绑定到程序；准备中的模型写明所需条件和进度。
+这是学习阶段的工作，召回后的程序直接运行已准备好的本机核验。
+已观察到的反向结果默认记录未完成。接袋现场提示与挂稳核验可在同一步，不单列必须暂停的等待步骤。
+松手、持续独立承载、返程通行分别用可观察证据判断。提手出画保留未知。
+示教有明确替代分支时可在 after_action 的 cell 中用
+robo.fact() 和 if 实现，robo.advance() 接续已教的替代步骤，robo.pause() 报告已知未完成。
+提手出画、模型缺失或现场状态不可判时保持证据不足，程序报告当次未完成。
 """
 ARRIVAL_SKILL_TOOLS = ('upper_pose', 'upper_joint', 'preset_motion')
 
 SCENE_LEARNING = """
-场景导航中，把明确的路线转弯拆为有地标和完成条件的导航步骤，引用转弯前后的画面。
+缺少同图位姿时保存录像路标和方向供复核，标明不能生成坐标路点。画面中的描述不代表已经学成可执行导航。
 """
 MAP_LEARNING = """
-二维地图任务按有意义的停靠点划分。连续行走写成一个 navigation 步骤，直到下一处任务地点。
-原厂会自行规划路径和避障。沿途普通转弯、途经地标和短暂停顿只作 route 证据，不单独拆成步骤。
+同图导航从运行时当前位置和当前代价图规划到每个任务目标，路径上的中间点由导航器实时生成。
+连续行走只写一个 navigation 步骤，直到下一处真正需要到达的任务地点。工位转出、沙发旁、普通转弯或过门的画面可以保留作路标证据，
+不用拆成 navigation 步骤、固定途经点或预先写几何路线。经过哪扇门只有在用户明确要求或它关联实际开门、核验动作时才成为任务约束。
+普通地图导航每步直接用 robo.navigate()，完成条件由程序写入，沿路不另加视觉确认。重要停靠保留站位、朝向和原厂停稳回执。
 用户明确要求必经某处时，将该处作为独立 navigation 步骤，在该步增加 "required_passage":true。
 观察、开门、拿取、交付等需要现场确认或执行的事项用独立步骤。先到对应位置，再完成该事项，
 最后由新的 navigation 步骤前往下一处。仅观察或等状态时可用 interaction，写出要核对的结果。
+到达后的动作或交接依赖站位时，在导航步骤写 station_policy，先从任务本身判断站位要满足哪些条件。
+只有用户明确要求原位，或按键、插接、接触固定设备等动作必须对准具体目标时，才写
+{"mode":"fixed","basis":"user_fixed_pose|task_alignment","reason":"实际的任务约束"}，按实际值选一个 basis。
+人员能接近机器人、只需在交接区内完成递接时，写 {"mode":"adaptive","reason":"任务允许如何在同区完成"}。
+若任务给了更小的可调范围，可另填 max_shift_m 正数米；否则沿用平台同区选位上限。示教位姿用于定位作业区域。
+只演示一个站位、没有观察到第二处站位，不能单独构成固定理由。确有未知的作业约束要写在 uncertainties。
+机器人在允许区域内用当前地图选择可停可达的位置，仍须通过原本的人、物、交接或动作核验。
 每个导航步骤在 evidence 中引用已到目标位置且处于所需朝向的画面。
 该步骤和 route 引用的最后一帧应是这张到达画面。required_passage 只用于明确的必经地点。
 """
@@ -194,6 +227,44 @@ def extract_evidence(video, run, notes="", frame_count=16):
 def _required_text(value, name):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"模型没有给出有效的 {name}")
+
+
+def mapped_learning_gaps(steps):
+    for number, (step, following) in enumerate(zip(steps, steps[1:]), 1):
+        if step['kind'] != 'navigation' or step.get('required_passage'):
+            continue
+        if following['kind'] == 'navigation':
+            reason = '连续地图行走需合到同一导航步骤，普通路标由实时路径经过。'
+        elif (following.get('action_block') or following.get('handoff_kind')) and not step.get('station_policy'):
+            reason = '下一步依赖作业站位，缺少按示教证据选择的固定或可调站位条件。'
+        else:
+            continue
+        yield {'step': number, 'action': step['action'], 'reason': reason}
+
+
+def unmeasured_upper_joints(step, telemetry):
+    block = step.get('action_block', {})
+    names = set()
+    for motion in block.get('actions', ()):
+        if motion['action'] == 'upper_pose':
+            names.update(motion['parameters']['targets'])
+        elif motion['action'] == 'upper_joint':
+            names.add(motion['parameters']['joint'])
+    if not names:
+        return set()
+
+    from .t1_factory_tools import UPPER_JOINT_NAMES
+
+    required = {UPPER_JOINT_NAMES[name] for name in names}
+    alignment = telemetry.get('time_alignment', {})
+    if not alignment.get('basis') or alignment.get('quality') == 'segment_only':
+        return required
+    measured = {UPPER_JOINT_NAMES[name] for row in telemetry.get('frames', ())
+                if row['id'] in block['evidence'] and (row.get('mc') or {}).get('moving') is False
+                and row['mc'].get('fallen') is False
+                for name, samples in (row.get('joint_change') or {}).get('ordered_joint_samples', {}).items()
+                if name in UPPER_JOINT_NAMES and samples}
+    return required - measured
 
 
 class LearningCoverageError(ValueError):
@@ -287,7 +358,8 @@ def validate_learning_coverage(coverage, requirements, plan):
         raise LearningCoverageError('evidence_coverage.joints 未说明停稳时的关节变化：' + ', '.join(sorted(missing_windows)))
 
 
-def parse_proposal(reply, session, capabilities, *, require_heading=False, evidence_requirements=None):
+def parse_proposal(reply, session, capabilities, *, require_heading=False, evidence_requirements=None,
+                   require_program=False, learning_gaps=None):
     text = reply.strip()
     lines = text.splitlines()
     if len(lines) > 2 and lines[0] in ("```", "```json") and lines[-1] == "```":
@@ -298,6 +370,8 @@ def parse_proposal(reply, session, capabilities, *, require_heading=False, evide
         raise ValueError("模型结果缺少任务标题、目标、步骤或待确认项")
     # Extra model metadata is not part of the executable task.
     coverage = plan.get('evidence_coverage')
+    check_program = require_program or 'pyrua_program' in plan
+    program = plan.get('pyrua_program')
     plan = {field: plan[field] for field in ("title", "goal", "steps", "uncertainties")}
     _required_text(plan["title"], "title")
     _required_text(plan["goal"], "goal")
@@ -310,11 +384,19 @@ def parse_proposal(reply, session, capabilities, *, require_heading=False, evide
     known_evidence = {frame["id"] for frame in session["frames"]}
     if session["notes"]:
         known_evidence.add("notes")
+    mapped = bool(session.get('teaching_map') and session.get('navigation_mode', 'mapped') == 'mapped')
+    if require_program and mapped:
+        from .t1_teaching_program import MAP_ARRIVAL_CONDITION
+
     fields = {"kind", "action", "target", "success_condition", "vln_instruction", "evidence", "capability_id"}
     for index, step in enumerate(plan["steps"]):
+        if require_program and mapped and isinstance(step, dict) and step.get('kind') == 'navigation':
+            step['success_condition'] = MAP_ARRIVAL_CONDITION
         required = fields | ({"arrival_heading"} if require_heading else set())
         if not isinstance(step, dict) or not required <= step.keys() <= fields | {
-            "arrival_heading", "route", "stage", "required_passage", "action_block", "operator_handoff_confirmation"
+            "arrival_heading", "route", "stage", "required_passage", "action_block", "operator_handoff_confirmation",
+            "map_waypoint_evidence", "handoff_kind", "action_completion", "evidence_checks", "evidence_prompt",
+            "after_action", "station_policy"
         }:
             raise ValueError("模型步骤缺少类别、动作、目标、完成条件、指令或证据")
         if step["kind"] not in ("navigation", "operation", "interaction", "speech"):
@@ -327,6 +409,22 @@ def parse_proposal(reply, session, capabilities, *, require_heading=False, evide
             raise ValueError("非导航步骤的 VLN 指令应为空")
         if "required_passage" in step and (step["kind"] != "navigation" or step["required_passage"] is not True):
             raise ValueError("required_passage 仅用于明确的必经导航步骤，值应为 true")
+        if 'station_policy' in step:
+            policy = step['station_policy']
+            if (step['kind'] != 'navigation' or not mapped or not isinstance(policy, dict)
+                    or policy.get('mode') not in ('fixed', 'adaptive')):
+                raise ValueError('station_policy 仅用于同图导航站位，模式须为 fixed 或 adaptive')
+            _required_text(policy.get('reason'), '站位策略的示教依据')
+            if policy['mode'] == 'fixed':
+                if (policy.keys() != {'mode', 'basis', 'reason'}
+                        or policy['basis'] not in ('task_alignment', 'user_fixed_pose')):
+                    raise ValueError('固定站位需对应具体任务约束或用户明确指定的位置')
+            else:
+                shift = policy.get('max_shift_m')
+                if (policy.keys() - {'mode', 'reason', 'max_shift_m'} or step.get('required_passage')
+                        or 'max_shift_m' in policy and (type(shift) not in (int, float)
+                                                        or not math.isfinite(shift) or shift <= 0)):
+                    raise ValueError('可调站位的可选偏移须为正的有限数值，用户必经点保留原位')
         if step.get("arrival_heading") is not None:
             _required_text(step["arrival_heading"], "arrival_heading")
             if step["kind"] != "navigation":
@@ -336,10 +434,23 @@ def parse_proposal(reply, session, capabilities, *, require_heading=False, evide
             not isinstance(item, str) or item not in known_evidence for item in evidence
         ):
             raise ValueError("模型引用了不存在的示教证据")
+        if 'map_waypoint_evidence' in step:
+            refs = step['map_waypoint_evidence']
+            if (step['kind'] != 'navigation' or not session.get('teaching_map') or not isinstance(refs, list)
+                    or any(ref not in evidence or ref == 'notes' for ref in refs) or len(refs) != len(set(refs))):
+                raise ValueError('地图途经点须引用本段实际同图关键帧')
         if 'operator_handoff_confirmation' in step and (
             step['kind'] != 'interaction' or step['operator_handoff_confirmation'] is not True
         ):
             raise ValueError('现场挂稳确认只能用于有明确接袋结果的交接步骤')
+        if 'handoff_kind' in step and (step['kind'] != 'interaction' or step['handoff_kind'] not in ('pickup', 'delivery')
+                                       or (step.get('operator_handoff_confirmation') and step['handoff_kind'] != 'pickup')):
+            raise ValueError('handoff_kind 须对应交接步骤的 pickup 或 delivery')
+        if 'action_completion' in step and (step['kind'] != 'operation' or not step.get('action_block')
+                                            or step['action_completion'] != 'tool_receipt'):
+            raise ValueError('action_completion 须对应工具回执足以核验的操作步骤')
+        if 'after_action' in step and not check_program:
+            raise ValueError('after_action 需要与 pyrua_program 一同保存')
         if 'action_block' in step:
             from .t1_factory_tools import validate_parameters
 
@@ -393,15 +504,24 @@ def parse_proposal(reply, session, capabilities, *, require_heading=False, evide
         candidate = step.pop("capability_id")
         entry = capabilities.get(candidate) if isinstance(candidate, str) else None
         step["factory_binding"] = {"id": candidate, **entry} if entry and entry["kind"] == step["kind"] else None
+    if check_program:
+        from .t1_program_perception import evidence_reference_frames, step_evidence_checks
+        from .t1_teaching_program import TeachingProgramError, validate_program
+
+        plan['pyrua_program'] = validate_program(program, plan['steps'], mapped=mapped,
+                                                 require_handoff_kind=require_program, learning_gaps=learning_gaps)
+        if any(evidence_reference_frames(check) - known_evidence
+               for step in plan['steps'] for check in step_evidence_checks(step)):
+            raise TeachingProgramError('核验引用了不存在的示教帧')
     if evidence_requirements is not None:
         validate_learning_coverage(coverage, evidence_requirements, plan)
         plan['evidence_coverage'] = coverage
     return plan
 
 
-def learn_task(video, run, notes, key, model, *, model_call=None, cue=None, reusable_skills=()):
+def learn_task(video, run, notes, key, model, *, model_call=None, cue=None, reusable_skills=(), require_program=False):
     return learn_evidence(extract_evidence(video, run, notes), run, key, model,
-                          model_call=model_call, cue=cue, reusable_skills=reusable_skills)
+                          model_call=model_call, cue=cue, reusable_skills=reusable_skills, require_program=require_program)
 
 
 def turn_conflict(task, heading_changes):
@@ -472,9 +592,32 @@ def turn_segments(intervals):
     return segments
 
 
+def _registered_perception_models(path):
+    from .t1_program_perception import LOCAL_PASSAGE_GRID, VISUAL_REFERENCE, model_address
+
+    try:
+        registry = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    models = {}
+    if isinstance(registry, dict):
+        for name, entry in registry.items():
+            if (name in (LOCAL_PASSAGE_GRID, VISUAL_REFERENCE) or not isinstance(entry, dict)
+                    or not isinstance(entry.get('facts'), dict)):
+                continue
+            try:
+                model_address(entry)
+            except ValueError:
+                continue
+            models[name] = entry['facts']
+    return models
+
+
 def learn_evidence(session, run, key, model, *, model_call=None, require_heading=False, reference_goal=None, cue=None,
-                   reusable_skills=()):
+                   reusable_skills=(), require_program=False):
     from .t1_factory_tools import TOOLS
+    from .t1_program_perception import LOCAL_PASSAGE_GRID, VISUAL_REFERENCE, mapped_passage_points, step_evidence_checks
+    from .t1_teaching_program import BOARD_RECEIPTS_POLICY, PROGRAM_TOOLS, TeachingProgramError
 
     capabilities = json.loads(CAPABILITIES.read_text(encoding="utf-8"))
     mapped_learning = bool(session.get('teaching_map') and session.get('navigation_mode', 'mapped') == 'mapped')
@@ -483,6 +626,8 @@ def learn_evidence(session, run, key, model, *, model_call=None, require_heading
     task_input = {"duration_ms": session["duration_ms"], "notes": session["notes"],
                   "factory_capabilities": {name: entry["description"] for name, entry in capabilities.items()},
                   'skill_tools': {name: TOOLS[name] for name in ARRIVAL_SKILL_TOOLS},
+                  'pyrua_tools': PROGRAM_TOOLS,
+                  'same_map_navigation_available': mapped_learning,
                   'reusable_skill_examples': reusable_skills,
                   "frames": [{"id": row["id"], "offset_ms": row["offset_ms"]} for row in session["frames"]]}
     if cue and cue.strip():
@@ -519,12 +664,78 @@ def learn_evidence(session, run, key, model, *, model_call=None, require_heading
     images.extend(run / frame["file"] for frame in session["frames"] if (run / frame["file"]).is_file())
     requirements = learning_evidence_requirements(task_input)
     task_input['evidence_requirements'] = requirements
+    registry_path = run.parent.parent / 'data' / 'perception-models.json'
+    models = task_input['board_perception_models'] = _registered_perception_models(registry_path)
+    models[VISUAL_REFERENCE] = {'one_boolean_fact': '用本次示教可比较的正反画面核验程序命名的现场事实'}
+    if mapped_learning and session['teaching_map'].get('source') == 'selected_site_map':
+        models[LOCAL_PASSAGE_GRID] = {'passage_clear': '用当前局部代价图和 25 cm 足迹核验局部通道'}
     prompt = SimpleNamespace(
-        instructions=INSTRUCTIONS + (MAP_LEARNING if mapped_learning else SCENE_LEARNING) + EVIDENCE_COVERAGE + LEARNED_SKILLS,
+        instructions=INSTRUCTIONS + (MAP_LEARNING if mapped_learning else SCENE_LEARNING) + EVIDENCE_COVERAGE + LEARNED_SKILLS +
+        ('另在顶层给出 pyrua_program，形如 {"schema_version":1,"cells":["robo.navigate()"]}。'
+         'cells 按 steps 一一对应，每个元素是 PyRUA 的简短 Python 语句。只用 pyrua_tools 列出的 robo 方法，'
+         '可用 receipt = robo.observe() 读取字段并用 if 选择分支。每个分支只选一个执行原语。原厂导航读本步同图目标，'
+         '动作块读本步学习时已保存的工具与参数。缺少实际数据或接口时用 robo.pause 写明所缺，'
+         '学习入口会保留方案供补证。运行时用已教分支和本机回执，不能用 robo.ask_codex 生成运行步骤。'
+         '仅在 same_map_navigation_available 时用 robo.navigate；所需地图未关联时明确指出缺失证据。'
+         '交互或操作步骤可用 robo.verify_evidence() 按 evidence_checks 核验板载模型结果。每项写 '
+         '{"model":"已选模型标识","facts":{"事实名":true}}，接袋写 bag_supported、giver_released 和 departure_clear，'
+         '交付写 bag_transferred。需请人递袋或取袋时在 evidence_prompt 写原厂播报提示。'
+         '一部分交接事实有核验来源时，可以只保存该部分，缺项会进入待补证草稿。'
+         'bag_supported 指独立持续承载，单帧看见提手挂靠或对方松手均不足以绑定这个事实。'
+         '涉及动作效果时使用 after_action，按该次示教选择可验证成功的事实，'
+         '把缺少的模型或缺少可用视角写入 uncertainties，供学习阶段核对和选型。'
+         '逐个为本示教的关键动作、交接和其他结果写可核验的程序条件，匹配方法根据实际视频判断。'
+         '已教的现场分支可用 fact = robo.fact("事实名") 读取布尔值、文本或 None，并用 if 对照明确的实测值。'
+         '普通操作或交互的已知分支可用 robo.advance("实际理由") 接续下一步；未知时用 robo.verify_evidence() '
+         '继续核验，仍缺证据时保留本步未完成。必经导航和现场交接沿用各自的执行回执。'
+         '只引用已接入且可提供所需事实的方法。接袋或交付用当前观测进行核验。'
+         '同图导航每段只绑定本次示教的任务终点，导航器运行时自主规划中间路径。'),
         task=json.dumps(task_input, ensure_ascii=False),
     )
     heading_changes = task_input.get('route_heading_changes', []) if require_heading and not mapped_learning else []
-    parse_options = {'require_heading': require_heading, 'evidence_requirements': requirements}
+    parse_options = {'require_heading': require_heading, 'evidence_requirements': requirements,
+                     'require_program': require_program}
+
+    def parse_and_bind(reply):
+        gaps = []
+        task = parse_proposal(reply, session, capabilities, **parse_options,
+                              learning_gaps=gaps if require_program else None)
+        checks = [(number, step, check) for number, step in enumerate(task['steps'], 1)
+                  for check in step_evidence_checks(step)]
+        if {check['model'] for _, _, check in checks} - models.keys():
+            models.update(_registered_perception_models(registry_path))
+        for number, step, check in checks:
+            name = check['model']
+            if name not in models:
+                reason = f'核验方法 {name} 尚未登记有效的本机服务或缺少适用的同图输入。'
+                if not require_program:
+                    raise TeachingProgramError(reason)
+                gaps.append({'step': number, 'action': step['action'], 'reason': reason})
+                continue
+            if name != VISUAL_REFERENCE and check['facts'].keys() - models[name].keys():
+                raise TeachingProgramError(f'核验方法 {name} 未提供该步骤需要的事实')
+        if not mapped_learning:
+            return task, None, gaps
+        from .t1_mapped_route import compile_recorded_map_route
+
+        try:
+            route = compile_recorded_map_route(run, session, task)
+        except (OSError, ValueError) as error:
+            if not require_program:
+                raise
+            number, step = next(((n, item) for n, item in enumerate(task['steps'], 1)
+                                 if item['kind'] == 'navigation'), (1, task['steps'][0]))
+            gaps.append({'step': number, 'action': step['action'], 'reason': f'同图路线未能生成。{error}'})
+            return task, None, gaps
+        for _, _, check in checks:
+            if check['model'] != LOCAL_PASSAGE_GRID or LOCAL_PASSAGE_GRID not in models:
+                continue
+            try:
+                mapped_passage_points(check['settings'], route)
+            except ValueError as error:
+                raise TeachingProgramError(str(error)) from error
+        return task, route, gaps
+
     model_record = {}
     try:
         if model_call is None:
@@ -533,10 +744,13 @@ def learn_evidence(session, run, key, model, *, model_call=None, require_heading
             model_call = DialogueModel(run)
         reply = model_call("learning", prompt, images, run, model_record)
         try:
-            task = parse_proposal(reply, session, capabilities, **parse_options)
+            task, route, gaps = parse_and_bind(reply)
         except LearningCoverageError as error:
             conflict = str(error)
             write_json(run / 'learning-coverage-error.json', {'error': conflict})
+        except TeachingProgramError as error:
+            conflict = str(error)
+            write_json(run / 'learning-program-error.json', {'error': conflict})
         else:
             conflict = turn_conflict(task, heading_changes)
             if conflict:
@@ -544,10 +758,10 @@ def learn_evidence(session, run, key, model, *, model_call=None, require_heading
         if conflict:
             prompt.task = json.dumps({**task_input, 'previous_response': reply, 'correction': conflict,
                                       'revision_instruction': '按首次输出的证据规定修正缺项，保留有证据的动作。'
-                                      '返回含 evidence_coverage 和 capability_id 的完整任务 JSON。'},
+                                      '返回含 evidence_coverage、capability_id 和 pyrua_program 的完整任务 JSON。'},
                                      ensure_ascii=False)
             reply = model_call('learning', prompt, images, run, model_record)
-            task = parse_proposal(reply, session, capabilities, **parse_options)
+            task, route, gaps = parse_and_bind(reply)
             remaining = turn_conflict(task, heading_changes)
             if remaining:
                 raise ValueError(remaining)
@@ -556,11 +770,15 @@ def learn_evidence(session, run, key, model, *, model_call=None, require_heading
     coverage = task.pop('evidence_coverage')
     draft = {"schema_version": 1, "session_id": run.name, "model": model_record,
              "task": task, "evidence_coverage": coverage}
+    if program := task.pop('pyrua_program', None):
+        draft['pyrua_program'] = program
+        if require_program:
+            draft['execution_policy'] = BOARD_RECEIPTS_POLICY
     if session.get("source_session_id"):
         draft["source_session_id"] = session["source_session_id"]
-    if mapped_learning:
-        from .t1_mapped_route import compile_recorded_map_route
-        route = compile_recorded_map_route(run, session, task)
+    if gaps:
+        draft['learning_gaps'] = gaps
+    if route is not None:
         write_json(run / 'mapped-route.json', route)
         session['teaching_map'].update(navigation_ready=True, navigation_status='route_compiled_localize_at_execution')
         write_json(run / 'session.json', session)

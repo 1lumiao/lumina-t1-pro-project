@@ -56,10 +56,16 @@ class ActionSession:
         self.cancel_requested = False
         self.backend = backend_factory(self.cancel)
         self.worker = None
+        self.last_feedback = {}
 
     def snapshot(self):
         with self.lock:
-            feedback = self.backend.feedback()
+            try:
+                feedback = self.backend.feedback()
+            except (RuntimeError, OSError) as error:
+                feedback = {**self.last_feedback, "feedback_error": str(error)}
+            else:
+                self.last_feedback = feedback
             return {"run_id": self.run_id, "mode": self.mode, "status": self.status,
                     "revision": self.revision, "cue": self.cue, "active": self.active,
                     "pending_revision": self.next_cue, "last_action": self.last,
@@ -76,11 +82,13 @@ class ActionSession:
                 raise ValueError("未知控制请求")
             if not isinstance(command_id, str) or not REQUEST_ID.fullmatch(command_id):
                 raise ValueError("控制请求需要唯一编号")
+            retry_stop = action == "stop" and self.stop_needs_recovery()
             if command_id in self.commands:
                 if self.commands[command_id] != command:
                     raise ValueError("同一编号不能提交不同请求")
-                return {**self.snapshot(), "accepted_id": command_id, "duplicate": True}
-            if self.status in TERMINAL:
+                if not retry_stop:
+                    return {**self.snapshot(), "accepted_id": command_id, "duplicate": True}
+            if self.status in TERMINAL and not retry_stop:
                 raise ValueError("本次控制已进入终态")
             if action in ("dispatch", "finish") and (
                     command.get("revision") != self.revision or self.status != "awaiting_decision"):
@@ -165,8 +173,16 @@ class ActionSession:
                            "cancelled" if self.cancel_requested else "failed")
 
     def release_upper(self):
-        receipt = self.backend.finish_upper_control()
+        try:
+            receipt = self.backend.finish_upper_control()
+        except Exception as error:
+            receipt = {"released": False, "error": f"{type(error).__name__}: {error}"}
         return {"upper_release": receipt} if receipt is not None else {}
+
+    def stop_needs_recovery(self):
+        last = self.last or {}
+        return self.status in TERMINAL and (
+            last.get("stop_confirmed") is False or last.get("upper_release", {}).get("released") is False)
 
     def finish(self):
         release = self.release_upper()
@@ -281,6 +297,10 @@ class FactoryBackend:
 
     def has_hold(self):
         return bool(self.tools.upper_session_home is not None or self.tools.upper_status().get("holding"))
+
+    def hold_completion(self, hold_id):
+        hold = self.tools.upper_hold
+        return hold.completion(hold_id) if hold is not None else None
 
     def has_upper_control(self):
         return self.tools.upper_control_active

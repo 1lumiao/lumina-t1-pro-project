@@ -7,6 +7,66 @@ from lumina.t1_dialogue_model import DialogueModel
 from t1_dialogue_remote import LocalRun, offer_reply, next_step, pending
 
 
+def test_perception_reply_error_keeps_the_same_request_for_correction(tmp_path):
+    import json
+    from lumina.t1_dialogue_model import write_packet
+
+    model = DialogueModel(tmp_path)
+    received = []
+
+    def reply(_):
+        packet = json.loads((model.root / 'pending.json').read_bytes())
+        request = packet['request_id']
+        received.append(request)
+        folder = model.root / request
+        if len(received) == 1:
+            offer_reply(LocalRun(tmp_path), request, {'action': 'retry'})
+        else:
+            assert packet['reply_error'] == '感知异常处理回执无效'
+            assert not (folder / 'accepted.json').is_file()
+            offer_reply(LocalRun(tmp_path), request, {'action': 'observe_again', 'reason': '再读取现场证据'})
+
+    model.idle = reply
+    result = model.resolve_perception_exception({}, None, tmp_path)
+    assert len(received) == 2 and received[0] == received[1]
+    assert result['action'] == 'observe_again'
+    assert (model.root / received[0] / 'accepted.json').is_file()
+
+
+@pytest.mark.parametrize('resolved', [False, True])
+def test_perception_uses_local_agent_before_asking_a_person(tmp_path, monkeypatch, resolved):
+    from lumina import t1_program_perception
+    from lumina.t1_dialogue_model import write_packet
+
+    run = tmp_path / 'runs' / 'task'
+    run.mkdir(parents=True)
+    settings = tmp_path / 'data' / 'perception-agent.json'
+    settings.parent.mkdir()
+    write_packet(settings, {'port': 35115, 'timeout_s': 3})
+    model = DialogueModel(run)
+    called = []
+
+    def known_unavailable(_):
+        request_id = pending(LocalRun(run))
+        write_packet(model.root / request_id / 'codex-unavailable.json',
+                     {'request_id': request_id, 'error': '本次对话未打开'})
+
+    def local(port, packet, timeout, **kwargs):
+        called.append((port, packet, timeout, kwargs))
+        if not resolved:
+            raise ConnectionRefusedError('本机 Agent 服务未运行')
+        return {'request_id': packet['request_id'],
+                'reply': {'action': 'observe_again', 'reason': '用现有模型重取观测'}}
+
+    model.idle = known_unavailable
+    monkeypatch.setattr(t1_program_perception, 'local_model_call', local)
+    result = model.resolve_perception_exception({'step_number': 3}, None, run)
+    assert called[0][3]['path'] == '/resolve-perception'
+    assert called[0][1]['context']['step_number'] == 3
+    assert result['resolved_by'] == ('local_agent' if resolved else 'human')
+    assert result['action'] == ('observe_again' if resolved else 'ask_human')
+
+
 def test_cancelled_dialogue_never_accepts_prepared_command(tmp_path):
     source = LocalRun(tmp_path)
     model = DialogueModel(tmp_path)
@@ -136,7 +196,7 @@ def test_live_next_delivers_progress_and_reaches_next_decision(tmp_path, monkeyp
     upper_task = {'operation': 'dispatch', 'tool': 'upper_pose', 'parameters': {}}
     request(first, 'upper-io', upper_task)
     brain = remote.BoardRun(SimpleNamespace(base='/tmp'), 'run')
-    brain.events = lambda _: next(event_batches, [])
+    brain.events = lambda _, **_options: next(event_batches, [])
     brain.status = source.status
     brain.store = source.store
     reads = []
@@ -192,6 +252,7 @@ def test_map_stop_dialogue_only_offers_program_candidates(tmp_path, choice):
                   {'candidate_id': 'C02', 'x_m': .8, 'y_m': 3.4, 'yaw_rad': .39}]
     task_context = {'user_requirements': '站稳后再伸左臂',
                     'next_step': {'action': '将左前臂伸到能挂袋的位置'}}
+    requested = []
 
     def answer(_):
         request = next_step(source, tmp_path, 0, None)['request']
@@ -200,16 +261,20 @@ def test_map_stop_dialogue_only_offers_program_candidates(tmp_path, choice):
         assert packet['execute'] is True and packet['station_candidates'] == candidates
         assert packet['current_map_pose']['map_id'] == '3'
         assert packet['stage']['task_context'] == task_context
-        offer_reply(source, request['request_id'], {'candidate_id': choice, 'reason': 'Keep the handoff direction'})
+        request_id = request['request_id']
+        requested.append(request_id)
+        candidate = choice if len(requested) == 1 else 'C02'
+        if len(requested) == 2:
+            folder = model.root / request_id
+            assert not (folder / 'accepted.json').is_file()
+            assert '候选编号' in json.loads((folder / 'reply-error.json').read_bytes())['error']
+        offer_reply(source, request_id, {'candidate_id': candidate, 'reason': 'Keep the handoff direction'})
 
     model.idle = answer
     args = ({'map_id': '3', 'map_pose': {'x': -3., 'y': -1.}}, {'target': '接袋', 'task_context': task_context},
             {'x_m': .614, 'y_m': 3.355}, candidates, tmp_path)
-    if choice == 'C02':
-        assert model.choose_map_stop(*args)['candidate_id'] == choice
-    else:
-        with pytest.raises(ValueError, match='候选编号'):
-            model.choose_map_stop(*args)
+    assert model.choose_map_stop(*args)['candidate_id'] == 'C02'
+    assert len(requested) == (1 if choice == 'C02' else 2) and len(set(requested)) == 1
 
 
 def test_dialogue_replies_validate_identity_and_are_idempotent(tmp_path):
@@ -465,13 +530,13 @@ def test_loopback_relay_reuses_ssh_across_start_next_reply_and_stop(tmp_path, mo
     fake = LocalRun(tmp_path / "board")
     fake.path.mkdir()
     monkeypatch.setattr(remote.BoardRun, "get", lambda self, *args: fake.get(*args))
-    monkeypatch.setattr(remote.BoardRun, "store", lambda self, *args: fake.store(*args))
+    monkeypatch.setattr(remote.BoardRun, "store", lambda self, *args, **options: fake.store(*args, **options))
     def status(source):
         status_reads.append(source.run_id)
         return fake.status()
 
     monkeypatch.setattr(remote.BoardRun, "status", status)
-    monkeypatch.setattr(remote.BoardRun, "events", lambda self, folder: [])
+    monkeypatch.setattr(remote.BoardRun, "events", lambda self, folder, **options: [])
     monkeypatch.setattr(remote.BoardRun, "cancel", lambda self: fake.cancel())
 
     bridge = remote.LiveRunBridge(tmp_path, run_id, connect)

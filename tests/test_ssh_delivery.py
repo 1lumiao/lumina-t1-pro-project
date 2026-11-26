@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build_readonly_bundle import build
 from lumina.platform.credentials import Login, decrypt_secure_string
 from lumina.platform.ssh_delivery import (SOURCE_FILES, command_for, connect_pinned, download_capture,
-    execute_capture, target_info, upload_sources, validate_bundle, validate_run_id)
+    channel_handshake, execute_capture, target_info, upload_sources, validate_bundle, validate_run_id)
 
 
 def workdir():
@@ -178,6 +178,20 @@ class SSHDeliveryTests(unittest.TestCase):
         with self.assertRaises(TimeoutError): execute_capture(Client(), "synthetic readonly command", timeout=0)
         self.assertEqual(len(calls), 1)
         self.assertEqual(closed, [True])
+
+    def test_unanswered_paramiko_handshake_closes_only_its_channel(self):
+        import paramiko
+
+        transport = types.SimpleNamespace(get_log_channel=lambda: 'test.channel', get_exception=lambda: None,
+            _sanitize_packet_size=lambda size: size, _send_user_message=lambda _message: None)
+        stalled, other = paramiko.Channel(1), paramiko.Channel(2)
+        for channel in (stalled, other):
+            channel._set_transport(transport)
+            channel._set_remote_channel(channel.chanid, 65536, 32768)
+        with self.assertRaisesRegex(TimeoutError, '文件握手'):
+            channel_handshake(stalled, lambda: stalled.invoke_subsystem('sftp'), .02, '文件握手')
+        self.assertTrue(stalled.closed)
+        self.assertFalse(other.closed)
 
     def test_remote_no_deadline_waits_for_completion_after_long_idle(self):
         ready = iter([False, False, True])

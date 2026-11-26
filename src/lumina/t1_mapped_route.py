@@ -4,6 +4,96 @@ import math
 
 
 SEMANTIC_ROUTE_VERSION = 2
+LIVE_FOOTPRINT_PATH = 'live_footprint_path'
+MAP_POSE_FIELDS = ('x_m', 'y_m', 'yaw_rad')
+
+
+def recover_recorded_waypoints(route, telemetry, stage_refs, *, exact_stations=()):
+    """Recover an ordered route for existing packages with sparse saved map poses."""
+    frames = {row['id']: row for row in telemetry}
+    stages = []
+    for stage in route['stages']:
+        endpoint = stage['goals'][-1]
+        if endpoint['id'] in exact_stations:
+            endpoint = {**endpoint, 'exact_station': True}
+        refs = stage_refs.get(endpoint['id'], [])
+        if not refs or len(stage['goals']) > 1:
+            stages.append({**stage, 'goals': [*stage['goals'][:-1], endpoint]})
+            continue
+        waypoints = []
+        previous_ns = 0
+        for number, ref in enumerate(refs, 1):
+            row = frames.get(ref, {})
+            pose = row.get('map_pose') or {}
+            stamp = pose.get('stamp_ns', 0)
+            if ref not in stage['evidence'] or not previous_ns < stamp < endpoint['source_ns']:
+                raise ValueError('归档途经点缺少有序的同图关键帧证据')
+            waypoints.append({'id': f"S{stage['step']}T{number}", 'x_m': pose['x'], 'y_m': pose['y'],
+                              'yaw_rad': pose['yaw'], 'source_ns': stamp, 'offset_ms': row['offset_ms'],
+                              'reference_frame': ref, 'role': 'passage'})
+            previous_ns = stamp
+        stages.append({**stage, 'goals': [*waypoints, {**endpoint, 'role': 'destination'}]})
+    return {**route, 'stages': stages}
+
+
+def bind_learned_route(route, steps, binding):
+    """Bind operator-selected goals to the saved route for this run only."""
+    if not route or route.get('schema_version') != SEMANTIC_ROUTE_VERSION:
+        raise ValueError('需要带地图停靠点的示教版本')
+    if binding['map'] != {key: route['map'][key] for key in ('map_id', 'version')}:
+        raise ValueError('本次路线与已学任务的地图版本不一致')
+    requested = binding['stages']
+    numbers = [str(stage['step']) for stage in route['stages']]
+    if set(requested) - set(numbers):
+        raise ValueError('本次路线包含未保存的导航步骤')
+    steps = list(steps)
+    stages = []
+    for stage, number in zip(route['stages'], numbers):
+        if number not in requested:
+            stages.append(stage)
+            continue
+        edit = requested[number]
+        if set(edit) - {'via', 'destination'} or not isinstance(edit.get('via', []), list):
+            raise ValueError('本次路线需要有序的途经点和可选终点')
+        goals = list(stage['goals'])
+        if 'via' in edit:
+            goals = [*filter(lambda goal: goal.get('required_passage'), goals[:-1]), goals[-1]]
+
+        def bind_goal(landmark, identifier):
+            source = 'map_point_id' if 'map_point_id' in landmark else 'landmark_id'
+            if (not isinstance(landmark.get('name'), str) or not landmark['name'].strip()
+                    or not isinstance(landmark.get(source), str) or not landmark[source]
+                    or any(type(landmark.get(key)) not in (int, float) or not math.isfinite(landmark[key])
+                           for key in MAP_POSE_FIELDS)):
+                raise ValueError('本次路线中存在无效的地图地标')
+            return {'id': identifier, **{key: landmark[key] for key in MAP_POSE_FIELDS},
+                    source: landmark[source], 'name': landmark['name'],
+                    'required_passage': True, 'reference_frame': None}
+
+        index = stage['step'] - 1
+        new_destination = edit.get('destination')
+        if new_destination is not None:
+            delivery = index + 1 == len(steps) - 1 and steps[index + 1]['kind'] == 'interaction'
+            if index != len(steps) - 1 and not delivery:
+                raise ValueError('本次替换只适用于末段交付目的地')
+            destination = {**bind_goal(new_destination, f'S{number}D'), 'role': 'destination'}
+            if goals[-1].get('required_passage'):
+                goals.append(destination)
+            else:
+                goals[-1] = destination
+            name = destination['name']
+            steps[index] = {**steps[index], 'action': f'前往{name}', 'target': name,
+                            'success_condition': f'在{name}按地图朝向停稳', 'route': [],
+                            'arrival_heading': f'地图地标朝向 {destination["yaw_rad"]:g} rad'}
+            if delivery:
+                steps[index + 1] = {**steps[index + 1], 'action': f'在{name}交付物品',
+                                    'target': name, 'success_condition': f'现场确认物品已在{name}交付'}
+            stage = {**stage, 'destination': {'target': name, 'arrival_heading': steps[index]['arrival_heading'],
+                                             'anchor_id': destination['id'], 'taught_yaw_rad': destination['yaw_rad']}}
+        vias = [{**bind_goal(landmark, f'S{number}V{i}'), 'role': 'passage'}
+                for i, landmark in enumerate(edit.get('via', []), 1)]
+        stages.append({**stage, 'goals': [*vias, *goals]})
+    return {**route, 'stages': stages}, steps
 
 
 def angle(value):
@@ -91,7 +181,29 @@ def build_map_route(session, task, samples, mapping, *, semantic_stops=False):
              'limitations': ['单次末端定位对齐保留累计里程计漂移；原厂规划与现场定位负责当前路径']}
     if not semantic_stops:
         route.update(simplification_error_m=.1, turn_preservation_rad=math.pi/6)
+    else:
+        route['path_policy'] = LIVE_FOOTPRINT_PATH
+        if points := route_evidence_points(session, task, poses):
+            route['evidence_points'] = points
     return route
+
+
+def route_evidence_points(session, task, poses):
+    """Map clearance observations without making their reference frames navigation stops."""
+    from .t1_program_perception import LOCAL_PASSAGE_GRID, evidence_reference_frames, step_evidence_checks
+
+    refs = {ref for step in task['steps'] for check in step_evidence_checks(step)
+            if check['model'] == LOCAL_PASSAGE_GRID for ref in evidence_reference_frames(check)}
+    points = {}
+    for frame in session['frames']:
+        if frame['id'] not in refs:
+            continue
+        stamp = frame['offset_ms']
+        sample = min(poses, key=lambda row: abs(row['offset_ms'] - stamp))
+        if abs(sample['offset_ms'] - stamp) > 500:
+            raise ValueError(f'通道证据帧 {frame["id"]} 缺少同步同图定位')
+        points[frame['id']] = dict(zip(MAP_POSE_FIELDS, sample['pose']))
+    return points
 
 
 def route_stages(session, task, poses, *, tracked=False, semantic_stops=False):
@@ -117,28 +229,41 @@ def route_stages(session, task, poses, *, tracked=False, semantic_stops=False):
         if step['kind'] == 'navigation':
             segment = poses[previous_end:end+1]
             missing_endpoint = (tracked or semantic_stops) and abs(times[end] - end_time) > 500
-            discontinuous = tracked and (
+            discontinuous = tracked and not semantic_stops and (
                 len({p['segment'] for p in segment}) != 1
                 or any(b['source_ns'] - a['source_ns'] > 2_000_000_000 for a, b in zip(segment, segment[1:]))
             )
-            if missing_endpoint or discontinuous:
+            if missing_endpoint:
+                raise ValueError(f'第 {number} 步的目标证据帧缺少同步同图定位')
+            if discontinuous:
                 raise ValueError(f'第 {number} 步缺少连续的同图定位，已保留示教和地图扩充记录')
             indexes = [len(segment) - 1] if semantic_stops else simplify_route(segment)
             goals = []
             for i in indexes:
                 row = segment[i]
                 x,y,yaw = row['pose']
-                if goals and math.hypot(x-goals[-1]['x_m'], y-goals[-1]['y_m']) < .03 and abs(angle(yaw-goals[-1]['yaw_rad'])) < .03:
+                if (not semantic_stops and goals and math.hypot(x-goals[-1]['x_m'], y-goals[-1]['y_m']) < .03
+                        and abs(angle(yaw-goals[-1]['yaw_rad'])) < .03):
                     continue
+                ref = end_ref if semantic_stops else min(frames, key=lambda f: abs(frames[f]['offset_ms'] - row['offset_ms']))
                 goals.append({'id':f'S{number}W{len(goals)+1}', 'x_m':x,'y_m':y,'yaw_rad':yaw,
                     'source_ns':row['source_ns'], 'offset_ms':row['offset_ms'],
-                    'reference_frame':end_ref if semantic_stops else min(
-                        frames, key=lambda f:abs(frames[f]['offset_ms']-row['offset_ms']))})
+                    'reference_frame':ref, **({'role': 'destination'} if semantic_stops else {})})
             if not goals:
                 raise ValueError('地图导航没有可用轨迹点')
             stage = {'step':number,'goals':goals,'evidence':sorted(refs)}
-            if semantic_stops and step.get('required_passage'):
-                goals[-1]['required_passage'] = True
+            if semantic_stops:
+                goal = goals[-1]
+                if step.get('required_passage'):
+                    goal['required_passage'] = True
+                if policy := step.get('station_policy'):
+                    goal['station_policy'] = policy
+                    if policy['mode'] == 'fixed':
+                        goal['exact_station'] = True
+                elif number < len(task['steps']):
+                    following = task['steps'][number]
+                    if following.get('action_block') or following.get('handoff_kind'):
+                        goal['exact_station'] = True
             if tracked or semantic_stops:
                 stage['destination'] = {'target': step['target'], 'arrival_heading': step.get('arrival_heading'),
                                         'anchor_id': goals[-1]['id'], 'taught_yaw_rad': goals[-1]['yaw_rad']}
@@ -155,11 +280,15 @@ def compile_recorded_map_route(run, session, task):
         recorded = json.loads((run / 'demonstration-map-poses.json').read_bytes())
         poses = [{'source_ns': r['source_ns'], 'offset_ms': (r['source_ns'] - session['recording_start_ns']) / 1e6,
                   'pose': [r['pose'][key] for key in ('x', 'y', 'yaw')], 'segment': r['segment']} for r in recorded]
-        if not poses or min(abs(row['offset_ms']) for row in poses) > 500:
-            raise ValueError('示教开头缺少所选地图的可信定位')
-        return {'schema_version': SEMANTIC_ROUTE_VERSION, 'map': mapping['map'],
-                'stages': route_stages(session, task, poses, tracked=True, semantic_stops=True),
-                'source': 'demonstration_tracked_in_selected_site_map'}
+        if not poses:
+            raise ValueError('示教缺少所选地图的可信定位')
+        route = {'schema_version': SEMANTIC_ROUTE_VERSION, 'map': mapping['map'],
+                 'stages': route_stages(session, task, poses, tracked=True, semantic_stops=True),
+                 'path_policy': LIVE_FOOTPRINT_PATH,
+                 'source': 'demonstration_tracked_in_selected_site_map'}
+        if points := route_evidence_points(session, task, poses):
+            route['evidence_points'] = points
+        return route
     source = run / 'demonstration-odom.json'
     samples = json.loads(source.read_bytes())
     return build_map_route(session, task, samples, mapping, semantic_stops=True)
@@ -193,9 +322,22 @@ class MapRouteProgress:
             return False
         if feedback.get('waypoint_id') != goal['id']:
             return False
+        if (goal.get('landmark_id') or goal.get('role')) and (
+                feedback.get('stop_confirmed') is not True or feedback.get('factory_state') != 'arrived'):
+            return False
         if ('anchor_id' in goal or self.route.get('schema_version') == SEMANTIC_ROUTE_VERSION) and (
                 feedback.get('goal_map') != {key: goal[key] for key in ('x_m', 'y_m', 'yaw_rad')}):
             return False
+        previous = self.receipts.get(step, [])[-1:]
+        if previous:
+            prior = previous[0]
+            measurement = feedback.get('arrival_pose_map')
+            if (measurement is not None and measurement == prior.get('arrival_pose_map')
+                    and feedback.get('goal_map') != prior.get('goal_map')):
+                return False
+            if ('arrival_stamp_ns' in prior and 'arrival_stamp_ns' in feedback
+                    and feedback['arrival_stamp_ns'] <= prior['arrival_stamp_ns']):
+                return False
         self.index[step] = self.index.get(step, 0)+1
         self.receipts.setdefault(step, []).append({**feedback, 'taught_anchor_id': anchor['id']})
         return True
@@ -246,6 +388,8 @@ class MapRouteProgress:
         result={'session_id':session_id,'task_version':version,'step':step,'stage_purpose':'execute'}
         if 'anchor_id' in goal:
             reason = '依据当前代价地图选择示教目的地的停靠位姿 ' + goal['anchor_id']
+        elif goal.get('landmark_id') or goal.get('map_point_id'):
+            reason = '由原厂规划至本趟选定的地标 ' + goal['name']
         elif self.route.get('schema_version') == SEMANTIC_ROUTE_VERSION:
             reason = '由原厂规划至示教停靠点 ' + goal['id']
         else:
@@ -253,7 +397,7 @@ class MapRouteProgress:
         return {**result,'action_candidate':'navigate_to_stop','mapped_goal':goal,
             'parameters':{key: goal[key] for key in ('x_m', 'y_m', 'yaw_rad')},
             'reason':reason,
-            'navigation_intent':{'target':definition['target'],'expected_view':definition['success_condition'],
+            'navigation_intent':{'target':goal.get('name', definition['target']),'expected_view':definition['success_condition'],
                 'arrival_heading':definition.get('arrival_heading'),
                 'strategy': ('Lumina 以代价图和足迹规划备用路径，由原厂跟踪及避障'
                              if goal.get('footprint_replan') else '按示教记录的位置与朝向，由原厂全局导航规划及避障')},

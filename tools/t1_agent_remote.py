@@ -26,7 +26,7 @@ from paramiko import SFTPClient, SSHException
 from ssh_readonly import DEFAULT_STORE, ROOT, connect_target, save
 from ssh_rgbd_capture import FACTORY_DDS, verified_inventory_target
 from lumina.platform.credentials import decrypt_secure_string
-from lumina.platform.ssh_delivery import SETUP_FILES, execute_capture
+from lumina.platform.ssh_delivery import SETUP_FILES, channel_handshake, execute_capture
 
 
 INVENTORY = "20261106_p1_firstlink_004"
@@ -111,11 +111,15 @@ def deployment_sources():
     return {name: (ROOT / name).read_bytes() for name in source_files()}
 
 
+def release_fingerprint(manifest):
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def deploy(sftp, base, *, client=None, entries=None):
     if entries is None:
         entries = deployment_sources()
     manifest = {name: hashlib.sha256(body).hexdigest() for name, body in entries.items()}
-    release_id = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:16]
+    release_id = release_fingerprint(manifest)
     releases = remote_path(base, "releases")
     release = remote_path(releases, release_id)
     if client is not None:
@@ -349,8 +353,20 @@ def new_session_id():
 
 
 class Board:
-    def __init__(self, client, sftp, base, release):
-        self.client, self.sftp, self.base, self.release = client, sftp, base, release
+    def __init__(self, client, sftp, base, release, *, open_files=None):
+        self.client, self._sftp, self.base, self.release = client, sftp, base, release
+        self.open_files = open_files
+
+    @property
+    def sftp(self):
+        if self._sftp is None and self.open_files:
+            self._sftp = self.open_files(self.client)
+        return self._sftp
+
+    def reset_file_channel(self):
+        sftp, self._sftp = self._sftp, None
+        if sftp is not None:
+            sftp.close()
 
     def command(self, arguments, *, key_stdin=False):
         command = ["python3", remote_path(self.release, "tools/t1_agent.py"), "--workdir", self.base]
@@ -378,11 +394,14 @@ class Board:
                     on_event(event)
 
         response = execute_capture(self.client, self.command(arguments, key_stdin=bool(key)),
-                                   timeout=timeout, input_text=key, stdout_chunk=stream if on_event else None)
+                                   timeout=timeout, input_text=key, stdout_chunk=stream if on_event else None,
+                                   bounded_handshake=True)
         try:
             result = json.loads(response["stdout"].strip().splitlines()[-1])
         except (ValueError, IndexError) as error:
             raise RuntimeError(response["stderr"].strip()[-1200:] or "板端未返回结构化结果") from error
+        if not isinstance(result, dict):
+            raise RuntimeError('板端命令返回了无效结果')
         if checked and response["exit_code"]:
             raise RuntimeError(result.get("error", "板端操作失败"))
         return result
@@ -399,10 +418,12 @@ class Board:
 
 
 class TeachingConnection(ExitStack):
-    def __init__(self, publish=True):
+    def __init__(self, publish=True, *, lazy_files=False, known_base=None):
         super().__init__()
         self.publish = publish
         self.release_entries = None
+        self.lazy_files = lazy_files
+        self.known_base = known_base
 
     def __enter__(self):
         previous, target = verified_inventory_target(INVENTORY, "brain")
@@ -413,23 +434,44 @@ class TeachingConnection(ExitStack):
             if self.gateway:
                 self.callback(self.gateway.close)
             self.callback(client.close)
-            self.brain = self.attach(client)
+            if self.lazy_files:
+                base = self.known_base
+                if base is None:
+                    response = execute_capture(client, 'pwd -P', timeout=10, bounded_handshake=True)
+                    home = response['stdout'].strip()
+                    if response['exit_code'] or not home.startswith('/') or '\n' in home:
+                        raise RuntimeError('无法确认板端工作目录')
+                    base = remote_path(home, '.lumina-agent')
+                self.brain = Board(client, None, base, None, open_files=self.open_files)
+            else:
+                self.brain = self.attach(client)
             return self
         except BaseException:
             self.close()
             raise
 
-    def attach(self, client):
+    def open_files(self, client):
         transport = client.get_transport()
         try:
-            channel = self.enter_context(transport.open_session(timeout=10))
-            channel.settimeout(10)
-            channel.invoke_subsystem("sftp")
-            sftp = self.enter_context(SFTPClient(channel))
+            with ExitStack() as opening:
+                channel = opening.enter_context(transport.open_session(timeout=10))
+                channel.settimeout(10)
+
+                def start_sftp():
+                    channel.invoke_subsystem('sftp')
+                    return SFTPClient(channel)
+
+                sftp = opening.enter_context(channel_handshake(
+                    channel, start_sftp, 10, '板端文件通道握手未收到'))
+                channel.settimeout(40)
+                self.enter_context(opening.pop_all())
         except (SSHException, OSError, EOFError) as error:
             detail = str(error).strip() or ("SSH 通道已断开" if isinstance(error, EOFError) else type(error).__name__)
             raise SSHException(f"板端文件通道未就绪（{detail}）") from error
-        channel.settimeout(40)
+        return sftp
+
+    def attach(self, client):
+        sftp = self.open_files(client)
         base = remote_path(sftp.normalize("."), ".lumina-agent")
         directory(sftp, base)
         release = None
@@ -727,14 +769,22 @@ def learning_operation_timeout():
 
 def _start_learning_dialogue(launch):
     from t1_dialogue_relay import relay_request
+    from t1_workbench_status import read
 
     run_id = launch["run_id"]
     folder = ROOT / "runs" / f"dialogue_{run_id}"
     folder.mkdir(exist_ok=True)
-    result = relay_request(folder, run_id, {"action": "start", "launch": launch}, ROOT / "tools/t1_dialogue_remote.py")
-    if result["status"] in ("launched", "attached"):
+    try:
+        result = relay_request(folder, run_id, {"action": "start", "launch": launch}, ROOT / "tools/t1_dialogue_remote.py")
+    except (OSError, RuntimeError) as error:
+        if read(folder / 'request.json') != launch:
+            raise
+        result = {'status': 'start_unconfirmed', 'error': str(error)}
+    uncertain = (result['status'] in ('start_unconfirmed', 'relay_error', 'not_found')
+                 and read(folder / 'request.json') == launch)
+    if uncertain or result["status"] in ("launched", "attached", "running", "starting"):
         save(ACTIVE.with_name("pending-codex.json"), {"run_id": run_id, "operation": "learning", "cue": launch["cue"]})
-        result.update(status="awaiting_codex", run_id=run_id, windows_run=str(folder))
+        result.update(status="awaiting_codex", run_id=run_id, windows_run=str(folder), start_unconfirmed=uncertain)
     return result
 
 
@@ -755,7 +805,7 @@ def relearn_teaching(cue, run_id, *, source_session_id=None, notes=None, discard
     return _start_learning_dialogue(launch)
 
 
-def retry_teaching(failed_run_id, new_run_id):
+def retry_teaching(failed_run_id, new_run_id, *, notes=None):
     from lumina.t1_teaching_capture import SESSION_ID
 
     if (failed_run_id == new_run_id or not SESSION_ID.fullmatch(failed_run_id)
@@ -772,7 +822,9 @@ def retry_teaching(failed_run_id, new_run_id):
             request.get("operation") != "learn-session" or request.get("run_id") != failed_run_id):
         raise ValueError("只能重试已结束且未学成的首次学习")
     source = request.get("source_session_id", failed_run_id)
-    cue, notes, external = request.get("cue"), request.get("notes", ""), request.get("external")
+    cue, external = request.get("cue"), request.get("external")
+    if notes is None:
+        notes = request.get("notes", "")
     if (not isinstance(source, str) or not SESSION_ID.fullmatch(source) or source == new_run_id
             or not isinstance(cue, str) or not cue.strip() or not isinstance(notes, str)
             or (external is not None and not isinstance(external, str))):
@@ -787,12 +839,12 @@ def read_run_events(sftp, run, offset, on_event):
         with sftp.open(remote_path(run, "run-events.jsonl"), "rb") as events:
             events.seek(offset)
             pending = events.read(256 * 1024)
+            if len(pending) == 256 * 1024 and b"\n" not in pending:
+                pending += events.readline()
     except FileNotFoundError:
         return offset
     complete, separator, _ = pending.rpartition(b"\n")
     if not separator:
-        if len(pending) == 256 * 1024:
-            raise ValueError("板端单条运行日志过长")
         return offset
     for line in complete.splitlines():
         try:
@@ -838,6 +890,8 @@ def follow_teaching_run(session_id, on_event=None):
                         continue
                     else:
                         unknown_since = None
+                    if result['status'] == 'stop_pending':
+                        return {**result, 'run_id': session_id}
                     if result["status"] != "running":
                         while True:
                             next_offset = read_run_events(brain.sftp, run, offset, on_event)
@@ -861,6 +915,17 @@ def resume_teaching_run(on_event=None):
     if pending.is_file():
         record = json.loads(pending.read_bytes())
         folder = ROOT / "runs" / f"dialogue_{record['run_id']}"
+        if record.get('program_watch'):
+            from t1_dialogue_relay import relay_request
+
+            result = relay_request(folder, record['run_id'], {'action': 'status'}, ROOT / 'tools/t1_dialogue_remote.py')
+            if result['status'] in ('running', 'starting', 'stop_pending'):
+                if result['status'] == 'stop_pending':
+                    return {**record, **result, 'windows_run': str(folder)}
+                return {**record, 'status': 'program_started', 'windows_run': str(folder)}
+            if result['status'] in ('not_found', 'launch_retryable', 'relay_error'):
+                return {**record, **result, 'status': 'program_start_unknown', 'windows_run': str(folder)}
+            return result
         return {**record, "status": "awaiting_codex", "windows_run": str(folder)}
     session = json.loads(ACTIVE_RUN.read_bytes())["session"]
     try:
@@ -868,11 +933,13 @@ def resume_teaching_run(on_event=None):
     except RunNotLaunched:
         ACTIVE_RUN.unlink(missing_ok=True)
         raise
-    ACTIVE_RUN.unlink(missing_ok=True)
+    if result['status'] != 'stop_pending':
+        ACTIVE_RUN.unlink(missing_ok=True)
     return result
 
 
-def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=None, on_event=None, max_decisions=None):
+def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=None, on_event=None, max_decisions=None,
+                 route_binding=None, program_watch=False):
     from t1_dialogue_relay import relay_request
     folder = ROOT / "runs" / f"dialogue_{session_id}"
     folder.mkdir(exist_ok=True)
@@ -880,11 +947,31 @@ def run_teaching(cue, session_id, *, listen=False, execute=False, task_session=N
               "listen": listen}
     if max_decisions is not None:
         launch["max_decisions"] = max_decisions
-    result = relay_request(folder, session_id, {"action": "start", "launch": launch},
-                           ROOT / "tools/t1_dialogue_remote.py")
-    if result["status"] in ("launched", "attached"):
-        save(ACTIVE.with_name("pending-codex.json"), {"run_id": session_id, "operation": "execution", "cue": cue})
-        result.update(status="awaiting_codex", run_id=session_id, windows_run=str(folder))
+    if route_binding is not None:
+        launch['route_binding'] = route_binding
+    if program_watch:
+        launch['program_watch'] = True
+    from t1_workbench_status import read
+
+    try:
+        result = relay_request(folder, session_id, {"action": "start", "launch": launch},
+                               ROOT / "tools/t1_dialogue_remote.py")
+    except (RuntimeError, OSError) as error:
+        if not (program_watch and read(folder / 'request.json') == launch):
+            raise
+        result = {'status': 'start_unconfirmed', 'error': str(error)}
+    uncertain = (program_watch and result['status'] in ('start_unconfirmed', 'relay_error', 'not_found', 'launch_retryable')
+                 and read(folder / 'request.json') == launch)
+    if uncertain or result["status"] in ("launched", "attached", "running", "starting"):
+        pending = {"run_id": session_id, "operation": "execution", "cue": cue}
+        if program_watch:
+            pending['program_watch'] = True
+        save(ACTIVE.with_name("pending-codex.json"), pending)
+        status = "awaiting_codex"
+        if program_watch:
+            status = "program_start_unknown" if uncertain else "program_started"
+        result.update(status=status,
+                      run_id=session_id, windows_run=str(folder))
     return result
 
 
@@ -901,13 +988,8 @@ def cancel_teaching(session_id):
     terminal = saved_terminal(folder, command)
     if terminal is not None:
         return terminal
-    with TeachingConnection(publish=False) as connection:
-        brain = connection.brain
-        runs = remote_path(brain.base, "runs")
-        directory(brain.sftp, runs)
-        with brain.sftp.open(remote_path(runs, ".cancel-" + session_id), "a"):
-            pass
-    return {"status": "cancel_requested"}
+    folder.mkdir(exist_ok=True)
+    return relay_request(folder, session_id, command, ROOT / 'tools/t1_dialogue_remote.py')
 
 
 def add_keepout_to_t1_profile(original):

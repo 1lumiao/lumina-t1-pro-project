@@ -619,7 +619,7 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     from lumina import board_agent
 
     monkeypatch.setattr(board_agent, "VisionModel", lambda *a, **k: pytest.fail("Unexpected board inference"))
-    monkeypatch.setattr(t1_agent, "select_run_task", lambda *a: (mapped_package, 1))
+    monkeypatch.setattr(t1_agent, "select_run_task", lambda *a, **kw: (mapped_package, 1))
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *a: None))
     monkeypatch.setattr(sys, "argv", ["t1_agent.py", "--workdir", str(workspace), "run", cue,
                                    "--intrinsics", str(ROOT / "configs" / "t1_agent_rgbd.json"),
@@ -959,7 +959,8 @@ def test_selected_map_learning_packs_layout_and_uses_recorded_map_poses(workspac
         context = json.loads(prompt.task)
         assert context['site_map']['layout']['observed_cells'] == 7
         assert run/'teaching-map.png' in images
-        assert '连续行走写成一个 navigation 步骤' in prompt.instructions
+        assert '连续行走只写一个 navigation 步骤' in prompt.instructions
+        assert '路径上的中间点由导航器实时生成' in prompt.instructions
         assert 'stage.exit_evidence' not in prompt.instructions
         assert '把明确的路线转弯拆为' not in prompt.instructions
         return learning_response({'title': '走到走廊', 'goal': '面对走廊', 'uncertainties': [],
@@ -983,7 +984,9 @@ def test_selected_map_learning_packs_layout_and_uses_recorded_map_poses(workspac
     poses = json.loads((run/'demonstration-map-poses.json').read_bytes())
     poses[-1]['segment'] = 1
     write_json(run/'demonstration-map-poses.json', poses)
-    with pytest.raises(ValueError, match='连续的同图定位'):
+    assert compile_recorded_map_route(run, session, draft['task'])['stages'][0]['goals'] == [last]
+    write_json(run/'demonstration-map-poses.json', poses[:-2])
+    with pytest.raises(ValueError, match='目标证据帧缺少同步同图定位'):
         compile_recorded_map_route(run, session, draft['task'])
 
 
@@ -1044,6 +1047,72 @@ def test_detached_board_run_has_persistent_terminal_result_after_client_exits(wo
     terminal = json.loads(reply)
     assert terminal["status"] == "blocked"
     assert "任务记忆" in terminal["error"]
+
+
+def test_detached_terminal_recovered_from_event_when_both_result_writes_fail(workspace, monkeypatch, capsys):
+    import t1_agent
+    from lumina import t1_dialogue_model
+
+    run = workspace / "runs" / "20261110_174447_teaching_01234567"
+    run.mkdir(parents=True, exist_ok=True)
+
+    def no_write(*_):
+        raise OSError("收尾磁盘写失败")
+
+    monkeypatch.setattr(t1_agent, "write_json", no_write)
+    monkeypatch.setattr(t1_dialogue_model, "write_packet", no_write)
+    t1_agent.publish_result(run, {"status": "cancelled", "stop_confirmed": True, "stopped_ns": 58,
+                                 "upper_stop": {"stop_confirmed": True}})
+    (run / "run-events.jsonl").write_text(capsys.readouterr().out, encoding="utf-8")
+    terminal = t1_agent.recorded_terminal(run)
+    assert terminal["stop_confirmed"] and terminal["stopped_ns"] == 58
+    assert terminal["upper_stop"]["stop_confirmed"]
+    assert "收尾磁盘写失败" in terminal["evidence_errors"]["result.json"]
+
+
+def test_interrupted_worker_only_confirms_stop_with_same_run_receipts(workspace):
+    import t1_agent
+    from lumina.t1_dialogue_model import write_packet
+    from lumina.t1_teaching_capture import cancellation_file
+
+    run = workspace / "runs" / "20261110_174447_teaching_01234567"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "upper-peer-started").touch()
+    cancellation_file(run).touch()
+    state = {"status": "stop_pending", "process_exited": True}
+    write_packet(run / "native-stop.json", {"stop_confirmed": True, "stopped_ns": 58})
+    assert t1_agent.with_upper_recovery(run, state)["status"] == "stop_pending"
+    write_packet(run / "upper-peer-stop.json", {"stop_confirmed": True, "stopped_ns": 61,
+                                             "upper_release": {"released": True}})
+    recovered = t1_agent.with_upper_recovery(run, state)
+    assert recovered["status"] == "cancelled" and recovered["stop_confirmed"] is True
+    assert recovered["stopped_ns"] == 61
+    write_packet(run / "upper-peer-stop.json", {"stop_confirmed": True, "motion_frames": 0})
+    recovered = t1_agent.with_upper_recovery(run, {**state, "upper_release": {"released": False}})
+    assert recovered["upper_release"] == {"released": True, "required": False, "source": "no_upper_motion"}
+
+
+def test_stop_recovery_after_ack_uses_original_run_and_worker_lock(workspace, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import t1_agent
+    from lumina.t1_teaching_capture import cancellation_file
+
+    run = workspace / "runs" / "20261110_174447_teaching_01234567"
+    run.mkdir(parents=True, exist_ok=True)
+    state = {"status": "stop_pending", "process_exited": True}
+    commands = []
+    monkeypatch.setattr(t1_agent, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(t1_agent, "launch_lock", lambda *args: nullcontext(SimpleNamespace(fileno=lambda: 43)))
+    monkeypatch.setattr(t1_agent.subprocess, "Popen", lambda argv, **kw: commands.append((argv, kw)))
+    t1_agent.request_native_stop(run, state)
+    assert not commands
+    cancellation_file(run).touch()
+    t1_agent.request_native_stop(run, {"status": "running"})
+    assert not commands
+    t1_agent.request_native_stop(run, state)
+    assert commands[0][0][-2:] == ["recover-native-stop", run.name]
+    assert commands[0][1]["pass_fds"] == (43,)
 
 
 def test_run_event_reader_retains_offset_across_interrupted_reads(monkeypatch):

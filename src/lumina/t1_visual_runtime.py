@@ -1,6 +1,8 @@
 """T1 visual navigation through the factory MC and odometry feedback."""
 from collections import deque
+from concurrent.futures import Future
 from contextlib import ExitStack
+from io import BytesIO
 import json
 import math
 from pathlib import Path
@@ -19,6 +21,8 @@ from .t1_motion_modes import GAITS, WBC, CUSTOM_UPPER
 from .t1_native_navigation import FactoryNavigation, observation_navigation_context
 from .t1_navigation_options import NavigationHistory
 from .t1_execution_evidence import ExecutionEvidence, parking_result
+from .t1_program_perception import (LOCAL_PASSAGE_GRID, VISUAL_REFERENCE, ProgramPerception,
+                                    mapped_passage_points, observation_key)
 from .t1_teaching_capture import JOINT, cancellation_file
 from .teaching_session import ARRIVAL_SKILL_TOOLS, write_json
 
@@ -96,6 +100,7 @@ class Robot:
         self._feedback_thread = None
         self.feedback_error = None
         self.rgbd_subscribed = False
+        self.operation_rgb_subscribed = False
         self.subscribe(STATE, "aimdk_msgs/msg/McCommonState", qos_profile_sensor_data)
         self.subscribe("/odom", "nav_msgs/msg/Odometry", qos_profile_sensor_data)
         if execute:
@@ -169,7 +174,8 @@ class Robot:
         if not self.rgbd_subscribed:
             from rclpy.qos import qos_profile_sensor_data
 
-            self.subscribe(IMAGE, "sensor_msgs/msg/Image", qos_profile_sensor_data)
+            if not getattr(self, 'operation_rgb_subscribed', False):
+                self.subscribe(IMAGE, "sensor_msgs/msg/Image", qos_profile_sensor_data)
             self.subscribe(CLOUD, "sensor_msgs/msg/PointCloud2", qos_profile_sensor_data)
             self.rgbd_subscribed = True
         until = math.inf if timeout is None else time.monotonic() + timeout
@@ -191,6 +197,29 @@ class Robot:
                     return rgb
             self.spin(.08)
         raise RuntimeError("等待原厂同帧 RGB-D 超时")
+
+    def observe_operation_rgb(self, after_ns, *, timeout=10.):
+        if not self.rgbd_subscribed and not self.operation_rgb_subscribed:
+            from rclpy.qos import qos_profile_sensor_data
+
+            self.subscribe(IMAGE, "sensor_msgs/msg/Image", qos_profile_sensor_data)
+            self.operation_rgb_subscribed = True
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            if self.cancelled():
+                raise InterruptedError('运行已取消')
+            try:
+                image = self.fresh(IMAGE)
+            except RuntimeError:
+                pass
+            else:
+                stamp = stamp_ns(image)
+                age = self.node.get_clock().now().nanoseconds - stamp
+                if stamp >= after_ns and 0 <= age <= 1_000_000_000:
+                    metadata = {key: getattr(image, key) for key in ('height', 'width', 'step', 'encoding')}
+                    return decode_image(bytes(image.data), metadata, self.profile.get('channel_order')), stamp
+            self.spin(.05)
+        raise RuntimeError('等待动作后的新机载画面超时')
 
     def handoff_camera(self, output, capture_ns):
         from PIL import Image
@@ -344,29 +373,40 @@ class Robot:
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"发速度前未等到有效的原厂运动反馈：{error}") from error
 
-    def wait_until_still(self, *, factory_terminal=False, confirm_cancel=False, timeout=10.):
+    def wait_until_still(self, *, factory_terminal=False, confirm_cancel=False, timeout=10., on_wait=None):
         released = time.monotonic()
         reference = None
+        last_wait = None
+
+        def report(reason):
+            nonlocal last_wait
+            if on_wait and reason != last_wait:
+                last_wait = reason
+                on_wait(reason)
+
         while timeout is None or time.monotonic() - released < timeout:
             if self.cancelled() and not confirm_cancel:
                 raise InterruptedError("运行已取消")
             try:
                 self.spin(.02)
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError) as error:
                 reference = None
+                report(f"等待原厂反馈恢复：{error}")
                 time.sleep(.02)
                 continue
             try:
                 state = self.fresh(STATE, .35)
                 pose = self.pose()
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError) as error:
                 reference = None
+                report(f"等待本次机身状态和里程计：{error}")
                 continue
             if state.is_fallen:
                 raise RuntimeError("原厂反馈倒地，无法确认停车")
             odom_received = self.latest["/odom"][1]
             if state.is_moving or min(self.latest[STATE][1], odom_received) <= released:
                 reference = None
+                report("原厂报告仍在运动" if state.is_moving else "等待动作结束后的原厂反馈")
                 continue
             if factory_terminal:
                 return pose, self.node.get_clock().now().nanoseconds
@@ -431,7 +471,7 @@ class Robot:
         if not linear_moved or not rotated:
             raise RuntimeError("未得到预期方向的原厂运动反馈")
         goal_reached = goal_reached or not review_first
-        return {"verified": goal_reached, "progress_verified": True, "stopped_ns": stopped_ns,
+        return {"verified": goal_reached, "progress_verified": True, "stop_confirmed": True, "stopped_ns": stopped_ns,
                 "stop_reason": "motion_goal" if goal_reached else "reobserve",
                 "distance_m": math.hypot(dx, dy), "forward_distance_m": forward_distance,
                 "lateral_distance_m": lateral_distance, "yaw_delta_rad": yaw,
@@ -498,19 +538,32 @@ class Robot:
             if level:
                 return self.odometry_pose().position.z
         finally:
-            for future, _ in pending.values():
-                if not future.done():
-                    obstacle_client.remove_pending_request(future)
+            errors = {}
             try:
                 for _ in range(10):
-                    self.publish(0.0, 0.0)
-                    self.spin(0.02)
+                    try:
+                        self.publish(0.0, 0.0)
+                        self.spin(0.02)
+                    except (OSError, RuntimeError) as error:
+                        errors['zero_velocity'] = str(error)
             finally:
-                self.input_source(False)
+                try:
+                    self.input_source(False)
+                except (OSError, RuntimeError) as error:
+                    errors['input_source'] = str(error)
+                finally:
+                    for future, _ in pending.values():
+                        if not future.done():
+                            try:
+                                obstacle_client.remove_pending_request(future)
+                            except (OSError, RuntimeError) as error:
+                                errors['obstacle_request'] = str(error)
+                    if errors:
+                        self.motion_cleanup_errors = {**getattr(self, 'motion_cleanup_errors', {}), **errors}
 
 
 def execute_task(package, intrinsics, run, model, execute, limit, *, native_waypoints=False,
-                 navigation_mode=None, goal_check_enabled=True):
+                 navigation_mode=None, goal_check_enabled=True, route_binding=None):
     import rclpy
 
     if limit is not None and limit < 1:
@@ -535,9 +588,11 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
         raise ValueError('未知的执行导航模式')
     if site_bound and navigation_mode != 'mapped':
         raise ValueError('地图示教任务须在绑定的二维地图中执行')
-    from .t1_mapped_route import MapRouteProgress, SEMANTIC_ROUTE_VERSION
+    from .t1_mapped_route import (LIVE_FOOTPRINT_PATH, MapRouteProgress, SEMANTIC_ROUTE_VERSION,
+                                 bind_learned_route, recover_recorded_waypoints)
 
     mapped_data=data.get('mapped_route') if navigation_mode == 'mapped' else None
+    follow_checked_path = bool(mapped_data and mapped_data.get('path_policy') == LIVE_FOOTPRINT_PATH)
     semantic_map_stops = bool(mapped_data and mapped_data.get('schema_version') == SEMANTIC_ROUTE_VERSION)
     absolute_map_route = site_bound and semantic_map_stops and 'native_files' in mapped_data['map']
     write_json(run / 'navigation-mode.json', {'mode': navigation_mode,
@@ -552,21 +607,78 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     if not steps:
         raise ValueError("任务没有步骤")
     execution_setup = {}
-    if execute and mapped_data:
+    if mapped_data:
         settings = json.loads(TASK_EXECUTION_CONFIG.read_bytes())
         candidate = settings.get(data['session_id'], {})
         map_identity = mapped_data['map']
-        if (candidate.get('version') == data['version'] and candidate.get('map_id') == map_identity['map_id']):
+        if (candidate.get('version') == data['version'] and candidate.get('map_id') == map_identity['map_id']
+                and candidate.get('map_version') == map_identity.get('version')):
             execution_setup = candidate
-        elif source := data.get('source_session_id'):
+        if 'routes' not in execution_setup and (source := data.get('source_session_id')):
             for candidate in settings.values():
-                if (candidate.get('source_session_id') == source and candidate.get('map_id') == map_identity['map_id']
+                if (candidate.get('routes') and candidate.get('source_session_id') == source
+                        and candidate.get('map_id') == map_identity['map_id']
                         and candidate.get('map_version') == map_identity.get('version')):
-                    execution_setup = {'routes': candidate.get('routes', {})}
+                    execution_setup = {**execution_setup, 'routes': candidate['routes']}
                     break
+    from .t1_teaching_program import (AFTER_ACTION_CELL, BOARD_RECEIPTS_POLICY, cell_action,
+                                      uses_perception_facts, validate_program)
+
+    learned_program = data.get('pyrua_program')
+    program = (learned_program or execution_setup.get('program')) if execute else None
+    board_receipts = bool(execute and learned_program and data.get('execution_policy') == BOARD_RECEIPTS_POLICY)
+    perception = None
+    if execution_setup.get('handoff_kinds'):
+        steps = [{**definition, 'handoff_kind': execution_setup['handoff_kinds'][str(number)]}
+                 if str(number) in execution_setup['handoff_kinds'] else definition
+                 for number, definition in enumerate(steps, 1)]
+    if program and not learned_program and (perception_setup := execution_setup.get('board_perception')):
+        perception = ProgramPerception(run.parent.parent)
+        configured = perception.configured_models()
+        cells = list(program['cells'])
+        steps = list(steps)
+        for number, binding in perception_setup.items():
+            index = int(number) - 1
+            checks = binding['checks']
+            if any(check['model'] in configured for check in checks):
+                cells[index] = 'robo.verify_evidence()'
+                steps[index] = {**steps[index], 'evidence_checks': checks, 'evidence_prompt': binding['prompt']}
+        program = {**program, 'cells': cells}
+    if program:
+        validate_program(program, steps, mapped=bool(mapped_data))
+        write_json(run / 'pyrua-program.json', program)
+    if execution_setup.get('route_evidence'):
+        mapped_data = recover_recorded_waypoints(mapped_data, data['demonstration_telemetry'],
+            execution_setup['route_evidence'], exact_stations=execution_setup.get('exact_stations', ()))
+    unsegmented = {stage['goals'][0]['id'] for stage in mapped_data['stages'] if len(stage['goals']) == 1} if mapped_data else set()
+    reference_routes = {key: points for key, points in execution_setup.get('routes', {}).items()
+                        if not follow_checked_path and key in unsegmented}
+    if route_binding is not None:
+        if not semantic_map_stops:
+            raise ValueError('本次路线需要同一已保存地图上的示教版本')
+        unchanged = {goal['id'] for stage in mapped_data['stages']
+                     if str(stage['step']) not in route_binding['stages'] for goal in stage['goals']}
+        reference_routes = {key: value for key, value in reference_routes.items() if key in unchanged}
+        mapped_data, steps = bind_learned_route(mapped_data, steps, route_binding)
+        task = {**task, 'steps': steps}
+        if changed := next((item['destination']['name'] for item in route_binding['stages'].values()
+                            if item.get('destination')), None):
+            task['goal'] = f'沿已保存任务的各步骤执行。本次最终目的地为{changed}，按本次目标完成交付或到位。'
+        data = {**data, 'task': task, 'mapped_route': mapped_data}
+        write_json(run / 'route-binding.json', route_binding)
+    if mapped_data:
+        write_json(run / 'route-plan.json', mapped_data)
+        print(json.dumps({'event': 'route_plan', 'route': mapped_data}, ensure_ascii=False), flush=True)
     handoff_steps = {i for i, definition in enumerate(steps, 1) if definition.get('operator_handoff_confirmation') is True}
     if execution_setup.get('handoff_step'):
         handoff_steps.add(execution_setup['handoff_step'])
+    program_handoffs = {number for number, definition in enumerate(steps, 1)
+                        if definition.get('handoff_kind') or number in handoff_steps} if program else set()
+    verified_action_conditions = execution_setup.get('verified_action_conditions', {})
+    operation_checks = bool(program and any('after_action' in definition for definition in steps))
+    if perception is None and program and (
+            operation_checks or any(definition.get('evidence_checks') for definition in steps)):
+        perception = ProgramPerception(run.parent.parent)
     from .grounding import learned_grounding_keywords
     grounding_keywords = learned_grounding_keywords(task)
     write_json(run / 'grounding-keywords.json', grounding_keywords)
@@ -575,7 +687,7 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     scene_memory = SceneMemory(run)
 
     from .t1_camera_health import ensure_camera
-    from .t1_map_navigation import LearnedStopOccupied, LocalizationUnavailable
+    from .t1_map_navigation import LearnedStopOccupied, LocalizationUnavailable, MapCostmapUnavailable
     camera_ready = False
     if not mapped_data:
         ensure_camera(run, cancelled=cancellation_file(run).exists, allow_recovery=execute)
@@ -598,9 +710,215 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     upper_used = False
     upper_motion_frames = 0
     pending_actions = deque()
+    block_arrival = None
+    operation_receipt = None
+    reference_models = {}
     approved_map_step = None
     if choose_map_action:
         result.update(decision_source="codex_dialogue", board_model_calls=0)
+    if program:
+        result.update(decision_source='learned_program', codex_decisions=0)
+    reobserve_step = None
+    resampled_step = None
+    carrying = False
+    hold_watch = None
+    hold_fault = None
+    user_cancelled = cancellation_file(run).exists
+
+    def watch_hold(active):
+        nonlocal hold_watch
+        generation = getattr(upper_peer, 'hold_id', None)
+        if hold_watch and (not active or hold_watch[0] != generation):
+            _, unwatch = hold_watch
+            hold_watch = None
+            unwatch()
+        if active and hold_watch is None and hasattr(upper_peer, 'watch_hold'):
+            def record_fault(detail):
+                nonlocal hold_fault
+                hold_fault = detail
+
+            hold_watch = (generation, upper_peer.watch_hold(record_fault))
+
+    def carry(active):
+        nonlocal carrying
+        carrying = active
+        watch_hold(active)
+
+    def confirm_program_step(source, reason, capture_ns, **receipt):
+        confirmation = dict(exit_confirmed=True, source=source, reason=reason, capture_ns=capture_ns, **receipt)
+        memory.confirm(step, confirmation)
+        result.update(status='step_completed', step=step)
+        if 'operation_ended_ns' in receipt:
+            result['operation_verification'] = confirmation
+        print(json.dumps({'event': 'step_completed', 'step': step, **confirmation}, ensure_ascii=False), flush=True)
+
+    def fail_operation(reason, capture_ns, observation):
+        verification = dict(exit_confirmed=False, source='board_operation_evidence', reason=reason,
+                            capture_ns=capture_ns, target=definition['target'], evidence=observation,
+                            **operation_receipt)
+        memory.confirm(step, verification)
+        result.update(status='failed', step=step, error=reason, operation_verification=verification,
+                      confirmed_steps=memory.working_memory(steps, step)['completed_steps'])
+        confirm_stop()
+
+    def program_speak(prompt, capture_ns, *, wait_for_completion):
+        if robot.cancelled():
+            raise InterruptedError('运行已取消')
+        action_id = memory.plan(step, {'action_candidate': 'speak', 'parameters': {'text': prompt},
+                                      'reason': '示教程序播报'}, capture_ns)
+        memory.start(action_id, capture_ns)
+        try:
+            feedback = skills.speak(prompt, wait_for_completion=wait_for_completion)
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            feedback = {'verified': False, 'error': str(error)}
+        memory.finish(action_id, feedback, node.get_clock().now().nanoseconds)
+        print(json.dumps({'event': 'motion_feedback', 'step': step, 'tool': 'speak',
+                          'action_id': action_id, **feedback}, ensure_ascii=False), flush=True)
+        return action_id, feedback
+
+    def queue_learned_block(block, arrival_action_id, *, learned_program):
+        actions = []
+        for motion in block['actions']:
+            tool = motion['action']
+            if tool not in ARRIVAL_SKILL_TOOLS:
+                raise ValueError('已学动作块使用了不支持的停稳技能')
+            validate_parameters(tool, motion['parameters'])
+            actions.append({'action_candidate': tool, 'parameters': motion['parameters'],
+                            'reason': motion['reason'], 'learned_program': learned_program})
+        packet = {'event': 'action_block', 'step': step, 'source': 'learned_task',
+                  'arrival_action_id': arrival_action_id, **block}
+        memory.write(evidence / 'next-action-block.json', packet)
+        print(json.dumps(packet, ensure_ascii=False), flush=True)
+        pending_actions.extend(actions)
+
+    def program_hold():
+        nonlocal hold_fault
+        feedback = upper_io('observe') if upper_io else {'upper_hold': skills.upper_status()}
+        hold = feedback.get('upper_hold') or {}
+        if hold.get('fault'):
+            hold_fault = hold['fault']
+            raise InterruptedError('运控报告上肢持位中断')
+        return hold
+
+    def holding(hold):
+        return hold.get('holding') is True and not hold.get('fault')
+
+    def handoff_state(*, require_hold=True):
+        try:
+            body = robot.fresh(STATE)
+        except (RuntimeError, OSError):
+            return None, {}
+        if body.is_fallen:
+            raise RuntimeError('原厂报告倒地，无法继续交接')
+        if body.is_moving:
+            return None, {}
+        return body, program_hold() if require_hold else {}
+
+    def confirmed_handoff_state(request_id, *, require_hold=True):
+        waiting = False
+        while not robot.cancelled():
+            try:
+                body, hold = handoff_state(require_hold=require_hold)
+            except InterruptedError:
+                raise
+            except OSError:
+                body, hold = None, {}
+            if body and (not require_hold or holding(hold)):
+                return hold
+            if not waiting:
+                print(json.dumps({'event': 'handoff_wait', 'step': step, 'request_id': request_id,
+                                  'detail': '交接确认已收到，等待本次机身及持位反馈恢复'}, ensure_ascii=False), flush=True)
+                waiting = True
+            robot.spin(.05)
+        raise InterruptedError('运行已取消')
+
+    def prompt_for_evidence(definition, capture_ns):
+        if step not in evidence_prompted and definition.get('evidence_prompt'):
+            prompt = definition['evidence_prompt'].replace('{target}', definition['target'])
+            program_speak(prompt, capture_ns, wait_for_completion=False)
+            evidence_prompted.add(step)
+
+    def observe_perception(checks, target, after_ns, *, handoff):
+        local_observations = {}
+        rgb_sample = None
+        for check in checks:
+            provider = check['model']
+            if provider == VISUAL_REFERENCE:
+                from PIL import Image
+                from .t1_visual_reference import VisualReference
+
+                key = observation_key(check)
+                try:
+                    if key not in reference_models:
+                        with ZipFile(package) as archive:
+                            def read_reference(ref):
+                                data = _read_member(archive, f'frames/{ref}.png', 8 * 1024 * 1024)
+                                with Image.open(BytesIO(data)) as stored:
+                                    return stored.convert('RGB')
+
+                            reference_models[key] = VisualReference(check['settings'], read_reference)
+                    if rgb_sample is None:
+                        rgb, stamp = robot.observe_operation_rgb(after_ns)
+                        image = Image.fromarray(rgb)
+                        destination = evidence / 'verification-rgb.png'
+                        memory.write(destination, image, writer=lambda path, frame: frame.save(path))
+                        rgb_sample = image, stamp, destination
+                    image, stamp, destination = rgb_sample
+                    value, details = reference_models[key].classify(image)
+                    local_observations[key] = {'capture_ns': stamp, 'facts': {next(iter(check['facts'])): value},
+                                               'details': {**details, 'image': str(destination)}}
+                except InterruptedError:
+                    raise
+                except (KeyError, OSError, RuntimeError, ValueError) as error:
+                    local_observations[key] = {'error': str(error)}
+            elif provider == LOCAL_PASSAGE_GRID:
+                key = observation_key(check)
+                try:
+                    if mapped_navigation is None:
+                        raise ValueError('本次没有与示教关联的同图局部代价图')
+                    points = mapped_passage_points(check['settings'], mapped_data)
+                    receipt = mapped_navigation.passage_evidence(points, after_ns)
+                    local_observations[key] = {'capture_ns': receipt['capture_ns'],
+                        'facts': {'passage_clear': receipt['passage_clear']}, 'details': receipt['details']}
+                except InterruptedError:
+                    raise
+                except (OSError, RuntimeError, ValueError) as error:
+                    local_observations[key] = {'error': str(error)}
+        future = Future()
+        clock = node.get_clock()
+        clock_lock = threading.Lock()
+        observation_done = threading.Event()
+
+        def cancelled():
+            return observation_done.is_set() or robot.cancelled()
+
+        def now_ns():
+            with clock_lock:
+                if cancelled():
+                    raise InterruptedError('运行已取消')
+                return clock.now().nanoseconds
+
+        def infer():
+            try:
+                options = {'local_observations': local_observations} if local_observations else {}
+                future.set_result(perception.check(checks, run_id=run.name, step=step, target=target,
+                    after_ns=after_ns, now_ns=now_ns, cancelled=cancelled, coherent=bool(handoff),
+                    retry_transient=True, **options))
+            except Exception as error:
+                future.set_exception(error)
+
+        threading.Thread(target=infer, daemon=True, name='lumina-perception-check').start()
+        try:
+            while not future.done():
+                if robot.cancelled():
+                    raise InterruptedError('运行已取消')
+                robot.spin(.05)
+            if robot.cancelled():
+                raise InterruptedError('运行已取消')
+            return future.result()
+        finally:
+            with clock_lock:
+                observation_done.set()
 
     def confirm_stop():
         try:
@@ -610,11 +928,17 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
         else:
             result.update(stop_confirmed=True, stopped_ns=stopped_ns)
 
+    def cleanup(name, operation):
+        try:
+            return operation()
+        except Exception as error:
+            result.setdefault('cleanup_errors', {})[name] = f'{type(error).__name__}: {error}'
+
     try:
         if upper_peer and any(definition.get('action_block') for definition in steps):
             upper_peer.warmup()
-        robot = Robot(node, profile, execute, cancellation_file(run).exists)
-        if handoff_steps:
+        robot = Robot(node, profile, execute, lambda: user_cancelled() or hold_fault is not None)
+        if handoff_steps or program_handoffs or operation_checks:
             from rclpy.qos import qos_profile_sensor_data
 
             robot.subscribe(HANDOFF_LEFT_IMAGE, 'sensor_msgs/msg/Image', qos_profile_sensor_data, optional=True)
@@ -646,7 +970,10 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             inventory["actions"] = dict(get_action_names_and_types(node))
         write_json(run / "factory-interfaces.json", inventory)
         index = decision_count = 0
-        while pending_actions or approved_map_step == step or limit is None or decision_count < limit:
+        evidence_prompted = set()
+        while program or pending_actions or approved_map_step == step or limit is None or decision_count < limit:
+            if robot.cancelled():
+                raise InterruptedError('运行已取消')
             index += 1
             evidence = run / f"decision-{index:03d}"
             evidence.mkdir()
@@ -656,10 +983,256 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                 decision = pending_actions.popleft()
                 scene_memory.record_plan(decision, current)
             else:
-                if approved_map_step != step:
+                if not program and approved_map_step != step:
                     decision_count += 1
                 mapped_step = map_progress is not None and steps[step - 1]['kind'] == 'navigation'
                 after_ns = max(last_observation_ns, (previous_feedback or {}).get("observe_after_ns", 0))
+                program_action = None
+                observation = None
+                if program and reobserve_step != step:
+                    state = {'holding': False, 'stopped': False, 'vision_status': 'unavailable'}
+                    hold = {}
+                    definition = steps[step - 1]
+                    cell = program['cells'][step - 1]
+                    if operation_receipt:
+                        after = definition['after_action']
+                        definition = {**definition, 'evidence_checks': after['evidence_checks']}
+                        cell = after.get('cell', AFTER_ACTION_CELL)
+                    if definition['kind'] == 'interaction' or definition.get('evidence_checks'):
+                        body, hold = handoff_state(require_hold=(
+                            not definition.get('evidence_checks') or step in program_handoffs))
+                        if body:
+                            state.update(stopped=True, holding=holding(hold))
+                    if operation_receipt or uses_perception_facts(cell):
+                        if not state['stopped']:
+                            robot.wait_until_still(factory_terminal=True, timeout=None)
+                            continue
+                        if step in program_handoffs:
+                            if not state['holding']:
+                                result.update(status='blocked', step=step, error='本次交接未收到有效持位回执', upper_hold=hold)
+                                break
+                            watch_hold(True)
+                        capture_ns = node.get_clock().now().nanoseconds
+                        if operation_receipt:
+                            capture_ns = max(after_ns, operation_receipt['operation_ended_ns'] + 1)
+                        prompt_for_evidence(definition, capture_ns)
+                        observation = observe_perception(definition['evidence_checks'], definition['target'],
+                                                         capture_ns, handoff=step in program_handoffs)
+                        memory.write(evidence / 'perception-evidence.json', observation, writer=write_json)
+                        facts = observation.get('facts', {})
+                        state['vision_status'] = observation.get('status', 'unknown')
+                        if not facts or any(value is None for value in facts.values()):
+                            program_action, program_args = 'verify_evidence', []
+                        else:
+                            program_action, program_args = cell_action(cell, state, facts=facts)
+                    else:
+                        program_action, program_args = cell_action(cell, state)
+                    memory.write(evidence / 'pyrua-selection.json', {'step': step, 'state': state,
+                              'primitive': program_action, 'arguments': program_args})
+                    if program_action == 'pause':
+                        if operation_receipt:
+                            fail_operation(program_args[0], capture_ns, observation)
+                            break
+                        memory.save()
+                        result.update(status='blocked', step=step, error=program_args[0])
+                        break
+                    if program_action == 'advance':
+                        source = 'board_operation_evidence' if operation_receipt else 'board_perception_branch'
+                        confirm_program_step(source, program_args[0], capture_ns,
+                                             target=definition['target'], evidence=observation,
+                                             **(operation_receipt or {}))
+                        operation_receipt = None
+                        step += 1
+                        previous_feedback = None
+                        if step > len(steps):
+                            result.update(status='completed_by_stage_confirmation',
+                                          confirmed_steps=memory.working_memory(steps, step)['completed_steps'])
+                            confirm_stop()
+                            break
+                        continue
+                    if program_action == 'learned_action' and block_arrival and block_arrival[0] == step:
+                        queue_learned_block(definition['action_block'], block_arrival[1], learned_program=True)
+                        block_arrival = None
+                        continue
+                    if program_action == 'speak':
+                        capture_ns = node.get_clock().now().nanoseconds
+                        action_id, feedback = program_speak(program_args[0], capture_ns, wait_for_completion=True)
+                        if feedback.get('verified') is True:
+                            confirm_program_step('verified_speech', program_args[0], capture_ns,
+                                                 receipt_action_id=action_id)
+                            step += 1
+                            if step > len(steps):
+                                result.update(status='completed_by_stage_confirmation',
+                                              confirmed_steps=memory.working_memory(steps, step)['completed_steps'])
+                                break
+                            continue
+                        previous_feedback = {'tool': 'speak', 'action_id': action_id, **feedback}
+                        if board_receipts:
+                            result.update(status='blocked', step=step, error='原厂播报未确认完成',
+                                          feedback=previous_feedback)
+                            break
+                        reobserve_step = step
+                if board_receipts and program_action == 'ask_user':
+                    result.update(status='blocked', step=step, error='交接缺少本次可核验的现场证据')
+                    break
+                if program_action == 'ask_user':
+                    confirmation, prompt = program_args
+                    program_handoffs.add(step)
+                    if not state['stopped']:
+                        print(json.dumps({'event': 'handoff_wait', 'step': step,
+                                         'detail': '等待本次交接站位停稳'}, ensure_ascii=False), flush=True)
+                        robot.wait_until_still(factory_terminal=True, timeout=None)
+                        continue
+                    if not state['holding']:
+                        result.update(status='blocked', step=step, error='本次交接未收到有效持位回执', upper_hold=hold)
+                        break
+                    watch_hold(True)
+                    capture_ns = node.get_clock().now().nanoseconds
+                    target = steps[step - 1]['target']
+                    message = prompt.replace('{target}', target)
+                    state = {'moving': body.is_moving, 'fallen': body.is_fallen, 'upper_control': hold}
+                    image = robot.handoff_camera(evidence, capture_ns)
+                    memory.observe(step, capture_ns, state, image)
+                    _, speech = program_speak(message, capture_ns, wait_for_completion=False)
+                    if speech.get('accepted') is not True:
+                        message += ' 原厂播报入队未确认，请按工作台提示完成交接。'
+                    request_id = model.confirm_on_site({'step_number': step, 'confirmation': confirmation,
+                        'target': target, 'prompt': message, 'capture_ns': capture_ns,
+                        'observation': {'status': 'operator_required', 'robot_state': state,
+                                        'attachment_available': image is not None}}, image, evidence)
+                    if robot.cancelled():
+                        raise InterruptedError('运行已取消')
+                    hold = confirmed_handoff_state(request_id)
+                    reason = ('现场确认已松手、挂稳并让开。' if confirmation == 'pickup' else
+                              '现场确认已取走物品并完成交付。')
+                    confirm_program_step('operator_confirmation', reason, capture_ns,
+                                         request_id=request_id, upper_hold=hold, target=target,
+                                         confirmation=confirmation,
+                                         confirmed_ns=node.get_clock().now().nanoseconds)
+                    carry(confirmation == 'pickup')
+                    step += 1
+                    previous_feedback = None
+                    if step > len(steps):
+                        result['status'] = 'completed_by_stage_confirmation'
+                        result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
+                        terminal_arrival = result.get('feedback') or {}
+                        if terminal_arrival.get('stop_confirmed') is True:
+                            result.update(stop_confirmed=True, stopped_ns=terminal_arrival['stopped_ns'])
+                        break
+                    continue
+                if program_action == 'verify_evidence':
+                    handoff = definition.get('handoff_kind') or (
+                        'pickup' if definition.get('operator_handoff_confirmation') else None)
+                    if not state['stopped']:
+                        robot.wait_until_still(factory_terminal=True, timeout=None)
+                        continue
+                    if handoff and not state['holding']:
+                        result.update(status='blocked', step=step, error='本次交接未收到有效持位回执', upper_hold=hold)
+                        break
+                    if handoff:
+                        watch_hold(True)
+                    target, checks = definition['target'], definition['evidence_checks']
+                    if observation is None:
+                        capture_ns = max(after_ns, node.get_clock().now().nanoseconds)
+                    prompt_for_evidence(definition, capture_ns)
+                    if observation is None:
+                        observation = observe_perception(checks, target, capture_ns, handoff=handoff)
+                        memory.write(evidence / 'perception-evidence.json', observation, writer=write_json)
+                    confirmed_by = 'board_operation_evidence' if operation_receipt else 'board_perception'
+                    receipt = {'evidence': observation, **(operation_receipt or {})}
+                    reason = ('板载模型已用动作后新观测核验实际效果' if operation_receipt
+                              else '本次板载模型已核验步骤所需事实')
+                    if not observation['verified']:
+                        if operation_receipt and observation.get('status') == 'mismatch':
+                            fail_operation(f"现场观测未达到操作完成条件：{definition['success_condition']}",
+                                           capture_ns, observation)
+                            break
+                        if board_receipts:
+                            if observation['status'] == 'unknown' and resampled_step != step:
+                                latest = max((row['capture_ns'] for row in observation['receipts']
+                                              if 'capture_ns' in row), default=None)
+                                if latest is not None:
+                                    resampled_step = step
+                                    last_observation_ns = max(last_observation_ns, latest + 1)
+                                    continue
+                            expected = {name: value for check in checks for name, value in check['facts'].items()}
+                            missing = [name for name, value in expected.items()
+                                       if observation['facts'].get(name) != value]
+                            details = observation.get('error') or '、'.join(missing)
+                            condition = definition['success_condition']
+                            error = f'现场证据未确认：{condition}' + (f'（{details}）' if details else '')
+                            result.update(status='blocked', step=step, error=error,
+                                          perception=observation)
+                            break
+                        resolver = getattr(model, 'resolve_perception_exception', None)
+                        if resolver is None:
+                            result.update(status='blocked', step=step, error='缺少板载感知证据和异常处理入口',
+                                          perception=observation)
+                            break
+                        if limit is not None and decision_count >= limit:
+                            result.update(status='decision_budget_exhausted', step=step, perception=observation)
+                            break
+                        decision_count += 1
+                        result['codex_decisions'] += 1
+                        image = None
+                        if handoff or operation_receipt:
+                            try:
+                                image = robot.handoff_camera(evidence, node.get_clock().now().nanoseconds)
+                            except OSError as error:
+                                memory.errors[str((evidence / 'current-handoff-left.jpg').relative_to(run))] = str(error)
+                        resolution = resolver({'run_id': run.name, 'step_number': step, 'target': target,
+                            'success_condition': definition['success_condition'], 'checks': checks,
+                            'evidence': observation, **(operation_receipt or {})},
+                            image, evidence)
+                        memory.write(evidence / 'perception-resolution.json', resolution, writer=write_json)
+                        if resolution['action'] == 'observe_again':
+                            if operation_receipt:
+                                observed = [row['capture_ns'] for row in observation['receipts'] if 'capture_ns' in row]
+                                if observed:
+                                    last_observation_ns = max(last_observation_ns, max(observed) + 1)
+                            continue
+                        if resolution['action'] == 'stop':
+                            result.update(status='stopped_by_dialogue', step=step, reason=resolution['reason'])
+                            confirm_stop()
+                            break
+                        confirmation = handoff or 'verification'
+                        prompt = f"请确认：{definition['success_condition']}。{resolution['reason']}"
+                        _, speech = program_speak(prompt, node.get_clock().now().nanoseconds,
+                                                  wait_for_completion=False)
+                        if speech.get('accepted') is not True:
+                            prompt += ' 原厂播报入队未确认，请查看工作台提示。'
+                        request_id = model.confirm_on_site({'step_number': step, 'confirmation': confirmation,
+                            'target': target, 'prompt': prompt,
+                            'observation': observation, 'capture_ns': capture_ns}, image, evidence)
+                        confirmed_by = 'operator_confirmation'
+                        receipt.update(request_id=request_id, confirmation=confirmation)
+                        reason = '异常处理后，现场人员确认了本次步骤结果'
+                    if robot.cancelled():
+                        raise InterruptedError('运行已取消')
+                    if confirmed_by == 'operator_confirmation':
+                        confirmed_handoff_state(receipt['request_id'], require_hold=bool(handoff))
+                    else:
+                        stopped_body, hold = handoff_state(require_hold=bool(handoff))
+                        if not stopped_body or (handoff and not holding(hold)):
+                            continue
+                    evidence_ns = observation.get('evidence_ns') if confirmed_by != 'operator_confirmation' else None
+                    confirm_program_step(confirmed_by, reason, evidence_ns or capture_ns, target=target, **receipt)
+                    operation_receipt = None
+                    if handoff:
+                        carry(handoff == 'pickup')
+                    step += 1
+                    previous_feedback = None
+                    if step > len(steps):
+                        result.update(status='completed_by_stage_confirmation',
+                                      confirmed_steps=memory.working_memory(steps, step)['completed_steps'])
+                        confirm_stop()
+                        break
+                    continue
+                if board_receipts and not (mapped_step and program_action == 'navigate'):
+                    reason = (program_args[0] if program_action == 'ask_codex' else
+                              '本步缺少可执行的工具绑定或原厂回执')
+                    result.update(status='blocked', step=step, error=reason)
+                    break
                 if mapped_step:
                     goals = map_progress.goals(step)
                     if not goals:
@@ -667,6 +1240,7 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                     map_id = mapped_data['map']['map_id']
                     if not execute:
                         preview = {'status': 'map_route_preview', 'map_id': map_id, 'stage_goals': goals,
+                                   'stages': mapped_data['stages'],
                                    'adaptive_stops': site_bound,
                                    'motion_commands_sent': False}
                         write_json(evidence / 'map-route-preview.json', preview)
@@ -770,12 +1344,21 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                         following = steps[step] if step < len(steps) else None
                         return {**steps[step - 1], 'task_context': {
                             **learned_action_context(data, step), 'goal': task['goal'],
+                            **({'program_exception': program_args[0]} if program_action == 'ask_codex' else {}),
                             'next_step': {key: following[key] for key in ('action', 'target', 'success_condition')}
                             if following else None}}
 
-                    if choose_map_action and not semantic_map_stops and approved_map_step != step:
+                    ask_map = program_action == 'ask_codex' and approved_map_step != step
+                    if not board_receipts and choose_map_action and (
+                            (not semantic_map_stops and approved_map_step != step) or ask_map):
+                        if ask_map:
+                            if limit is not None and decision_count >= limit:
+                                result['status'] = 'decision_budget_exhausted'
+                                break
+                            decision_count += 1
+                            result['codex_decisions'] += 1
                         choice = choose_map_action(current, map_decision_step(), anchor, previous_feedback, evidence)
-                        write_json(evidence / "map-dialogue-decision.json", choice)
+                        memory.write(evidence / "map-dialogue-decision.json", choice)
                         if choice["action"] == "stop":
                             result.update(status="stopped_by_dialogue", reason=choice["reason"], step=step)
                             confirm_stop()
@@ -790,26 +1373,41 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                         def waiting_for_stop(reason):
                             if selection.get('path_wait') != reason:
                                 selection['path_wait'] = reason
-                                write_json(evidence / 'map-stop-selection.json', selection)
+                                memory.write(evidence / 'map-stop-selection.json', selection)
 
                         def choose_stop(candidates):
-                            write_json(evidence / 'map-stop-selection.json', selection)
+                            if program:
+                                result['codex_decisions'] += 1
+                            memory.write(evidence / 'map-stop-selection.json', selection)
                             return choose_map_stop({**current, 'map_id': map_id, 'version': selection['version']},
                                                    map_decision_step(), anchor, candidates, evidence)
 
-                        try:
-                            selected = mapped_navigation.wait_for_navigation_data(
-                                lambda: mapped_navigation.select_learned_stop(
+                        def select_stop():
+                            try:
+                                return mapped_navigation.select_learned_stop(
                                     anchor, selection, preflight_nominal=not semantic_map_stops,
                                     taught_area=taught_area,
-                                    choose_stop=choose_stop if semantic_map_stops and choose_map_stop else None),
-                                waiting_for_stop)
+                                    accept_footprint_path=follow_checked_path,
+                                    choose_stop=choose_stop if semantic_map_stops and choose_map_stop
+                                    and not program and anchor.get('role') != 'passage'
+                                    and not (anchor.get('required_passage') or anchor.get('exact_station')) else None)
+                            except LearnedStopOccupied as error:
+                                raise MapCostmapUnavailable(str(error)) from error
+
+                        try:
+                            selected = mapped_navigation.wait_for_navigation_data(select_stop, waiting_for_stop)
                             selection.pop('path_wait', None)
                         finally:
-                            write_json(evidence / 'map-stop-selection.json', selection)
+                            memory.write(evidence / 'map-stop-selection.json', selection)
                     decision = map_progress.decision(step, steps[step - 1], data['session_id'], data['version'],
                                                      selected_goal=selected)
                 else:
+                    if program:
+                        if limit is not None and decision_count >= limit:
+                            result['status'] = 'decision_budget_exhausted'
+                            break
+                        decision_count += 1
+                        result['codex_decisions'] += 1
                     current_step = steps[step - 1]
                     next_nav = step + int(current_step['kind'] == 'operation' and step < len(steps)
                                           and steps[step]['kind'] == 'interaction')
@@ -820,6 +1418,8 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                                      'contract': current_step.get('stage', {}), 'stage_kind': current_step['kind'],
                                      'remaining_route': current_step.get('route', []),
                                      'grounding_keywords': grounding_keywords['steps'][step - 1]['keywords']}
+                    if program_action == 'ask_codex':
+                        stage_context['program_exception'] = program_args[0]
                     handoff_view = None
                     if next_saved_route and (step in handoff_steps or step + 1 in handoff_steps):
                         stage_context['operator_handoff_confirmation'] = True
@@ -875,6 +1475,10 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                     continue
                 break
             if action == "confirm_step":
+                if step in program_handoffs:
+                    memory.not_dispatched(decision['action_id'], 'handoff_requires_operator_confirmation')
+                    pending_actions.clear()
+                    continue
                 if upper_peer and decision.get('approve_next_route') and step in handoff_steps:
                     hold = (upper_io('observe').get('upper_hold') or {})
                     if hold.get('holding') is not True or hold.get('fault'):
@@ -905,9 +1509,16 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                 continue
             action_id = decision['action_id']
             memory.start(action_id, node.get_clock().now().nanoseconds)
+            brain_motion = action in ('navigate_to_stop', 'move_base', 'body_level', 'set_motion_mode', 'transform')
+            if brain_motion:
+                motion_scope = {'action_id': action_id, 'tool': action}
+                memory.write(run / 'brain-motion.json', motion_scope)
+                print(json.dumps({'event': 'brain_motion_scope', **motion_scope}), flush=True)
             try:
                 if action == "navigate_to_stop":
                     if goal := decision.get('mapped_goal'):
+                        if follow_checked_path:
+                            goal = {**goal, 'follow_checked_path': True}
                         validate_pose = None
                         if not site_bound and (choose_map_action or semantic_map_stops):
                             from .t1_map_extension import PoseSample, same_pose_solution
@@ -918,8 +1529,6 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                                 if not same_pose_solution(reference, PoseSample(**sample)):
                                     raise LocalizationUnavailable("定位解与本轮观测不一致")
                         if site_bound:
-                            native_navigation.wait_idle(require_odom=True)
-
                             def before_dispatch():
                                 def waiting_for_body(reason):
                                     print(json.dumps({'event': 'navigation_progress', 'step': step,
@@ -927,6 +1536,8 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                                                      ensure_ascii=False), flush=True)
 
                                 wait_for_navigation_body(robot, waiting_for_body)
+                                if carrying and not holding(program_hold()):
+                                    raise RuntimeError('带载导航前运控未确认有效持位，已保留本趟交接回执')
 
                             navigation_progress = None
 
@@ -934,20 +1545,27 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                                 nonlocal navigation_progress
                                 latest = {key: update[key] for key in ('source', 'navigation_phase', 'path_wait',
                                           'factory_state', 'factory_description', 'stop_confirmed') if key in update}
-                                lines = update.get('controller_result', {}).get('navigation_log', {}).get('lines', [])
+                                controller = update.get('controller_result', {})
+                                if goal_uuid := controller.get('goal_uuid'):
+                                    latest['goal_uuid'] = goal_uuid
+                                    if goal_uuid != motion_scope.get('goal_uuid'):
+                                        motion_scope.update(goal_uuid=goal_uuid, stop_confirmed=False)
+                                        memory.write(run / 'brain-motion.json', motion_scope)
+                                        print(json.dumps({'event': 'brain_motion_scope', **motion_scope}), flush=True)
+                                lines = controller.get('navigation_log', {}).get('lines', [])
                                 if lines:
                                     latest['controller_log'] = lines[-1][:300]
                                 if latest != navigation_progress:
                                     navigation_progress = latest
-                                    write_json(evidence / 'navigation-progress.json', update)
+                                    memory.write(evidence / 'navigation-progress.json', update, writer=write_json)
                                     event = {'event': 'navigation_progress', 'step': step, **latest}
                                     print(json.dumps(event, ensure_ascii=False), flush=True)
 
+                            reference_path = reference_routes.get(goal.get('anchor_id', goal['id']))
                             feedback = mapped_navigation.navigate(goal, origin,
                                 before_dispatch=before_dispatch, learned_stop=True,
                                 on_feedback=report_navigation_feedback,
-                                **({'reference_path': execution_setup['routes'][goal['id']]}
-                                   if goal['id'] in execution_setup.get('routes', {}) else {}))
+                                **({'reference_path': reference_path} if reference_path is not None else {}))
                         else:
                             feedback = mapped_navigation.navigate(goal, origin, validate_pose=validate_pose)
                     else:
@@ -965,10 +1583,11 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                 previous_feedback = {'tool': action, 'verified': False, 'dispatched': False, 'error': str(error),
                                      'observe_after_ns': rejected_at}
                 memory.finish(action_id, previous_feedback, rejected_at, status='not_dispatched')
-                write_json(evidence / 'motion-feedback.json', previous_feedback)
-                if decision['mapped_goal'].get('required_passage'):
-                    result.update(status='blocked', error=str(error), feedback=previous_feedback)
-                    break
+                memory.write(evidence / 'motion-feedback.json', previous_feedback, writer=write_json)
+                if decision['mapped_goal'].get('required_passage') or decision['mapped_goal'].get('exact_station'):
+                    print(json.dumps({'event': 'navigation_progress', 'step': step,
+                                     'navigation_phase': 'waiting_for_clear_path', 'path_wait': str(error)},
+                                     ensure_ascii=False), flush=True)
                 result.update(status='reselecting_map_stop', feedback=previous_feedback)
                 continue
             except ObstacleCheckError as error:
@@ -977,9 +1596,13 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             except (TypeError, ValueError, RuntimeError, OSError, AssertionError) as error:
                 unknown = {'tool': action, 'verified': False, 'outcome': 'unknown', 'error': str(error)}
                 memory.finish(action_id, unknown, node.get_clock().now().nanoseconds, 'interrupted_outcome_unknown')
-                write_json(evidence / 'motion-feedback.json', unknown)
+                memory.write(evidence / 'motion-feedback.json', unknown, writer=write_json)
                 raise
             ended_ns = node.get_clock().now().nanoseconds
+            if brain_motion and feedback.get('stop_confirmed') is True:
+                motion_scope.update(stop_confirmed=True, stopped_ns=feedback['stopped_ns'])
+                memory.write(run / 'brain-motion.json', motion_scope)
+                print(json.dumps({'event': 'brain_motion_scope', **motion_scope}), flush=True)
             feedback['action_id'] = action_id
             feedback['task_step_completion'] = 'not_evaluated'
             feedback['verification_scope'] = ('commanded_waypoint_only' if action == 'navigate_to_stop' else 'tool_feedback_only')
@@ -991,8 +1614,9 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             feedback['observe_after_ns'] = max(feedback.get('stopped_ns', 0), ended_ns)
             mapped_goal_accepted = False
             if decision.get('mapped_goal'):
-                mapped_goal_accepted = map_progress.accept(step, decision['mapped_goal'], feedback)
-                write_json(run/'map-route-progress.json',{'map_id':mapped_data['map']['map_id'],
+                if not robot.cancelled():
+                    mapped_goal_accepted = map_progress.accept(step, decision['mapped_goal'], feedback)
+                memory.write(run/'map-route-progress.json',{'map_id':mapped_data['map']['map_id'],
                     'indexes':map_progress.index,'receipts':map_progress.receipts})
             memory.finish(action_id, feedback, ended_ns)
             memory.working_memory(steps, step)
@@ -1004,8 +1628,8 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             if action == "navigate_to_stop" and "goal_map" in feedback:
                 previous_navigation = {"step": step, "feedback": feedback}
                 navigation_history.record(step, decision, feedback)
-                write_json(run / "navigation-history.json", navigation_history.entries)
-            write_json(evidence / "motion-feedback.json", feedback)
+                memory.write(run / "navigation-history.json", navigation_history.entries)
+            memory.write(evidence / "motion-feedback.json", feedback, writer=write_json)
             print(json.dumps({"event": "motion_feedback", "step": step, **feedback}, ensure_ascii=False), flush=True)
             if feedback.get('upper_execution_failed'):
                 result.update(status='blocked', feedback=feedback, error=feedback['error'])
@@ -1017,6 +1641,27 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                 else:
                     confirm_stop()
                 break
+            if (decision.get('learned_program') and not pending_actions and feedback.get('verified') is True):
+                if step + 1 in program_handoffs and feedback.get('holding') is True:
+                    watch_hold(True)
+                if 'after_action' in steps[step - 1]:
+                    operation_receipt = {'receipt_action_id': action_id, 'operation_ended_ns': ended_ns}
+                    continue
+                condition = steps[step - 1]['success_condition']
+                if (steps[step - 1].get('action_completion') != 'tool_receipt'
+                        and verified_action_conditions.get(str(step)) != condition):
+                    previous_feedback = {**feedback, 'stage_outcome_unverified': True,
+                                         'success_condition': condition}
+                    reobserve_step = step
+                    continue
+                confirm_program_step('verified_learned_action', '运控回执已核验示教动作参数',
+                                     ended_ns, receipt_action_id=action_id)
+                step += 1
+                if step > len(steps):
+                    result.update(status='completed_by_stage_confirmation',
+                                  confirmed_steps=memory.working_memory(steps, step)['completed_steps'])
+                    break
+                continue
             if decision.get('mapped_goal'):
                 if not mapped_goal_accepted:
                     result.update(status='failed', feedback=feedback, error='原厂回执未确认本次地图目标到位，已保留回执')
@@ -1026,7 +1671,7 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                     last_observation_ns = max(last_observation_ns, feedback['observe_after_ns'])
                     arrival = map_progress.assess(step, steps[step - 1],
                                                   feedback.get('arrival_stamp_ns', feedback['stopped_ns']))
-                    write_json(evidence / 'stage-check.json', arrival)
+                    memory.write(evidence / 'stage-check.json', arrival)
                     memory.confirm(step, arrival)
                     print(json.dumps({'event': 'stage_check', 'step': step, **arrival}, ensure_ascii=False), flush=True)
                     result.update(status='stage_completed', step=step, feedback=feedback)
@@ -1035,25 +1680,17 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
                     if step > len(steps):
                         result['status'] = 'completed_by_stage_confirmation'
                         result['confirmed_steps'] = memory.working_memory(steps, step)['completed_steps']
+                        if feedback.get('stop_confirmed') is True:
+                            result.update(stop_confirmed=True, stopped_ns=feedback['stopped_ns'])
                         break
                     definition = steps[step - 1]
                     block = definition.get('action_block')
                     if (block and definition['kind'] == 'operation' and block['trigger'] == 'verified_map_stop'
                             and decision['mapped_goal'] == nominal_goal and feedback.get('stop_confirmed') is True):
-                        capture_ns = arrival['capture_ns']
-                        actions = []
-                        for motion in block['actions']:
-                            tool = motion['action']
-                            if tool not in ARRIVAL_SKILL_TOOLS:
-                                raise ValueError('已学动作块使用了不支持的停稳技能')
-                            validate_parameters(tool, motion['parameters'])
-                            actions.append({'action_candidate': tool, 'parameters': motion['parameters'],
-                                            'reason': motion['reason']})
-                        packet = {'event': 'action_block', 'step': step, 'source': 'learned_task',
-                                  'arrival_action_id': action_id, **block}
-                        write_json(evidence / 'next-action-block.json', packet)
-                        print(json.dumps(packet, ensure_ascii=False), flush=True)
-                        pending_actions.extend(actions)
+                        if program:
+                            block_arrival = (step, action_id)
+                        else:
+                            queue_learned_block(block, action_id, learned_program=False)
         else:
             result["status"] = "decision_budget_exhausted"
     except InterruptedError:
@@ -1071,11 +1708,14 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
     except (TypeError, ValueError, RuntimeError, OSError, AssertionError) as error:
         result.update(status="blocked", error=str(error), step=step)
     finally:
-        memory.working_memory(steps, step)
+        if board_receipts and robot and (robot.motion_frames or upper_used) and result['status'] == 'blocked':
+            if result.get('stop_confirmed') is not True:
+                cleanup('board_program_stop', confirm_stop)
+        cleanup('hold_watch', lambda: carry(False))
         if upper_used or (upper_peer and upper_peer.started):
             try:
                 stopped = upper_io('stop')
-            except (RuntimeError, ValueError, OSError) as error:
+            except Exception as error:
                 stopped = {'status': 'stop_unconfirmed', 'stop_confirmed': False, 'error': str(error)}
             result['upper_stop'] = stopped
             if fault := (stopped.get('upper_hold') or {}).get('fault'):
@@ -1086,29 +1726,46 @@ def execute_task(package, intrinsics, run, model, execute, limit, *, native_wayp
             if release is not None:
                 result['upper_release'] = release
             upper_motion_frames = max(upper_motion_frames, stopped.get('motion_frames', 0))
-            if result['status'] == 'cancelled':
-                brain_stopped = result.get('stop_confirmed') is True or not robot.motion_frames
+            if result['status'] == 'cancelled' or result.get('stop_confirmed') is True:
+                brain_stopped = result.get('stop_confirmed') is True or robot is None or not robot.motion_frames
                 result['brain_stop_confirmed'] = brain_stopped
                 result['stop_confirmed'] = brain_stopped and stopped.get('stop_confirmed') is True
                 if result['stop_confirmed'] and stopped.get('stopped_ns'):
                     result['stopped_ns'] = max(result.get('stopped_ns') or 0, stopped['stopped_ns'])
+            if upper_used and result['status'].startswith('completed') and stopped.get('stop_confirmed') is not True:
+                result.update(status='upper_stop_unconfirmed', stop_confirmed=False,
+                              error=stopped.get('error') or '未收到运控板停稳回执')
         if skills:
-            release = skills.finish_upper_control() if execute else None
+            release = cleanup('upper_release', skills.finish_upper_control) if execute else None
+            if 'upper_release' in result.get('cleanup_errors', {}):
+                release = {'released': False, 'error': result['cleanup_errors']['upper_release']}
             if release is not None and (not release['released'] or 'upper_release' not in result):
                 result['upper_release'] = release
-            skills.close()
-            upper_control = skills.upper_status(audit=True)
-            write_json(run / 'upper-control.json', upper_control)
+            cleanup('factory_tools', skills.close)
+            upper_control = cleanup('upper_control_audit', lambda: skills.upper_status(audit=True)) or {}
             if upper_control.get('fault'):
                 result['upper_control_fault'] = upper_control['fault']
         release = result.get('upper_release')
+        if hold_fault and not user_cancelled():
+            result.update(status='blocked', upper_control_fault=hold_fault,
+                          error='运控报告上肢持位中断，任务未完成')
+        if program and upper_used and not release and result['status'].startswith('completed'):
+            release = {'released': False, 'error': '未收到本趟上肢约束解除回执'}
+            result['upper_release'] = release
         if release and not release['released'] and result['status'].startswith('completed'):
             result.update(status='upper_release_unconfirmed', error=release['error'])
         if robot:
             result["motion_commands_sent"] = robot.motion_frames > 0 or upper_motion_frames > 0
+            if errors := getattr(robot, 'motion_cleanup_errors', None):
+                result.setdefault('cleanup_errors', {}).update(errors)
         if robot and hasattr(robot, 'close_background_feedback'):
-            robot.close_background_feedback()
-        navigation_resources.close()
-        node.destroy_node()
-        rclpy.shutdown()
+            cleanup('feedback', robot.close_background_feedback)
+        cleanup('navigation_resources', navigation_resources.close)
+        cleanup('ros_node', node.destroy_node)
+        cleanup('ros_context', rclpy.shutdown)
+        memory.working_memory(steps, step)
+        if skills:
+            memory.write(run / 'upper-control.json', upper_control)
+        if memory.errors:
+            result['evidence_errors'] = memory.errors
     return result

@@ -111,9 +111,10 @@ def serve(folder, executor, *, watch_terminal=False):
 
 
 def saved_terminal(folder, command):
-    try:
-        result = json.loads((folder / "terminal.json").read_bytes())
-    except FileNotFoundError:
+    from t1_workbench_status import read, stop_receipt_pending
+
+    result = read(folder / 'terminal.json')
+    if not isinstance(result.get('status'), str) or stop_receipt_pending(result):
         return None
     if (command["action"] == "start"
             and json.loads((folder / "request.json").read_bytes()) != command["launch"]):
@@ -125,6 +126,16 @@ def relay_request(folder, run_id, command, entry):
     result = saved_terminal(folder, command)
     if result is not None:
         return result
+    if command['action'] == 'start':
+        prepare_launch(folder, command['launch'])
+    elif command['action'] == 'stop':
+        try:
+            with task_lock(folder):
+                intent = folder / 'stop-intent.json'
+                if not intent.is_file():
+                    write_packet(intent, {'board_acknowledged': False})
+        except OSError:
+            pass  # Still attempt the live stop if Windows could not save the intent.
     endpoint = ensure_worker(folder, [sys.executable, str(entry), "_relay", run_id])
     timeout = max(90., float(command.get("wait", 0)) + 60.)
     try:
@@ -134,3 +145,13 @@ def relay_request(folder, run_id, command, entry):
         if result is not None:
             return result
         raise RuntimeError("本机转发连接中断。用同一运行编号继续查询；原动作未自动重发") from error
+
+
+def prepare_launch(folder, launch):
+    path = folder / 'request.json'
+    with task_lock(folder):
+        if path.is_file():
+            if json.loads(path.read_bytes()) != launch:
+                raise ValueError('该运行编号已绑定到另一项任务')
+        else:
+            write_packet(path, launch)

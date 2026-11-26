@@ -16,14 +16,17 @@ from zipfile import ZipFile
 
 from paramiko import SSHException
 
-from chat_t1 import use_existing_release
-from t1_agent_remote import ROOT, TeachingConnection, new_session_id, read_run_events, remote_path
-from t1_workbench_status import operator_handoff_reply, read, record_progress, sync_relearned_selection
+from t1_agent_remote import (ROOT, TeachingConnection, deployment_sources, new_session_id,
+                             read_run_events, release_fingerprint, remote_path)
+from t1_workbench_status import (operator_handoff_reply, read, record_progress, stop_receipt_pending,
+                                 sync_relearned_selection)
 from lumina.t1_dialogue_model import MAX_IMAGE, MAX_REPLY, MEMBER, REQUEST_ID, json_bytes, response_payload, write_packet
 from lumina.t1_teaching_capture import SESSION_ID, cancellation_file
 
 
 MAX_REQUEST = 4 * MAX_REPLY
+CONTINUING = ('running', 'starting', 'not_found', 'launch_retryable', 'stop_pending')
+RELAY_ERRORS = (OSError, EOFError, RuntimeError, SSHException, ValueError, KeyError, TypeError)
 
 
 class LocalRun:
@@ -34,18 +37,23 @@ class LocalRun:
         with (self.path / name).open("rb") as stream:
             return read_limited(stream, limit)
 
-    def store(self, name, packet):
+    def store(self, name, packet, *, before_publish=None):
         target = self.path / name
         temporary = target.with_name(f".{target.name}.{uuid4().hex}.partial")
         try:
             temporary.write_bytes(json_bytes(packet))
+            if before_publish:
+                before_publish()
             os.link(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
 
     def status(self):
         try:
-            return json.loads(self.get("result.json", MAX_REQUEST))
+            result = json.loads(self.get('result.json', MAX_REQUEST))
+            if not isinstance(result, dict) or not isinstance(result.get('status'), str):
+                raise ValueError('本机任务终态格式无效')
+            return result
         except FileNotFoundError:
             return {"status": "running"}
 
@@ -59,6 +67,7 @@ class BoardRun:
         self.brain = brain
         self.run_id = run_id
         self.path = remote_path(brain.base, "runs", run_id)
+        self.event_offset = None
 
     def get(self, name, limit):
         path = remote_path(self.path, name)
@@ -68,15 +77,17 @@ class BoardRun:
         with self.brain.sftp.open(path, "rb") as stream:
             return read_limited(stream, limit)
 
-    def store(self, name, packet):
+    def store(self, name, packet, *, before_publish=None):
         path = remote_path(self.path, name)
         temporary = f"{path}.{uuid4().hex}.partial"
         sftp = self.brain.sftp
         try:
             with sftp.open(temporary, "wxb") as stream:
                 stream.write(json_bytes(packet))
+            if before_publish:
+                before_publish()
             sftp.rename(temporary, path)
-        except (OSError, EOFError, SSHException):
+        except (OSError, EOFError, SSHException, ValueError):
             try:
                 sftp.remove(temporary)
             except (OSError, EOFError, SSHException):
@@ -84,22 +95,40 @@ class BoardRun:
             raise
 
     def status(self):
-        return self.brain.run(["run-status", self.run_id], timeout=10)
+        result = self.brain.run(["run-status", self.run_id], timeout=10)
+        if stop_receipt_pending(result):
+            return {**result, 'status': 'stop_pending'}
+        return result
 
     def cancel(self):
         return self.brain.run(["cancel", self.run_id], timeout=10)
 
-    def events(self, folder):
+    def events(self, folder, *, drain=False):
         cursor = folder / "event-cursor.json"
-        offset = json.loads(cursor.read_bytes())["offset"] if cursor.is_file() else 0
+        offset = self.event_offset
+        if offset is None:
+            offset = read(cursor).get('offset', 0)
+            if type(offset) is not int or offset < 0:
+                offset = 0
         events = []
-        received = read_run_events(self.brain.sftp, self.path, offset, events.append)
+        received = offset
+        while True:
+            next_offset = read_run_events(self.brain.sftp, self.path, received, events.append)
+            if not drain or next_offset == received:
+                received = next_offset
+                break
+            received = next_offset
         if received != offset:
-            write_packet(cursor, {"offset": received})
+            self.event_offset = received
         return [event for event in events if event["event"] in
-                ("motion_feedback", "step_completed", "task_selected", "dialogue_decision_requested", "map_localized",
+                ("motion_feedback", "step_completed", "task_selected", "dialogue_decision_requested", "map_localized", "route_plan",
                  "decision", "action_block", "stage_check", "navigation_segment", "navigation_recovery", "navigation_progress",
                  "voice_armed", "voice_recalled", "camera_health")]
+
+    def commit_events(self, folder):
+        if self.event_offset is not None:
+            write_packet(folder / 'event-cursor.json', {'offset': self.event_offset})
+            self.event_offset = None
 
 
 def read_limited(stream, limit):
@@ -109,14 +138,15 @@ def read_limited(stream, limit):
     return data
 
 
-def pending(source):
+def pending(source, *, detail=False):
     try:
-        request_id = json.loads(source.get("dialogue/pending.json", MAX_REPLY))["request_id"]
+        state = json.loads(source.get('dialogue/pending.json', MAX_REPLY))
+        request_id = state['request_id']
     except FileNotFoundError:
         return None
-    if not REQUEST_ID.fullmatch(request_id):
+    if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError("无效的对话请求编号")
-    return request_id
+    return state if detail else request_id
 
 
 def request_packet(source, destination, request_id):
@@ -166,7 +196,7 @@ def request_packet(source, destination, request_id):
     return request
 
 
-def offer_reply(source, request_id, reply, *, stale_ok=False):
+def offer_reply(source, request_id, reply, *, stale_ok=False, before_publish=None):
     packet = response_payload(request_id, reply)
     path = f"dialogue/{request_id}/reply.json"
 
@@ -186,7 +216,10 @@ def offer_reply(source, request_id, reply, *, stale_ok=False):
             return
         raise ValueError("对话请求已过期，先读取最新观测")
     try:
-        source.store(path, packet)
+        if before_publish:
+            source.store(path, packet, before_publish=before_publish)
+        else:
+            source.store(path, packet)
     except OSError:
         if not check_existing():
             raise
@@ -194,16 +227,25 @@ def offer_reply(source, request_id, reply, *, stale_ok=False):
 
 
 @contextmanager
-def live_connection(release=None):
-    with TeachingConnection(publish=False) as connection:
+def live_connection(release=None, base=None):
+    with TeachingConnection(publish=False, lazy_files=True, known_base=base) as connection:
         if release is None:
-            use_existing_release(connection.brain)
-        else:
-            if not re.fullmatch(r'[0-9a-f]{16}', release):
-                raise ValueError('无效的板端发布编号')
-            connection.brain.release = remote_path(connection.brain.base, 'releases', release)
+            manifest = {name: hashlib.sha256(body).hexdigest() for name, body in deployment_sources().items()}
+            release = release_fingerprint(manifest)
+        if not re.fullmatch(r'[0-9a-f]{16}', release):
+            raise ValueError('无效的板端发布编号')
+        connection.brain.release = remote_path(connection.brain.base, 'releases', release)
         connection.brain.client.get_transport().set_keepalive(15)
         yield connection
+
+
+def terminal_with_events(source, folder, result, events=()):
+    if isinstance(source, BoardRun):
+        try:
+            events = [*events, *source.events(folder, drain=True)]
+        except RELAY_ERRORS as error:
+            result = {**result, "event_read_error": str(error)}
+    return {**result, "events": list(events)}
 
 
 def next_step(source, folder, wait, after_id, *, upper_io=None, on_progress=None):
@@ -216,12 +258,19 @@ def next_step(source, folder, wait, after_id, *, upper_io=None, on_progress=None
         if now >= next_status:
             result = source.status()
             next_status = time.monotonic() + 1.
+        if result['status'] in ('not_found', 'launch_retryable', 'stop_pending'):
+            return {**result, 'events': events}
+        terminal = result['status'] not in CONTINUING
+        if terminal:
+            return terminal_with_events(source, folder, result, events)
         if isinstance(source, BoardRun):
             events.extend(source.events(folder))
-        if result["status"] not in ("running", "starting"):
-            return {**result, "events": events}
-        request_id = pending(source)
-        if request_id and request_id != after_id:
+        current = pending(source, detail=True) or {}
+        request_id = current.get('request_id')
+        # Keep the displayed request while polling for a different one or a corrected reply.
+        reply_error = current.get('reply_error')
+        if request_id and (request_id != after_id or (reply_error and reply_error != read(
+                folder / 'dialogue-progress.json').get('reply_error'))):
             try:
                 source.get(f"dialogue/{request_id}/reply.json", MAX_REPLY)
             except FileNotFoundError:
@@ -229,22 +278,26 @@ def next_step(source, folder, wait, after_id, *, upper_io=None, on_progress=None
                 if time.monotonic() >= next_status:
                     result = source.status()
                     next_status = time.monotonic() + 1.
-                    if result["status"] not in ("running", "starting"):
-                        return {**result, "events": events}
+                    if result['status'] not in CONTINUING:
+                        return terminal_with_events(source, folder, result, events)
+                    if result['status'] != 'running':
+                        return {**result, 'events': events}
                 if request is None or request['request_id'] != request_id:
                     request = request_packet(source, folder, request_id)
                 if request.get('stage') != 'upper-io':
-                    return {"status": "decision_required", "request": request, "events": events}
+                    status = ('operator_confirmation_required' if request.get('stage') == 'operator-confirmation'
+                              else 'decision_required')
+                    return {'status': status, 'request': request, 'events': events, 'reply_error': reply_error}
                 reply = (upper_io(request_id, request['task']) if upper_io else
                          {'upper_execution_failed': True, 'error': '未连接运控板动作会话'})
                 if reply is not None:
                     offer_reply(source, request_id, reply, stale_ok=True)
         if time.monotonic() >= deadline:
-            return {**result, "events": events}
+            return {**result, 'events': events, 'pending_request_id': request_id}
         if events:
             if on_progress is None:
                 return {**result, "events": events}
-            on_progress({**result, "events": events})
+            on_progress({**result, 'events': events, 'pending_request_id': request_id})
             events = []
         time.sleep(.25)
 
@@ -371,15 +424,21 @@ class LiveRunBridge:
         self.link_lock = threading.Lock()
         self.data_lock = threading.Lock()
         self.view_lock = threading.Lock()
+        self.stop_lock = threading.Lock()
         self.links = ExitStack()
         self.upper_links = None
         self.source = None
         self.connections = 0
         self.finished = False
+        self.known_terminal = None
         self.stop_watch = None
+        self.program_watch = None
+        self.program_changed = threading.Event()
         self.teaching_connection = None
         self.upper = None
         self.upper_cancelled = threading.Event()
+        self.stop_intent = folder / "stop-intent.json"
+        self.stop_acknowledged = read(self.stop_intent).get('board_acknowledged') is True
         self.arrival_upper_prepared = False
         self.board_upper_peer = read(self.folder / 'board-release.json').get('upper_transport') == 'board'
 
@@ -394,10 +453,15 @@ class LiveRunBridge:
             if self.connector:
                 brain = self.links.enter_context(self.connector())
             else:
-                self.teaching_connection = self.links.enter_context(live_connection(read(release_file).get('release')))
+                release = read(release_file)
+                self.teaching_connection = self.links.enter_context(live_connection(
+                    release.get('release'), release.get('base')))
                 brain = self.teaching_connection.brain
-                if not release_file.is_file():
-                    write_packet(release_file, {'release': Path(brain.release).name})
+                if not release.get('base'):
+                    try:
+                        write_packet(release_file, {**release, 'release': Path(brain.release).name, 'base': brain.base})
+                    except OSError:
+                        pass  # The live board command channel has already been established.
             self.source = BoardRun(brain, self.run_id)
             self.connections += 1
             return self.source
@@ -456,17 +520,14 @@ class LiveRunBridge:
 
     def _upper_run_active(self):
         source = self.source
-        return source is None or source.status()['status'] in ('running', 'starting', 'not_found')
+        return source is None or source.status()['status'] in CONTINUING
 
     def _start(self, source, launch):
-        path = self.folder / "request.json"
-        if path.is_file():
-            if json.loads(path.read_bytes()) != launch:
-                raise ValueError("该运行编号已绑定到另一项任务")
-            result = source.status()
-            if result["status"] == "not_found":
-                result["detail"] = "板端未确认接收。请核对现场后为新启动分配新编号"
-            return result
+        from t1_dialogue_relay import prepare_launch
+
+        prepare_launch(self.folder, launch)
+        if self.upper_cancelled.is_set() or self.stop_intent.is_file():
+            return source.status()
         brain = source.brain
         operation = launch.get("operation", "run")
         if operation == "learn-session":
@@ -507,17 +568,23 @@ class LiveRunBridge:
                 command += ["--listen"]
             if launch.get("max_decisions") is not None:
                 command += ["--max-decisions", str(launch["max_decisions"])]
-        write_packet(path, launch)
+            if launch.get('route_binding') is not None:
+                command += ['--route-binding', json.dumps(launch['route_binding'], ensure_ascii=False)]
         return brain.run(command, timeout=20, checked=False)
 
     def _perform(self, source, action, command):
+        def require_active():
+            if self.upper_cancelled.is_set():
+                raise ValueError('本次已请求取消，未提交新答复')
+
         if action == "start":
             return self._start(source, command["launch"])
         if action == "next":
             if self.board_upper_peer:
-                return next_step(source, self.folder, command["wait"], command["after_id"],
-                                 on_progress=self._record_running_progress)
-            if not self.arrival_upper_prepared and self.teaching_connection and not self.upper_cancelled.is_set():
+                upper_io = None
+            else:
+                upper_io = self._service_upper
+            if upper_io and not self.arrival_upper_prepared and self.teaching_connection and not self.upper_cancelled.is_set():
                 self.arrival_upper_prepared = True
                 launch = read(self.folder / 'request.json')
                 session = launch.get('task_session')
@@ -528,22 +595,32 @@ class LiveRunBridge:
                             steps = json.loads(archive.read('task.json'))['task']['steps']
                         if any(step.get('action_block') for step in steps):
                             self._service_upper(None, {'operation': 'observe'})
-            return next_step(source, self.folder, command["wait"], command["after_id"],
-                             upper_io=self._service_upper, on_progress=self._record_running_progress)
+            result = next_step(source, self.folder, command['wait'], command['after_id'], upper_io=upper_io,
+                               on_progress=lambda progress: self._record_running_progress(source, progress))
+            if result['status'] in ('not_found', 'launch_retryable') and not self.upper_cancelled.is_set():
+                launch = read(self.folder / 'request.json')
+                if launch.get('run_id') == self.run_id:
+                    return self._start(source, launch)
+            return result
         if action == "reply":
             confirmation = read(self.folder / 'operator-handoff.json')
             if confirmation.get('request_id') == command['request_id']:
                 return {'status': 'already_submitted', 'request_id': command['request_id']}
             response = command['response']
+            if isinstance(response, dict) and 'operator_confirmation' in response:
+                raise ValueError('现场确认使用工作台按钮提交')
+            request = (read(self.folder / command['request_id'] / 'request.json')
+                       if REQUEST_ID.fullmatch(command['request_id']) else {})
+            if request.get('stage') == 'operator-confirmation':
+                raise ValueError('当前步骤正在等待现场确认')
             actions = response.get('actions', []) if isinstance(response, dict) else []
             if (not self.board_upper_peer and REQUEST_ID.fullmatch(command['request_id'])
                     and isinstance(actions, list) and actions and isinstance(actions[-1], dict)
                     and actions[-1].get('action') == 'follow_saved_route'):
-                request = read(self.folder / command['request_id'] / 'request.json')
                 task = json.loads(request['task']) if request.get('stage') == 'decision' else {}
                 if (task.get('stage_context') or {}).get('operator_handoff_confirmation'):
                     self.require_handoff_hold(command['request_id'])
-            return offer_reply(source, command["request_id"], command["response"])
+            return offer_reply(source, command["request_id"], command["response"], before_publish=require_active)
         if action == 'confirm_handoff':
             launch = read(self.folder / 'request.json')
             request_id = command['request_id']
@@ -551,17 +628,47 @@ class LiveRunBridge:
                     or read(self.folder / 'dialogue-progress.json').get('handoff_confirmation_request_id') != request_id):
                 raise ValueError('当前没有可确认挂稳的运行观测')
             request = read(self.folder / request_id / 'request.json')
-            reply = (operator_handoff_reply(json.loads(request['task'])) if request.get('stage') == 'decision' else None)
+            stage = request.get('stage')
+            if stage == 'operator-confirmation':
+                kind = json.loads(request['task']).get('confirmation')
+                if kind not in ('pickup', 'delivery', 'verification'):
+                    raise ValueError('本次未请求可确认的交接')
+                reply = {'operator_confirmation': kind}
+            else:
+                reply = operator_handoff_reply(json.loads(request['task'])) if stage == 'decision' else None
             if reply is None:
                 raise ValueError('需等本趟停稳、持位并进入接袋步骤')
-            if not self.board_upper_peer:
+            if not self.board_upper_peer and stage == 'decision':
                 self.require_handoff_hold(request_id)
-            result = offer_reply(source, request_id, reply)
-            write_packet(self.folder / 'operator-handoff.json', {'request_id': request_id,
-                         'confirmed_ns': time.time_ns(), 'response': reply})
+            result = offer_reply(source, request_id, reply, before_publish=require_active)
+            result['operator_response'] = reply
+            try:
+                write_packet(self.folder / 'operator-handoff.json', {'request_id': request_id,
+                             'confirmed_ns': time.time_ns(), 'response': reply})
+            except OSError as error:
+                result['receipt_write_error'] = str(error)
             return result
+        if action == 'exception_unavailable':
+            request_id = command['request_id']
+            if pending(source) != request_id:
+                return {'status': 'request_changed'}
+            request = read(self.folder / request_id / 'request.json')
+            if request.get('stage') != 'perception-exception':
+                raise ValueError('当前请求不属于感知异常')
+            try:
+                source.get(f'dialogue/{request_id}/reply.json', MAX_REPLY)
+            except FileNotFoundError:
+                try:
+                    source.store(f'dialogue/{request_id}/codex-unavailable.json', {
+                        'request_id': request_id, 'error': command['error']}, before_publish=require_active)
+                except OSError:
+                    source.get(f'dialogue/{request_id}/codex-unavailable.json', MAX_REPLY)
+                return {'status': 'exception_provider_unavailable', 'request_id': request_id}
+            return {'status': 'already_submitted', 'request_id': request_id}
         if action == "status":
             result = source.status()
+            if isinstance(source, BoardRun) and result['status'] not in CONTINUING:
+                return terminal_with_events(source, self.folder, result)
             if self.upper and result['status'] == 'running' and (request_id := pending(source)):
                 request = json.loads(source.get(f'dialogue/{request_id}/request.json', MAX_REQUEST))
                 if request.get('stage') == 'upper-io' and request['task']['operation'] == 'stop':
@@ -576,43 +683,121 @@ class LiveRunBridge:
         if hold.get('holding') is not True or hold.get('fault') or self.upper_cancelled.is_set():
             raise ValueError('运控未确认持续持位，未接续返程')
 
-    def _record_running_progress(self, result):
+    def _record_running_progress(self, source, result):
         with self.view_lock:
-            if not self.upper_cancelled.is_set():
-                record_progress(self.folder, {**result, 'ssh_sessions_opened': self.connections}, {'action': 'next'})
+            record_progress(self.folder, self.cancellation_progress(result), {'action': 'next'})
+            if isinstance(source, BoardRun):
+                source.commit_events(self.folder)
+
+    def cancellation_progress(self, result):
+        if not self.upper_cancelled.is_set() or result['status'] == 'stop_pending':
+            return {**result, 'ssh_sessions_opened': self.connections}
+        progress = read(self.folder / 'dialogue-progress.json')
+        status = 'stop_feedback_lost' if progress.get('status') == 'stop_feedback_lost' else 'cancel_requested'
+        return {'status': status, 'events': result.get('events', []), 'ssh_sessions_opened': self.connections}
 
     def run(self, command):
         action = command["action"]
-        if action not in ("start", "next", "reply", "stop", "status", "confirm_handoff"):
+        if action not in ('start', 'next', 'reply', 'stop', 'status', 'confirm_handoff', 'exception_unavailable'):
             raise ValueError("本机转发不支持此指令")
         if action == "stop":
             self.upper_cancelled.set()
-            result = self._request(action, command)
-            with self.view_lock:
-                if result['status'] == 'cancel_requested' and not (self.stop_watch and self.stop_watch.is_alive()):
-                    self.stop_watch = threading.Thread(target=self._follow_stop, daemon=True)
-                    self.stop_watch.start()
+            self.program_changed.set()
+            result = self._submit_stop()
+            if result['status'] in ('cancel_requested', 'stop_feedback_lost'):
+                self.watch_stop()
             return result
-        with self.data_lock:
-            return self._request(action, command)
+        launch = command.get('launch') if action == 'start' else None
+        if (action == 'status' and self.board_upper_peer and self.upper_cancelled.is_set()
+                and self.data_lock.locked()):
+            return self._board().status()  # Stop/status remain usable during asset downloads.
+        try:
+            with self.data_lock:
+                if launch:
+                    from t1_dialogue_relay import prepare_launch
+                    prepare_launch(self.folder, launch)
+                result = self._request(action, command)
+        except (OSError, EOFError, RuntimeError, SSHException) as error:
+            if not (launch and (launch.get('program_watch') or launch.get('operation') in ('learn-session', 'relearn'))
+                    and read(self.folder / 'request.json') == launch):
+                raise
+            result = {'status': 'start_unconfirmed', 'error': str(error)}
+        if launch and launch.get('program_watch') and result['status'] in (
+                'launched', 'attached', *CONTINUING, 'start_unconfirmed'):
+            self.watch_program()
+        if action in ('confirm_handoff', 'reply') and result['status'] in ('submitted', 'already_submitted'):
+            self.program_changed.set()
+        return result
+
+    def watch_program(self):
+        if not (self.program_watch and self.program_watch.is_alive()):
+            self.program_watch = threading.Thread(target=self._follow_program, daemon=True)
+            self.program_watch.start()
+
+    def _submit_stop(self):
+        from t1_dialogue_relay import saved_terminal
+
+        with self.stop_lock:
+            if (terminal := saved_terminal(self.folder, {'action': 'stop'})) is not None:
+                self.finished = True
+                return terminal
+            if not self.stop_intent.is_file():
+                try:
+                    write_packet(self.stop_intent, {'board_acknowledged': False})
+                except OSError:
+                    pass  # A Windows receipt failure must not prevent the board cancel command.
+            if self.stop_acknowledged and read(self.folder / 'dialogue-progress.json').get('status') != 'stop_pending':
+                return {'status': 'cancel_requested'}
+            try:
+                result = self._request('stop', {'action': 'stop'})
+            except RELAY_ERRORS as error:
+                result = {'status': 'stop_feedback_lost', 'error': str(error)}
+                with self.view_lock:
+                    try:
+                        record_progress(self.folder, result, {'action': 'stop'})
+                    except OSError:
+                        pass
+            if result['status'] == 'cancel_requested':
+                self.stop_acknowledged = True
+                try:
+                    write_packet(self.stop_intent, {'board_acknowledged': True})
+                except OSError as error:
+                    result['receipt_write_error'] = str(error)
+            return result
+
+    def watch_stop(self):
+        self.upper_cancelled.set()
+        with self.view_lock:
+            if not self.finished and not (self.stop_watch and self.stop_watch.is_alive()):
+                self.stop_watch = threading.Thread(target=self._follow_stop, daemon=True)
+                self.stop_watch.start()
+
+    def _follow_program(self):
+        after_id = None
+        while not self.finished and not self.upper_cancelled.is_set():
+            try:
+                self.program_changed.clear()
+                result = self.run({'action': 'next', 'wait': 0. if after_id else 1., 'after_id': after_id})
+                if result.get('request'):
+                    after_id = result['request']['request_id']
+                elif result['status'] == 'running' and result.get('pending_request_id') != after_id:
+                    after_id = None
+                if (after_id or result.get('terminal_write_error')
+                        or result['status'] in ('not_found', 'launch_retryable', 'stop_pending', 'starting', 'attached')):
+                    self.program_changed.wait(1.)
+            except RELAY_ERRORS:
+                self.program_changed.wait(2.)
 
     def _follow_stop(self):
-        from lumina.t1_dialogue_model import UPPER_STOP_WAIT_S
-
-        deadline = time.monotonic() + UPPER_STOP_WAIT_S + 10.
-        while not self.finished and (self.board_upper_peer or time.monotonic() < deadline):
+        while not self.finished:
             try:
                 self.run({'action': 'status'})
-            except (OSError, EOFError, RuntimeError, SSHException):
+            except RELAY_ERRORS:
                 pass
             if not self.finished:
+                if not self.stop_acknowledged:
+                    self._submit_stop()
                 time.sleep(.5)
-        if not self.finished:
-            with self.view_lock:
-                progress = read(self.folder / 'dialogue-progress.json')
-                if progress.get('status') == 'cancel_requested' and not (self.folder / 'terminal.json').is_file():
-                    write_packet(self.folder / 'dialogue-progress.json', {**progress,
-                                 'status': 'stop_feedback_lost', 'updated_ns': time.time_ns()})
 
     def _request(self, action, command):
         from t1_dialogue_relay import saved_terminal
@@ -621,27 +806,50 @@ class LiveRunBridge:
         if terminal_result is not None:
             self.finished = True
             return terminal_result
+        if self.known_terminal is not None:
+            return self._publish_terminal(self.known_terminal)
         source = self._board()
+        carries_events = action in ('next', 'status') and isinstance(source, BoardRun)
+        if carries_events:
+            source.event_offset = None
         try:
             result = self._perform(source, action, command)
         except (EOFError, TimeoutError, SSHException):
             with self.link_lock:
                 if self.source is source:
-                    self._disconnect_board()
+                    transport = source.brain.client.get_transport()
+                    if not transport or not transport.is_active():
+                        self._disconnect_board()
+                    elif action != 'stop':
+                        reset_files = getattr(source.brain, 'reset_file_channel', None)
+                        if reset_files:
+                            reset_files()
+                        else:
+                            self._disconnect_board()
             raise RuntimeError("板端连接中断。可用同一运行编号续接；原动作未自动重发") from None
         result["ssh_sessions_opened"] = self.connections
-        with self.view_lock:
-            running = result['status'] in ('running', 'starting', 'not_found')
-            if action == 'confirm_handoff' and result['status'] == 'submitted':
-                receipt = read(self.folder / 'operator-handoff.json')
-                record_progress(self.folder, result, {'action': 'reply', 'response': receipt['response']})
-            elif action == 'reply' and result['status'] == 'already_submitted' and (
-                    read(self.folder / 'operator-handoff.json').get('request_id') == command['request_id']):
-                pass  # Preserve the actual response supplied by the operator.
-            elif not running or (action != 'status' and not self.upper_cancelled.is_set()):
-                record_progress(self.folder, result, command)
-        if action in ("next", "status") and result["status"] not in (
-                "running", "starting", "decision_required", "not_found"):
+        try:
+            with self.view_lock:
+                running = result['status'] in CONTINUING
+                if self.upper_cancelled.is_set() and action == 'next' and (running or result.get('request')):
+                    record_progress(self.folder, self.cancellation_progress(result), command)
+                elif self.upper_cancelled.is_set() and action in ('reply', 'confirm_handoff'):
+                    pass
+                elif action == 'confirm_handoff' and result['status'] == 'submitted':
+                    record_progress(self.folder, result, {'action': 'reply', 'response': result['operator_response']})
+                elif action == 'exception_unavailable':
+                    pass
+                elif action == 'reply' and result['status'] == 'already_submitted' and (
+                        read(self.folder / 'operator-handoff.json').get('request_id') == command['request_id']):
+                    pass  # Preserve the actual response supplied by the operator.
+                elif not running or (action != 'status' and not self.upper_cancelled.is_set()) or result['status'] == 'stop_pending':
+                    record_progress(self.folder, result, command)
+                if carries_events:
+                    source.commit_events(self.folder)
+        except OSError as error:
+            result['progress_write_error'] = str(error)
+        if action in ('next', 'status') and result['status'] not in (
+                *CONTINUING, 'launched', 'attached', 'start_unconfirmed', 'decision_required', 'operator_confirmation_required'):
             if self.upper:
                 upper, self.upper = self.upper, None
                 result['upper_stop'] = upper.stop()
@@ -667,8 +875,16 @@ class LiveRunBridge:
                 result["windows_run"] = str(package_folder)
             else:
                 result["windows_run"] = str(self.folder)
-            write_packet(self.folder / "terminal.json", result)
-            self.finished = True
+            self.known_terminal = result
+            return self._publish_terminal(result)
+        return result
+
+    def _publish_terminal(self, result):
+        try:
+            write_packet(self.folder / 'terminal.json', result)
+        except OSError as error:
+            return {**result, 'terminal_write_error': str(error)}
+        self.finished = True
         return result
 
 
@@ -680,7 +896,12 @@ def main(argv):
         if not SESSION_ID.fullmatch(run_id):
             raise ValueError("无效的运行编号")
         folder = ROOT / "runs" / f"dialogue_{run_id}"
-        serve(folder, LiveRunBridge(folder, run_id), watch_terminal=True)
+        bridge = LiveRunBridge(folder, run_id)
+        if bridge.stop_intent.is_file():
+            bridge.watch_stop()
+        elif read(folder / 'request.json').get('program_watch'):
+            bridge.watch_program()
+        serve(folder, bridge, watch_terminal=True)
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)

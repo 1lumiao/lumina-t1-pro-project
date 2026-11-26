@@ -2,7 +2,7 @@
 from copy import deepcopy
 import math
 
-from .teaching_session import write_json
+from .t1_dialogue_model import write_packet as write_json
 
 
 class ExecutionEvidence:
@@ -10,9 +10,16 @@ class ExecutionEvidence:
         self.run = run
         self.plans, self.executions, self.confirmations = [], [], []
         self.observations = []
+        self.errors = {}
+
+    def write(self, path, data, *, writer=None):
+        try:
+            (writer or write_json)(path, data)
+        except (OSError, TypeError, ValueError, RecursionError) as error:
+            self.errors[str(path.relative_to(self.run))] = str(error)
 
     def save(self):
-        write_json(self.run / 'execution-evidence.json', self.context())
+        self.write(self.run / 'execution-evidence.json', self.context())
 
     def context(self, step=None):
         select = lambda rows: deepcopy([r for r in rows if step is None or r['step'] == step])
@@ -42,7 +49,7 @@ class ExecutionEvidence:
         memory['executed'] = memory['executed'][-12:]
         memory['scene_confirmed'] = memory['scene_confirmed'][-6:]
         memory['history_scope'] = 'recent_context; complete journal in execution-evidence.json'
-        write_json(self.run / 'working-memory.json', memory)
+        self.write(self.run / 'working-memory.json', memory)
         return memory
 
     def plan(self, step, decision, capture_ns):

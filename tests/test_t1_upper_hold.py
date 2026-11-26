@@ -87,7 +87,8 @@ def test_fault_discards_target_and_requires_new_session(cause):
         hold.set_target({'arm': .4}, {'arm': 0.})
         until(lambda: bool(frames))
         trigger.set()
-        until(lambda: hold.error is not None)
+        until(lambda: not hold.snapshot()['holding'])
+        assert (hold.error is None) == (cause == 'cancel')
         boundary = len(frames)
         trigger.clear()
         time.sleep(.025)
@@ -131,9 +132,9 @@ def test_cancel_during_feedback_stops_before_next_publish():
         assert entered.wait(timeout=1)
         cancelled.set()
         release.set()
-        until(lambda: hold.error is not None)
+        until(lambda: not hold.snapshot()['holding'])
         assert not frames
-        assert '取消或外部接管' in hold.error
+        assert hold.error is None and hold.audit()['events'][-1]['event'] == 'cancelled'
     finally:
         release.set()
         hold.close()

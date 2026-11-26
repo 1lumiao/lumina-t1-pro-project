@@ -81,6 +81,32 @@ def test_drive_uses_factory_registration_then_velocity_without_owner_query(monke
     assert events[-11:] == [("velocity", 0., 0.)] * 10 + [("input_source", False)]
 
 
+def test_pending_obstacle_cleanup_cannot_skip_zero_or_source_release(monkeypatch):
+    clock = SimpleNamespace(t=10.)
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: clock.t))
+    events = []
+    state = SimpleNamespace(action_info=SimpleNamespace(action_desc=WBC),
+                            form_state=SimpleNamespace(current_form=2), is_moving=False)
+
+    def fail_cleanup(_):
+        raise OSError("DDS 请求已清理")
+
+    client = SimpleNamespace(call_async=lambda _: SimpleNamespace(done=lambda: False),
+                             remove_pending_request=fail_cleanup)
+    robot = SimpleNamespace(
+        execute=True, state=lambda: state, cancelled=lambda: False,
+        publisher=SimpleNamespace(get_subscription_count=lambda: 1),
+        input_source=lambda enable: events.append(("input_source", enable)),
+        spin=lambda seconds: setattr(clock, "t", clock.t + seconds),
+        publish=lambda forward, angular, **kwargs: events.append(("velocity", forward, angular)),
+        check_obstacles=lambda *args, **kwargs: None, client=lambda _: (None, client),
+        obstacle_request=lambda *args: object(),
+    )
+    Robot.drive_segment(robot, .29, forward=.23, clearance_directions=(1,))
+    assert events[-11:] == [("velocity", 0., 0.)] * 10 + [("input_source", False)]
+    assert robot.motion_cleanup_errors == {"obstacle_request": "DDS 请求已清理"}
+
+
 def test_sdk_velocity_message_accepts_model_integer_components():
     fields = ("forward_velocity", "angular_velocity", "lateral_velocity", "level")
 

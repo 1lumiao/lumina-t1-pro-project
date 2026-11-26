@@ -204,12 +204,109 @@ def test_factory_rejection_distinguishes_no_path_from_insufficient_clearance(err
 
     assert len(picks) == 1
     assert all(planned[0][key] == picks[0][key] for key in ('x_m', 'y_m', 'yaw_rad'))
-    if error is navigation.FactoryPathClearanceUnavailable:
-        assert len(planned) == 1
-        assert result == {**planned[0], 'footprint_replan': True}
-    else:
-        assert len(planned) == 2
-        assert result == planned[1]
+    assert len(planned) == 2
+    assert result == planned[1]
+
+
+def test_ordinary_passage_tries_reachable_candidate_when_widest_stop_has_no_path():
+    geometry = Geometry(40, 40, .10, -2., -2., 0.)
+    empty = (geometry, np.zeros((40, 40), np.int8))
+    nav = navigation.MapNavigation.__new__(navigation.MapNavigation)
+    nav.read_stop_costmaps = lambda: ([empty] * 3, {'global': 42, 'local': 42})
+    anchor = {'id': 'P2', 'role': 'passage', 'x_m': .15, 'y_m': .15, 'yaw_rad': .3}
+    tried = []
+
+    def plan(goal, *, exact_stop):
+        assert not exact_stop
+        tried.append(goal)
+        if len(tried) == 1:
+            raise navigation.FactoryPathUnavailable('原厂从本段起点到首选站位无路径')
+
+    nav.verify_factory_path = plan
+    report = {}
+    goal = nav.select_learned_stop(anchor, report, preflight_nominal=False)
+    assert len(tried) == 2 and goal == tried[1]
+    assert goal['id'] != anchor['id'] and goal['anchor_id'] == anchor['id']
+    assert report['passage_clearance_m'] >= .25
+
+
+def test_bound_flexible_destination_checks_local_alternatives_after_no_nominal_path():
+    geometry = Geometry(40, 40, .10, -2., -2., 0.)
+    empty = (geometry, np.zeros((40, 40), np.int8))
+    snapshots = {'global': (empty, 42), 'local': (empty, 42)}
+    nav = navigation.MapNavigation.__new__(navigation.MapNavigation)
+    nav.identity = {'native_files': {}}
+    nav.read_stop_costmaps = lambda *, include_snapshots: ([empty] * 3, snapshots)
+    nav.wait_localized_pose = lambda: {'x': -.5, 'y': .15}
+    nav.robot = S(cancelled=lambda: False)
+    anchor = {'id': 'P2', 'role': 'destination', 'x_m': .15, 'y_m': .15, 'yaw_rad': .3}
+    tried = []
+
+    def plan(goal, *, exact_stop, snapshots):
+        tried.append((goal['x_m'], goal['y_m']))
+        if len(tried) == 1:
+            raise navigation.FactoryPathUnavailable('原厂从本段起点到首选站位无路径')
+        return [(-.5, .15), tried[-1]]
+
+    nav.verify_factory_path = plan
+    goal = nav.select_learned_stop(anchor, {}, preflight_nominal=False)
+    assert len(tried) == 2 and tried[0] == (anchor['x_m'], anchor['y_m'])
+    assert goal['factory_preflight_path'][-1] == tried[-1]
+    assert goal['anchor_id'] == anchor['id']
+    precise = {**anchor, 'exact_station': True}
+    assert nav.select_learned_stop(precise, {}, preflight_nominal=False) is precise
+    assert len(tried) == 2
+
+
+def test_checked_route_takes_first_station_with_a_safe_footprint_path():
+    geometry = Geometry(40, 40, .10, -2., -2., 0.)
+    empty = (geometry, np.zeros((40, 40), np.int8))
+    snapshots = {'global': (empty, 42), 'local': (empty, 42)}
+    nav = navigation.MapNavigation.__new__(navigation.MapNavigation)
+    nav.identity = {'native_files': {}}
+    nav.read_stop_costmaps = lambda *, include_snapshots: ([empty] * 3, snapshots)
+    nav.wait_localized_pose = lambda: {'x': -.5, 'y': .15}
+    nav.robot = S(cancelled=lambda: False)
+    anchor = {'id': 'P2', 'role': 'destination', 'x_m': .15, 'y_m': .15, 'yaw_rad': .3}
+    tried = []
+
+    def reject_factory(goal, *, exact_stop, snapshots):
+        tried.append(goal)
+        raise navigation.FactoryPathClearanceUnavailable('原厂首线机身净空不足')
+
+    nav.verify_factory_path = reject_factory
+    report = {}
+    selected = nav.select_learned_stop(anchor, report, preflight_nominal=False, accept_footprint_path=True)
+    assert report['eligible'] > 1 and len(tried) == 1
+    checked = selected.pop('footprint_preflight_path')
+    assert selected == {**tried[0], 'anchor_id': anchor['id'], 'footprint_replan': True}
+    assert checked[0] == (-.5, .15) and checked[-1] == (.15, .15)
+    assert report['selected']['offset_m'] == 0.0
+
+
+def test_learned_station_nearby_search_respects_the_learned_shift_limit():
+    geometry = Geometry(40, 40, .10, -2., -2., 0.)
+    empty = (geometry, np.zeros((40, 40), np.int8))
+    local = (geometry, empty[1].copy())
+    nav = navigation.MapNavigation.__new__(navigation.MapNavigation)
+    nav.read_stop_costmaps = lambda: ([empty, empty, local], {'local': 42, 'global': 42})
+    nav.verify_factory_path = lambda goal, *, exact_stop: None
+    policy = {'mode': 'adaptive', 'max_shift_m': .15, 'reason': '在同一递交范围内'}
+    anchor = {'id': 'pickup', 'role': 'destination', 'x_m': .15, 'y_m': .15, 'yaw_rad': .3,
+              'station_policy': policy}
+    x, y = map(math.floor, geometry.pixel(.39, .15))
+    local[1][y, x] = 100
+    report = {}
+    chosen = nav.select_learned_stop(anchor, report, preflight_nominal=False)
+    assert chosen['anchor_id'] == 'pickup'
+    assert 0 < report['selected']['offset_m'] <= policy['max_shift_m']
+    assert report['search_radius_m'] == policy['max_shift_m']
+    zone_only = {k: v for k, v in policy.items() if k != 'max_shift_m'}
+    assert nav.select_learned_stop({**anchor, 'station_policy': zone_only}, {},
+                                   preflight_nominal=False)['anchor_id'] == 'pickup'
+    with pytest.raises(navigation.MapCostmapUnavailable, match='没有经当前障碍'):
+        nav.select_learned_stop({**anchor, 'station_policy': {**policy, 'max_shift_m': .01}}, {},
+                                preflight_nominal=False)
 
 
 def test_real_selector_retries_only_definite_factory_path_rejections(monkeypatch):

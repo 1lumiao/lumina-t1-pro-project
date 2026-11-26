@@ -31,6 +31,11 @@ MODES = {
     "quadruped": (1, "BIPED_TO_QUADRUPED"),
     "biped": (2, "QUADRUPED_TO_BIPED"),
 }
+
+
+class FactoryModeRejected(RuntimeError):
+    pass
+
 TOOLS = {
     "wait": {"parameters": {"reobserve_after_s": "再次观察前等待的秒数。省略时，已有上肢持位则继续观察，否则结束本次运行。"},
              "optional": ["reobserve_after_s"], "purpose": "原地等待，按需要再次观察"},
@@ -210,8 +215,6 @@ class FactoryTools:
             if mode == CUSTOM_UPPER:
                 if state.form_state.current_form != 2:
                     raise RuntimeError('原厂上肢交还要求双足模式')
-                if not self.upper_release_sent:
-                    self.battery()
                 self._handoff_upper_to_wbc(confirm_cancel=True)
                 mode = WBC
         except (RuntimeError, OSError) as error:
@@ -223,7 +226,11 @@ class FactoryTools:
     def _handoff_upper_to_wbc(self, *, confirm_cancel=False):
         if not self.upper_release_sent:
             self.upper_release_sent = True
-            self.set_action(ACTION_IDS[WBC])
+            try:
+                self.set_action(ACTION_IDS[WBC])
+            except FactoryModeRejected:
+                self.upper_release_sent = False
+                raise
         self.await_mode(WBC, 2, confirm_cancel=confirm_cancel)
         self.upper_control_active = self.upper_entered_from_wbc = self.upper_release_sent = False
 
@@ -413,7 +420,7 @@ class FactoryTools:
         request.source, request.command.action.value = "sdk_rpc", value
         answer = self.robot.call("SetMcAction", request).response
         if answer.header.code != 0 or answer.state.value != 1:
-            raise RuntimeError(f"原厂拒绝运动模式请求：{answer.state.value}")
+            raise FactoryModeRejected(f"原厂拒绝运动模式请求：{answer.state.value}")
         self.robot.motion_frames += 1
 
     def await_mode(self, expected, form, *, confirm_cancel=False):
@@ -535,12 +542,12 @@ class FactoryTools:
             return {"verified": True, "form": after, "already_satisfied": True}
         return self.set_motion_mode(action)
 
-    def speak(self, text):
+    def speak(self, text, *, wait_for_completion=True):
         from rclpy.qos import qos_profile_sensor_data
 
         robot = self.robot
         try:
-            status_type = robot.message("aimdk_msgs/msg/TtsStatus")
+            status_type = robot.message("aimdk_msgs/msg/TtsStatus") if wait_for_completion else None
         except (ImportError, ValueError):
             status_type = None
         fields = status_type.get_fields_and_field_types() if status_type else {}

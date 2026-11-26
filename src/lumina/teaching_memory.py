@@ -28,14 +28,20 @@ def _connect(path):
     return connection
 
 
-def save_memory(path, cue, draft, *, prepare=None):
+def save_memory(path, cue, draft, *, prepare=None, restore=None):
     cue = normalize_cue(cue)
     with closing(_connect(path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute("SELECT version FROM tasks WHERE cue = ? AND session_id = ?",
+        existing = connection.execute("SELECT version, draft FROM tasks WHERE cue = ? AND session_id = ?",
                                       (cue, draft["session_id"])).fetchone()
         if existing:
-            return existing[0]
+            version, payload = existing
+            saved = json.loads(payload)
+            if any(saved.get(field) != draft.get(field) for field in ('task', 'pyrua_program')):
+                raise ValueError('该会话已保存不同的任务内容，请使用新学习编号保存新版本')
+            if restore:
+                restore(version)
+            return version
         if connection.execute("SELECT 1 FROM retired_tasks WHERE cue = ? AND session_id = ?",
                               (cue, draft["session_id"])).fetchone():
             raise ValueError("该示教任务版本已清除，请用新的学习编号")
@@ -70,7 +76,8 @@ def reusable_action_blocks(path, cue):
             WHERE cue != ? AND version = (SELECT MAX(version) FROM tasks WHERE cue = candidate.cue)
             ORDER BY cue''', (normalize_cue(cue),))
         return [{'cue': other, 'version': version, 'session_id': session, 'step': index,
-                 'action': step['action'], 'target': step['target'], 'block': step['action_block']}
+                 'action': step['action'], 'target': step['target'], 'block': step['action_block'],
+                 **({'after_action': step['after_action']} if 'after_action' in step else {})}
                 for other, version, session, payload in rows
                 for index, step in enumerate(json.loads(payload)['task'].get('steps', ()), 1) if step.get('action_block')]
 
@@ -119,6 +126,10 @@ def export_memory(destination, run, cue, version, draft):
     needed = references - {"notes"}
     needed.update(ref for step in draft['task']['steps'] for field in ('entry_evidence', 'exit_evidence')
                   for ref in step.get('stage', {}).get(field, []))
+    from .t1_program_perception import evidence_reference_frames, step_evidence_checks
+
+    needed.update(ref for step in draft['task']['steps'] for check in step_evidence_checks(step)
+                  for ref in evidence_reference_frames(check))
     available = {row["id"]: row for row in session["frames"]}
     if not needed <= available.keys():
         raise ValueError("缺少任务引用的示教画面")
@@ -126,6 +137,10 @@ def export_memory(destination, run, cue, version, draft):
                "session_id": draft["session_id"], "task": draft["task"], "frames": []}
     if draft.get('evidence_coverage'):
         package['evidence_coverage'] = draft['evidence_coverage']
+    if draft.get('pyrua_program'):
+        package['pyrua_program'] = draft['pyrua_program']
+    if draft.get('execution_policy'):
+        package['execution_policy'] = draft['execution_policy']
     if draft.get("source_session_id"):
         package["source_session_id"] = draft["source_session_id"]
     # Preserve intermediate measured movements even when the model only cites

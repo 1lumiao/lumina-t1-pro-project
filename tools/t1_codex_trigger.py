@@ -25,6 +25,10 @@ class DeliveryUnknown(RuntimeError):
     pass
 
 
+class CodexUnavailable(RuntimeError):
+    """The configured delivery tool cannot submit a message."""
+
+
 @contextmanager
 def desktop():
     if sys.platform != "win32":
@@ -148,13 +152,13 @@ def find_codex_cli(observed):
     executable = shutil.which("codex.exe") or shutil.which("codex")
     if executable:
         return executable
-    raise RuntimeError("找不到本机官方 Codex 命令")
+    raise CodexUnavailable("找不到本机官方 Codex 命令")
 
 
 def submit_current(target, message, ticket_id):
     """Queue through the official CLI; do not type, focus windows or change drafts."""
     observed = capture_target()
-    if any(observed.get(key) != target.get(key) for key in ("window", "title", "thread_id")):
+    if not target.get('thread_id') or observed.get('thread_id') != target['thread_id']:
         raise RuntimeError("点击后 Codex 对话已经切换，未发送到其他对话")
     executable = find_codex_cli(observed)
     try:
@@ -171,7 +175,8 @@ def submit_current(target, message, ticket_id):
             "transport": "official_codex_queue"}
 
 
-def trigger(folder, run_id, operation, target=None, *, verification=False, sender=submit_current):
+def trigger(folder, run_id, operation, target=None, *, verification=False, request_id=None,
+            retry=False, sender=submit_current):
     if not SESSION_ID.fullmatch(run_id):
         raise ValueError("无效的运行编号")
     folder.mkdir(parents=True, exist_ok=True)
@@ -180,11 +185,17 @@ def trigger(folder, run_id, operation, target=None, *, verification=False, sende
     with task_lock(folder):
         if path.is_file():
             previous = json.loads(path.read_bytes())
-            if previous.get("status") in ("prepared", "submitted", "received", "delivery_unknown"):
-                return previous
+            if previous.get('request_id') == request_id:
+                status = previous.get('status')
+                if status in ('dispatching', 'submitted', 'received', 'delivery_unknown') or (status == 'prepared' and not retry):
+                    return previous
+                if retry and (previous.get('target') or {}).get('thread_id'):
+                    target = previous['target']
         ticket_id = uuid4().hex
         packet = {"ticket_id": ticket_id, "run_id": run_id, "operation": operation,
                   "status": "prepared", "target": target or {}, "created_ns": time.time_ns()}
+        if request_id is not None:
+            packet['request_id'] = request_id
         write_packet(path, packet)
     if operation == "control":
         command = f"chat_t1.py control accept {run_id} --ticket {ticket_id}"
@@ -212,6 +223,12 @@ def trigger(folder, run_id, operation, target=None, *, verification=False, sende
             "固件或关节映射有冲突、关键反馈缺失时只说明缺的一项，勿猜测或重发。"
             "执行时只用返回包和必要的新观测，省去查源码、SDK、历史日志和临时脚本。执行中只更新工作台。"
         )
+    elif request_id is not None:
+        prompt += (
+            f"这是示教程序需要判断的例外，观测编号 {request_id}。核对返回的 request_id，"
+            "只有仍是此观测才按返回的工具和证据答复。提交后由工作台跟进原运行。"
+            "如已换到其他请求、等待现场确认或出现终态，按回执报告。"
+        )
     else:
         prompt += ("本次仅验证软件投递，确认接收后简短回复，不连接或移动机器人。" if verification else
         "首个 next 同时登记接收。按返回的 request.instructions、task、必要附件和实际回执做本轮决策，"
@@ -225,16 +242,23 @@ def trigger(folder, run_id, operation, target=None, *, verification=False, sende
     try:
         target = target or capture_target()
         packet["target"] = target
-        write_packet(path, packet)
+        with task_lock(folder):
+            latest = json.loads(path.read_bytes())
+            if latest["ticket_id"] != ticket_id or latest.get("status") == "received":
+                return latest
+            packet['status'] = 'dispatching'
+            write_packet(path, packet)
         delivered = sender(target, prompt, ticket_id)
         packet.update(delivered, submitted_ns=time.time_ns())
     except DeliveryUnknown as error:
         packet.update(status="delivery_unknown", error=str(error))
+    except CodexUnavailable as error:
+        packet.update(status='delivery_failed', error=str(error), definitive_unavailable=True)
     except Exception as error:
         packet.update(status="delivery_failed", error=str(error))
     with task_lock(folder):
         latest = json.loads(path.read_bytes())
-        if latest.get("ticket_id") == ticket_id and latest.get("status") == "received":
+        if latest.get("ticket_id") != ticket_id or latest.get("status") == "received":
             packet = latest
         else:
             write_packet(path, packet)

@@ -10,6 +10,7 @@ import posixpath
 import re
 import shlex
 import stat
+import threading
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -185,13 +186,48 @@ def upload_sources(sftp, run_id, board, package_sha256, members, expected_map=No
     return destination
 
 
-def execute_capture(client, command, timeout=120.0, *, input_text=None, stdout_chunk=None):
-    stdin, stdout, stderr = client.exec_command(command, get_pty=False, timeout=10)
+def channel_handshake(channel, request, timeout, description):
+    """Paramiko's channel-request acknowledgement ignores the channel read timeout."""
+    expired = threading.Event()
+
+    def expire():
+        expired.set()
+        channel.close()
+
+    timer = threading.Timer(timeout, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        result = request()
+    except Exception as error:
+        if expired.is_set():
+            raise TimeoutError(description) from error
+        raise
+    finally:
+        timer.cancel()
+    if expired.is_set():
+        raise TimeoutError(description)
+    return result
+
+
+def execute_capture(client, command, timeout=120.0, *, input_text=None, stdout_chunk=None,
+                    bounded_handshake=False):
+    if bounded_handshake:
+        channel = client.get_transport().open_session(timeout=10)
+        channel.settimeout(10)
+        try:
+            channel_handshake(channel, lambda: channel.exec_command(command), 10, "板端命令受理回执未收到")
+            stdin = channel.makefile_stdin("wb")
+        except Exception:
+            channel.close()
+            raise
+    else:
+        stdin, stdout, _ = client.exec_command(command, get_pty=False, timeout=10)
+        channel = stdout.channel
     if input_text is not None:
         stdin.write(input_text)
         stdin.flush()
     stdin.close()
-    channel = stdout.channel
     output = bytearray()
     errors = bytearray()
     deadline = time.monotonic() + timeout if timeout is not None else None
