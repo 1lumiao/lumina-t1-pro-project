@@ -26,7 +26,7 @@ python tools/recover_t1_camera.py --inventory-run 20261106_p1_firstlink_004 --ru
 ```powershell
 python -X utf8 tools/ssh_readonly.py configure --board motion_control --host '运控板地址' --host-key-sha256 '运控板SHA256指纹' --set-password
 python -X utf8 tools/ssh_readonly.py configure --board brain --host '大脑板地址' --host-key-sha256 '大脑板SHA256指纹' --via-motion-control --set-password
-python -X utf8 tools/t1_map_workbench.py
+python -X utf8 tools/teach_t1_board.py --map
 ```
 
 确认电脑可直连大脑板时，仅配置 `brain`，把 `--via-motion-control` 换成 `--direct`。连接完成后在工作台点「新建地图」。改地址或指纹时可省略 `--set-password`，沿用该板在此 Windows 账号下已录入的密码。录入不连接机器人。

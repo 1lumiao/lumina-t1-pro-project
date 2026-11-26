@@ -103,8 +103,6 @@ class BoardWorkbench:
             ttk.Label(panel, text=label).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 12))
             ttk.Entry(panel, textvariable=value).grid(row=row, column=1, sticky="ew", pady=5)
         ttk.Button(panel, text="选文件", command=self.choose_video).grid(row=3, column=2, padx=(8, 0))
-        ttk.Button(panel, text="地图工作台", command=self.open_maps).grid(
-            row=0, column=2, sticky="e", pady=(0, 12))
         self.buttons = {}
         for row, entries in (
             (4, (("restore", "载入上次示教", self.restore_last), ("play", "播放示教回放", self.play_demo),
@@ -330,13 +328,6 @@ class BoardWorkbench:
         if blocks_navigation != self.control_active:
             self.control_active = blocks_navigation
             self.refresh()
-
-    def open_maps(self):
-        from t1_map_workbench import open_workbench
-        if getattr(self, "maps_window", None) and self.maps_window.winfo_exists():
-            self.maps_window.lift()
-        else:
-            self.maps_window = open_workbench(self.root)
 
     def refresh_map_tab(self, event):
         if self.tabs.select() == str(self.map_panel):
@@ -1467,20 +1458,22 @@ class BoardWorkbench:
             self.root.after(100, self.poll)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     map_mode = parser.add_mutually_exclusive_group()
     map_mode.add_argument("--replay-navigation", help="Open the map tab with a recorded navigation-result.json")
+    map_mode.add_argument("--map", action="store_true", help="Open the map tab")
     map_mode.add_argument("--connect-map", action="store_true", help="Open the map tab and connect to the robot")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     root = tk.Tk()
     ui = BoardWorkbench(root)
     if args.replay_navigation:
         ui.tabs.select(ui.map_panel)
         ui.map_navigation.guard(lambda: ui.map_navigation.start_chat_replay(args.replay_navigation))
-    elif args.connect_map:
+    elif args.map or args.connect_map:
         ui.tabs.select(ui.map_panel)
-        ui.map_navigation.connect()
+        if args.connect_map:
+            ui.map_navigation.connect()
     root.mainloop()
 
 

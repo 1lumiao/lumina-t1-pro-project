@@ -893,26 +893,63 @@ def test_queued_save_keeps_the_last_scan_diagnostic_visible(tmp_path):
         root.destroy()
 
 
-def test_new_map_click_queues_once_behind_preview():
+@pytest.mark.parametrize("factory_status", ["cancelled", "building", "save_requested"])
+def test_new_map_click_checks_the_previous_session_without_resending(tmp_path, monkeypatch, factory_status):
     import queue
     from types import SimpleNamespace as S
-    from t1_map_workbench import MapWorkbench
+    import t1_map_workbench as ui
 
-    view = MapWorkbench.__new__(MapWorkbench)
+    monkeypatch.setattr(ui, "STORE", tmp_path / "maps.sqlite3")
+    pending = tmp_path / "pending-build.json"
+    pending.write_text('{"session":"old-session"}', encoding="utf-8")
+    view = ui.MapWorkbench.__new__(ui.MapWorkbench)
     messages, calls = [], []
     view.status = S(set=messages.append)
     view.jobs, view.progress = queue.Queue(), queue.Queue()
-    view.build = {"session": "same-session"}
+    view.build = None
     view.busy, view.background, view.online = True, True, True
     view.pending_action = None
-    view.remote = S(call=lambda action, **kwargs: calls.append((action, kwargs["session"])))
+    view.remote = S(call=lambda action, **kwargs: calls.append((action, kwargs["session"])) or {"status": factory_status})
+    view.draw = view.draw_obstacles = lambda: None
+    view.new_build = lambda: calls.append("fresh-dialog")
     view.start()
     view.start()
     assert not calls
     assert "当前状态读取结束后" in messages[-1]
-    _, worker, _ = view.pending_action
-    worker()
-    assert calls == [("start", "same-session")]
+    _, worker, done = view.pending_action
+    done(worker())
+    assert calls[0] == ("check-build", "old-session")
+    assert calls[1:] == (["fresh-dialog"] if factory_status == "cancelled" else [])
+    assert pending.exists() == (factory_status != "cancelled")
+
+
+def test_map_navigation_connect_does_not_reopen_a_saved_build(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    import t1_map_workbench as ui
+
+    monkeypatch.setattr(ui, "STORE", tmp_path / "maps.sqlite3")
+    monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", tmp_path / "navigation.json")
+    record = tmp_path / "pending-build.json"
+    record.write_text('{"session":"previous"}', encoding="utf-8")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        frame = ttk.Frame(root)
+        view = ui.MapWorkbench(frame, can_start_navigation=lambda: True)
+        view.link_log = tmp_path / "link.jsonl"
+        view.connected({"boot_id": "current-boot"})
+        assert view.build is None and record.is_file()
+        widgets = [frame]
+        labels = []
+        while widgets:
+            widget = widgets.pop()
+            widgets.extend(widget.winfo_children())
+            if isinstance(widget, ttk.Button):
+                labels.append(widget.cget("text"))
+        assert {"新建地图", "保存地图", "结束建图"}.issubset(labels)
+    finally:
+        root.destroy()
 
 @pytest.mark.parametrize("phase", ["start_requested", "building", "cancel_requested"])
 def test_owned_cancelled_session_clears_without_map_command(tmp_path, phase):
@@ -925,6 +962,22 @@ def test_owned_cancelled_session_clears_without_map_command(tmp_path, phase):
     journal.persist()
     assert journal.command("cancel")["status"] == "cancelled"
     assert SiteMapping(tmp_path, backend, tmp_path/"archive", "session").value["status"] == "cancelled"
+
+
+def test_owned_start_acceptance_is_recovered_from_status_without_resending(tmp_path):
+    from types import SimpleNamespace as S
+    from lumina.t1_map_board import SiteMapping
+
+    state = {"task_id": "owned", "stage": 1, "state": 1}
+    backend = S(observe=lambda: state, boot_id=lambda: "boot")
+    journal = SiteMapping(tmp_path, backend, tmp_path / "archive", "session")
+    journal.value = {"status": "start_requested", "task_id": "owned", "recording_boot_id": "boot"}
+    journal.persist()
+
+    journal.reconcile_terminal()
+
+    saved = SiteMapping(tmp_path, backend, tmp_path / "archive", "session").value
+    assert saved["status"] == "building" and saved["factory_state"] == state
 
 
 def test_workbench_recovery_calls_existing_camera_only():
@@ -1708,6 +1761,7 @@ def test_teaching_map_page_selects_heading_before_sending_versioned_goal(tmp_pat
     monkeypatch.setattr(ui, "ACTIVE_NAVIGATION", marker)
     geometry = Geometry(30, 20, .1, 2., -3., math.pi / 2)
     view = ui.MapWorkbench.__new__(ui.MapWorkbench)
+    view.build = None
     view.navigation_only = True
     view.grid_tool = S(get=lambda: "查看 / 导航")
     view.display = geometry, 20., 40., 4., 5.

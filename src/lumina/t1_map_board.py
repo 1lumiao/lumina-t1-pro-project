@@ -88,6 +88,10 @@ class SiteMapping(TeachingMap):
                 if terminal:
                     self.value.update(status=terminal, factory_state=state)
                     self.persist()
+                elif (self.value["status"] == "start_requested" and (state["stage"], state["state"]) == (1, 1)
+                      and self.value["recording_boot_id"] == self.backend.boot_id()):
+                    self.value.update(status="building", factory_state=state)
+                    self.persist()
 
 
 def export_bytes(root, body):
@@ -291,7 +295,7 @@ def mapping_snapshot(backend, value, state, boot_id):
         no_stereo = now-after > 6_000_000_000 and not any(
             0 <= now-stamp <= 2_000_000_000 for stamp in backend.stereo_stamps.values())
         if no_stereo:
-            detail += "\n校正双目没有新帧 · 保持元仔静止，点「恢复相机与感知」"
+            detail += "\n校正双目没有新帧 · 保持元仔静止，在「地图管理」选择「恢复相机与感知」"
         return {"status": "building", "detail": detail, "preview_issue": issue,
                 "grid_publishers": publishers, "no_fresh_stereo": no_stereo,
                 "obstacles": realtime_obstacles(backend, now, after)}, None

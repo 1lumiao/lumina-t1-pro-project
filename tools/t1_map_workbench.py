@@ -1,6 +1,5 @@
 """Windows workbench for independent T1 Pro site maps."""
 
-import argparse
 from dataclasses import dataclass, field
 import io
 import math
@@ -391,7 +390,7 @@ class MapWorkbench:
         self.background = False
         self.pending_action = None
         self.online = False
-        self.check_connection = not self.navigation_only
+        self.check_connection = False
         self.reconnect_delay = RECONNECT_INITIAL_S
         self.build = None
         self.watched = None
@@ -437,8 +436,7 @@ class MapWorkbench:
         self.grid_tool = tk.StringVar(value=next(iter(GRID_TOOLS)))
         self.grid_press = None
         self.next_poll = 0.
-        self.status = tk.StringVar(value=("可查看已保存地图 · 点「连接元仔」获取定位" if self.navigation_only
-                                         else "正在连接元仔 · 可查看已保存地图"))
+        self.status = tk.StringVar(value="可查看已保存地图 · 点「连接元仔」获取定位")
         self.annotation = tk.StringVar()
         self.action_error = tk.StringVar()
         self.landmark_index = []
@@ -447,10 +445,6 @@ class MapWorkbench:
         self.open_views.add(self)
         root.bind("<Destroy>", self.unregister_view, add="+")
 
-        if not self.navigation_only:
-            root.title("Lumina · 元仔地图工作台")
-            root.geometry("1230x820")
-            root.minsize(1040, 700)
         panel = ttk.Frame(root, padding=16)
         panel.pack(fill="both", expand=True)
         panel.columnconfigure(1, weight=1)
@@ -464,10 +458,10 @@ class MapWorkbench:
         actions_bar = ttk.Frame(toolbar)
         actions_bar.pack(fill="x")
         self.toolbar = []
-        actions = (("连接元仔", self.connect),)
+        actions = (("连接元仔", self.connect), ("新建地图", self.start),
+                   ("保存地图", self.save), ("结束建图", self.cancel))
         if not self.navigation_only:
             actions += (("导入本机地图", self.import_local), ("导入原厂当前图", self.import_factory),
-                        ("新建地图", self.start), ("保存地图", self.save), ("结束建图", self.cancel),
                         ("加载并定位", self.load), ("切回所选版本", self.select), ("删除所选旧版", self.delete))
         for label, fn in actions:
             self.toolbar.append(self.button(actions_bar, label, fn))
@@ -477,6 +471,18 @@ class MapWorkbench:
             self.layout_button = self.button(actions_bar, "开始更新地图和代价图", self.toggle_layout)
             if teach_on_map:
                 self.button(actions_bar, "在此地图示教", teach_on_map)
+            management = ttk.Menubutton(actions_bar, text="地图管理")
+            menu = tk.Menu(management, tearoff=False)
+            for label, handler in (("导入原厂当前图", self.import_factory), ("导入本机地图", self.import_local),
+                                   ("查看上次建图", self.inspect_saved_build),
+                                   ("补备份原厂定位数据", self.backup_selected), ("切回所选版本", self.select),
+                                   ("删除所选旧版", self.delete), ("同层连通关系", self.connections),
+                                   ("恢复相机与感知", self.recover_camera), ("核对原厂接口", self.inspect_factory),
+                                   ("启用板端开机恢复", self.enable_boot), ("回放增量观测", self.replay_observations),
+                                   ("地图设置", self.edit_settings)):
+                menu.add_command(label=label, command=handler)
+            management.configure(menu=menu)
+            management.pack(side="left", padx=(0, 5), pady=2)
             self.build_chat_panel(panel)
 
         edit_bar = ttk.Frame(toolbar)
@@ -567,8 +573,6 @@ class MapWorkbench:
         self.interval.set(state["interval"])
         self.retention.set("" if state["keep"] is None else state["keep"])
         self.refresh(state["selected"] or (latest and latest["id"]))
-        if not self.navigation_only:
-            root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(150, self.poll)
 
     @staticmethod
@@ -1079,13 +1083,13 @@ class MapWorkbench:
 
     def navigation_ready(self):
         return bool(not getattr(self, "chat_replay", None) and self.can_start_navigation()
-                    and not self.nav_run and self.nav_goal and self.nav_press is None
+                    and not self.nav_run and not self.build and self.nav_goal and self.nav_press is None
                     and self.online and not self.check_connection and self.boot_id and self.same_navigation_map()
                     and self.pose and time.monotonic()-self.pose_at <= 1)
 
     def teaching_identity(self, version):
         if (getattr(self, "chat_replay", None) or not self.can_start_navigation()
-                or not self.online or self.check_connection or self.nav_run
+                or not self.online or self.check_connection or self.nav_run or self.build
                 or not self.same_navigation_map() or self.row["id"] != version
                 or not self.pose or time.monotonic() - self.pose_at > 1):
             raise ValueError("请在「地图导航」选中并定位到示教地图，等蓝箭头稳定后开始")
@@ -1098,7 +1102,6 @@ class MapWorkbench:
         return bool(not getattr(self, "chat_replay", None) and self.online
                     and self.row and self.row["native_ready"] and not self.row["experiment"]
                     and self.can_start_navigation() and not self.nav_run and not self.build
-                    and not (STORE.parent / "pending-build.json").is_file()
                     and self.pending_action is None and (not self.busy or self.background))
 
     def update_navigation_controls(self):
@@ -1486,14 +1489,6 @@ class MapWorkbench:
         self.draw_obstacles()
         self.draw()
         self.status.set("已连接元仔 · 选择地图加载或新建地图")
-        path = STORE.parent / "pending-build.json"
-        if path.is_file():
-            if getattr(self, "navigation_only", False):
-                self.status.set("有待结束的建图会话 · 请在地图工作台处理")
-                return
-            self.build = json.loads(path.read_bytes())
-            self.status.set("恢复建图会话 · 可检查或重试保存")
-            return
         loaded = result.get("loaded") or {}
         selection = result.get("selection")
         if not boot or loaded.get("boot_id") != boot:
@@ -1716,8 +1711,23 @@ class MapWorkbench:
     def start(self):
         if not self.require_online():
             return
-        if self.build:
-            self.start_session("检查并恢复本次建图")
+        if (self.busy and not self.background) or self.pending_action is not None:
+            return
+        if record := self.saved_build():
+            def checked(result):
+                if self.clear_finished_build(record, result):
+                    self.new_build()
+                    return
+                detail = ("点「保存地图」检查并收回这次地图" if result["status"] in ("saved", "save_requested")
+                          else "上次建图还未结束 · 可查看上次建图、保存或结束")
+                self.status.set(detail)
+            self.run("正在核对上次建图状态", lambda: self.remote.call("check-build", session=record["session"]), checked)
+            return
+        self.new_build()
+
+    def new_build(self):
+        if self.navigation_only and (self.nav_run or self.chat_replay or not self.can_start_navigation()):
+            self.status.set("请先结束当前导航或任务")
             return
         place = self.place()
         if not place:
@@ -1734,12 +1744,43 @@ class MapWorkbench:
         self.pose = self.watched = None
         self.pause_layout()
         self.draw()
-        self.start_session("等待原厂开始手动建图")
-
-    def start_session(self, label):
         session = self.build["session"]
-        self.run(label, lambda: self.remote.call("start", session=session, on_event=self.progress.put),
+        self.run("等待原厂开始手动建图", lambda: self.remote.call("start", session=session, on_event=self.progress.put),
                  lambda result: self.status.set("原厂已开始建图 · 等待首张扫描栅格"))
+
+    def saved_build(self):
+        if self.build:
+            return self.build
+        try:
+            return json.loads((STORE.parent / "pending-build.json").read_bytes())
+        except FileNotFoundError:
+            return None
+
+    def clear_finished_build(self, record, result):
+        if result["status"] not in ("failed", "cancelled", "not_requested", "start_rejected", "interrupted"):
+            return False
+        self.clear_build(record["session"])
+        self.status.set(result.get("detail") or "上次建图已结束 · 可以新建地图")
+        return True
+
+    def inspect_saved_build(self):
+        if not self.require_online():
+            return
+        record = self.saved_build()
+        if not record:
+            self.status.set("没有待处理的建图会话")
+            return
+
+        def checked(result):
+            if self.clear_finished_build(record, result):
+                return
+            if result["status"] in ("saved", "save_requested"):
+                self.status.set("点「保存地图」检查并收回这次地图")
+                return
+            self.build = record
+            self.status.set("正在读取本次建图预览")
+
+        self.run("正在核对上次建图状态", lambda: self.remote.call("check-build", session=record["session"]), checked)
 
     def preview(self, result):
         detail = result["detail"]
@@ -1751,6 +1792,8 @@ class MapWorkbench:
         if receipt != self.build_preview:
             self.build_preview = receipt
             self.record_link("map_preview", session=self.build["session"], **receipt)
+        if self.clear_finished_build(self.build, result):
+            return
         if result["status"] not in ("building", "waiting"):
             self.live_png = self.live_geometry = None
         elif "preview" in result:
@@ -1804,38 +1847,63 @@ class MapWorkbench:
         if not obstacles["runs"]:
             canvas.create_text(100, 77, text="当前窗口未标记障碍", fill="#4a555c")
 
-    def clear_build(self):
-        (STORE.parent / "pending-build.json").unlink(missing_ok=True)
+    def clear_build(self, session):
+        path = STORE.parent / "pending-build.json"
+        if path.is_file() and json.loads(path.read_bytes())["session"] == session:
+            path.unlink(missing_ok=True)
+        if self.build and self.build["session"] != session:
+            return
         self.live_png = self.live_geometry = self.live_pose = self.live_obstacles = self.build = None
         self.build_preview = None
         self.draw_obstacles()
         self.draw()
 
     def save(self):
-        if self.build:
+        if record := self.saved_build():
             if self.require_online():
-                place = {k: self.build[k] for k in ("site", "floor", "name")}
+                session = record["session"]
+                recovering = self.build is None
+                place = {k: record[k] for k in ("site", "floor", "name")}
                 def done(result):
+                    if self.clear_finished_build(record, result):
+                        return
+                    if result["status"] != "saved":
+                        self.status.set("上次建图状态尚未确认 · 可查看上次建图")
+                        return
                     self.save_import(place, result)
-                    self.clear_build()
-                self.run("正在保存原厂地图", lambda: self.remote.call("save", session=self.build["session"], on_event=self.progress.put), done)
+                    self.clear_build(session)
+                def save_owned():
+                    if recovering:
+                        status = self.remote.call("check-build", session=session)
+                        if status["status"] not in ("building", "saved", "save_requested"):
+                            return status
+                    return self.remote.call("save", session=session, on_event=self.progress.put)
+                self.run("正在保存原厂地图", save_owned, done)
         elif self.row and not self.busy:
             self.status.set("当前版本已保存，地图内容无变化")
 
     def cancel(self):
-        if not self.build or not self.require_online():
+        record = self.saved_build()
+        if not record or not self.require_online():
             return
+        session = record["session"]
         if not messagebox.askyesno("结束建图", "结束本次原厂建图会话？", parent=self.root):
             return
         def done(result):
-            self.clear_build()
+            if result["status"] in ("saved", "save_requested"):
+                self.status.set("这次建图已进入保存 · 点「保存地图」查看结果")
+                return
+            if result["status"] in ("start_requested", "cancel_requested"):
+                self.status.set("等待原厂确认这次建图状态 · 可查看上次建图")
+                return
+            self.clear_build(session)
             self.status.set("已结束建图会话")
 
         def cancel_owned():
-            status = self.remote.call("check-build", session=self.build["session"])["status"]
-            if status in ("failed", "cancelled", "not_requested", "start_rejected", "interrupted"):
-                return {"status": status}
-            return self.remote.call("cancel", session=self.build["session"])
+            status = self.remote.call("check-build", session=session)
+            if status["status"] != "building":
+                return status
+            return self.remote.call("cancel", session=session)
         self.run("等待原厂结束建图", cancel_owned, done)
 
     def select(self):
@@ -2270,6 +2338,22 @@ class MapWorkbench:
             self.status.set("保存间隔和旧版保留数已应用")
         self.guard(commit)
 
+    def edit_settings(self):
+        if self.busy:
+            return
+        parent = self.root.winfo_toplevel()
+        interval = simpledialog.askinteger("地图设置", "自动检查间隔（秒，0 为关闭）",
+                                           initialvalue=int(self.interval.get()), minvalue=0, parent=parent)
+        if interval is None:
+            return
+        keep = simpledialog.askstring("地图设置", "旧版保留数（空白为不限）",
+                                      initialvalue=self.retention.get(), parent=parent)
+        if keep is None:
+            return
+        self.interval.set(interval)
+        self.retention.set(keep.strip())
+        self.configure()
+
     def saved_edit(self, key, same=False):
         row = self.db.read(key)
         if self.watched and row["artifact"] == self.watched["artifact"] and not row["experiment"]:
@@ -2487,14 +2571,7 @@ class MapWorkbench:
         refresh()
 
 
-def open_workbench(parent=None):
-    root = tk.Toplevel(parent) if parent is not None else tk.Tk()
-    MapWorkbench(root)
-    if parent is None:
-        root.mainloop()
-    return root
-
-
 if __name__ == "__main__":
-    argparse.ArgumentParser(description="打开元仔地图工作台").parse_args()
-    open_workbench()
+    from teach_t1_board import main
+
+    main(["--map", *sys.argv[1:]])

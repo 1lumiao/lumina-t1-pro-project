@@ -1410,6 +1410,7 @@ def test_effective_doorway_goal_through_normal_entries(tmp_path, monkeypatch, co
             monkeypatch.setattr(ui, 'ACTIVE_NAVIGATION', tmp_path / 'active-navigation.json')
             view = ui.MapWorkbench.__new__(ui.MapWorkbench)
             view.row = view.watched = row
+            view.build = None
             view.navigation_only = view.online = True
             view.grid_tool = S(get=lambda: "查看 / 导航")
             view.nav_run = view.check_connection = None
