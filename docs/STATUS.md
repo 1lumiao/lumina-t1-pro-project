@@ -2,7 +2,7 @@
 
 ## 2026-11-26 示教程序 GitHub 同步与交接
 
-私有 GitHub `main` 已同步示教工作台、PyRUA、已有导航复用、板端实时交接观测、配置和学习规则，代码提交 `8250aae03b8c1239bd1bd10f5be8da0ffe64dd39`。新克隆专项 371 项通过，52 项依赖本机归档而跳过，原工作区带归档的学习、路线与回放专项 70 项通过。交接优先用新录制验证学习、独立召回、现场交接和执行期间 Codex 0 次。 [示教路线交接](TEACHING_HANDOFF.md) · [代码提交](https://github.com/1lumiao/lumina-t1-pro-project/commit/8250aae03b8c1239bd1bd10f5be8da0ffe64dd39)
+私有 GitHub `main` 已同步示教工作台、PyRUA、已有导航复用、板端实时交接观测、配置和学习规则，代码提交 `8250aae03b8c1239bd1bd10f5be8da0ffe64dd39`。新克隆专项 371 项通过，52 项依赖本机归档而跳过，原工作区带归档的学习、路线与回放专项 70 项通过。交接优先用新录制验证学习、独立召回、现场交接和执行期间 Codex 0 次。 [代码提交](https://github.com/1lumiao/lumina-t1-pro-project/commit/8250aae03b8c1239bd1bd10f5be8da0ffe64dd39)
 
 ## 2026-11-24 GitHub 近期项目选择性同步
 
