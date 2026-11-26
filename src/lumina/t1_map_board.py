@@ -366,17 +366,41 @@ def serve_mapping_preview(workspace, session, commands, wire):
         subscribe_mapping_grid(backend)
         boot = backend.boot_id()
         last_grid = None
+        base_reader = None
+        compared_base = None
+        scan_source = 0
+        costmap = LiveCostmapView(SimpleNamespace(node=backend.node, boot=boot))
 
         def sample():
-            nonlocal last_grid
+            nonlocal last_grid, base_reader, compared_base, scan_source
             value = json.loads(path.read_bytes()) if path.is_file() else None
             report, grid = mapping_snapshot(backend, value, backend.state, boot)
             grid_key = (value["task_id"], report["grid_stamp_ns"]) if grid is not None else None
             png = mapping_png(grid) if grid_key is not None and grid_key != last_grid else b""
             last_grid = grid_key
+            if costmap.scope != "map":
+                source = 0
+                if grid_key is not None:
+                    if base_reader is None:
+                        base_reader = FactoryBaseReader(backend.node)
+                    base, applied = base_reader.poll()
+                    key = grid_key, applied
+                    if key != compared_base:
+                        compared_base = key
+                        scan_source = applied if (base is not None and applied > value["grid_after_ns"]
+                                                  and base.info.width == grid.info.width
+                                                  and base.info.height == grid.info.height
+                                                  and grid_geometry(base) == grid_geometry(grid)
+                                                  and np.array_equal(base.data, grid.data)) else 0
+                    source = scan_source
+                cost_png = costmap.receive(report, scan_source=source)
+                if cost_png and not png:
+                    return report, cost_png
+                if cost_png:
+                    report.pop("costmap")
             return report, png
 
-        serve_preview_samples(backend, commands, wire, sample)
+        serve_preview_samples(backend, commands, wire, sample, select_costmap=costmap.select)
 
 
 def localization(backend, identity, profile, *, cancelled=lambda: False, workspace=None, resources=None):
@@ -980,21 +1004,27 @@ class LiveCostmapView:
             self.scope, self.future, self.next_request = scope, None, 0.
             self.last_source = 0
 
-    def receive(self, report, keepout=None):
+    def receive(self, report, keepout=None, *, scan_source=None):
         if self.scope == "map":
             return b""
         observer = self.observer
-        try:
-            base = observer.matching_grid()
-        except (OSError, RuntimeError, ValueError, KeyError):
-            base = None
-        if base is None:
+        if scan_source is None:
+            try:
+                base = observer.matching_grid()
+            except (OSError, RuntimeError, ValueError, KeyError):
+                base = None
+            source_ns = observer.source_ns if base is not None else 0
+            wait_detail = "原厂底图与所选地图未对齐" if observer.grid is not None else "等待原厂底图"
+        else:
+            source_ns = scan_source
+            wait_detail = "代价图尚未应用本次扫描底图"
+        if not source_ns:
             if self.future is not None:
                 self.future.cancel()
                 self.future = None
             self.last_source = 0
             report["costmap"] = {"scope": self.scope, "status": "waiting_for_map",
-                                 "detail": "原厂底图与所选地图未对齐" if observer.grid is not None else "等待原厂底图"}
+                                 "detail": wait_detail}
             return b""
         from nav2_msgs.srv import GetCostmap
 
@@ -1014,7 +1044,7 @@ class LiveCostmapView:
                 source = response.map.metadata.map_load_time
                 applied = source.sec * 1_000_000_000 + source.nanosec
                 age_ns = node.get_clock().now().nanoseconds - stamp
-                if applied == observer.source_ns and stamp and 0 <= age_ns <= 1_000_000_000:
+                if applied == source_ns and stamp and 0 <= age_ns <= 1_000_000_000:
                     try:
                         geometry, png = render_factory_costmap(response.map)
                     except (ValueError, OSError):
@@ -1039,7 +1069,7 @@ class LiveCostmapView:
             if client.service_is_ready():
                 self.future = client.call_async(GetCostmap.Request())
             self.next_request = now + 1.
-        if self.last_source != observer.source_ns:
+        if self.last_source != source_ns:
             report["costmap"] = {"scope": self.scope, "status": "waiting_for_map",
                                  "detail": "等待原厂代价图应用本次底图"}
         return b""

@@ -133,7 +133,7 @@ class MapConnection:
         try:
             if action in ("pose", "preview"):
                 if action == "preview":
-                    result = self.preview(brain, payload["session"])
+                    result = self.preview(brain, payload["session"], costmap_view=payload.get("costmap_view", "map"))
                 else:
                     keepout = payload.pop("keepout", None)
                     costmap = payload.pop("costmap_view", None)
@@ -268,8 +268,8 @@ class MapConnection:
             shutil.rmtree(staging)
             raise
 
-    def preview(self, brain, session):
-        return self.preview_sample(brain, ["site-map-preview-stream", session])
+    def preview(self, brain, session, *, costmap_view="map"):
+        return self.preview_sample(brain, ["site-map-preview-stream", session], costmap_view=costmap_view)
 
     def preview_sample(self, brain, command, *, keepout=None, costmap_view=None):
         channel = self.preview_channel
@@ -406,6 +406,8 @@ class MapWorkbench:
         self.live_png = None
         self.live_geometry = None
         self.build_preview = None
+        self.build_costmap = None
+        self.build_costmap_until = 0.
         self.live_pose = None
         self.live_obstacles = None
         self.live_pose_at = 0.
@@ -775,6 +777,11 @@ class MapWorkbench:
         self.draw()
 
     def read_costmap_once(self):
+        if self.build and self.online:
+            if self.costmap_mode.get() == "工作台地图":
+                self.costmap_mode.set("全局代价图")
+                self.select_layer()
+            return
         if (not self.online or self.build or self.chat_replay or not self.row or not self.watched
                 or self.row["artifact"] != self.watched["artifact"]):
             self.status.set("连接元仔并加载所选地图后可刷新原厂代价图")
@@ -795,11 +802,18 @@ class MapWorkbench:
         geometry = self.live_geometry if self.build else self.layout_geometry
         replaying = bool(getattr(self, "chat_replay", None))
         mode = getattr(self, "costmap_mode", None)
-        scope = COSTMAP_VIEWS[mode.get()] if mode and not self.build and not replaying else "map"
+        scope = COSTMAP_VIEWS[mode.get()] if mode and not replaying else "map"
         sample = None
-        edits = self.manual_costmap_overlay if scope != "map" else None
+        edits = self.manual_costmap_overlay if scope != "map" and not self.build else None
         label = ""
-        if scope != "map":
+        if self.build and scope != "map":
+            live = self.build_costmap
+            if live and live[1] == scope and time.monotonic() < self.build_costmap_until:
+                sample = live
+                label = f"原厂实时{mode.get()}\n{COSTMAP_LEGEND}"
+            else:
+                label = "原厂代价图尚未应用本次扫描底图"
+        elif scope != "map":
             key = (scope, self.row["artifact"]) if self.row else None
             sample = getattr(self, "costmap_snapshots", {}).get(key)
             if self.costmap_read_scope == scope:
@@ -863,7 +877,7 @@ class MapWorkbench:
             u, v = g.pixel(x, y)
             return left+u*sx, top+(g.height-v)*sy
 
-        obstacles = self.displayed_obstacles() if scope == "map" and not replaying else None
+        obstacles = self.displayed_obstacles() if not replaying and (scope == "map" or self.build and sample is None) else None
         connections = self.row["visual"]["connections"] if not self.build else ()
         landmarks = self.landmark_index if not self.build else ()
         canvas_key = (self.map_photo, scope, None if sample is None else sample[2:4],
@@ -1385,6 +1399,9 @@ class MapWorkbench:
             self.live_obstacles = None
             self.draw_obstacles()
             self.draw()
+        if self.build and self.build_costmap and time.monotonic() >= self.build_costmap_until:
+            self.build_costmap = None
+            self.draw()
         if self.live_pose and time.monotonic()-self.live_pose_at > 1:
             self.live_pose = None
             self.draw()
@@ -1397,7 +1414,9 @@ class MapWorkbench:
             if self.check_connection:
                 self.run(None, lambda: self.remote.call("status"), self.connected)
             elif self.online and self.build:
-                self.run(None, lambda: self.remote.call("preview", session=self.build["session"]), self.preview)
+                session = self.build["session"]
+                scope = COSTMAP_VIEWS[self.costmap_mode.get()]
+                self.run(None, lambda: self.remote.call("preview", session=session, costmap_view=scope), self.preview)
             elif self.online and self.watched:
                 metadata = self.watched["metadata"]
                 payload = {k: metadata[k] for k in ("map_id", "native_files")}
@@ -1741,8 +1760,10 @@ class MapWorkbench:
         temporary.write_text(encode(self.build), encoding="utf-8")
         temporary.replace(path)
         self.live_png = self.live_geometry = self.live_pose = self.live_obstacles = None
+        self.build_costmap = None
         self.pose = self.watched = None
         self.pause_layout()
+        self.keepout_detail.set("建图中的实时障碍")
         self.draw()
         session = self.build["session"]
         self.run("等待原厂开始手动建图", lambda: self.remote.call("start", session=session, on_event=self.progress.put),
@@ -1778,6 +1799,7 @@ class MapWorkbench:
                 self.status.set("点「保存地图」检查并收回这次地图")
                 return
             self.build = record
+            self.keepout_detail.set("建图中的实时障碍")
             self.status.set("正在读取本次建图预览")
 
         self.run("正在核对上次建图状态", lambda: self.remote.call("check-build", session=record["session"]), checked)
@@ -1794,9 +1816,21 @@ class MapWorkbench:
             self.record_link("map_preview", session=self.build["session"], **receipt)
         if self.clear_finished_build(self.build, result):
             return
+        costmap = result.get("costmap", {})
+        scope = COSTMAP_VIEWS[self.costmap_mode.get()]
+        is_costmap_png = costmap.get("status") == "sampled"
+        if costmap.get("scope") == scope:
+            self.build_costmap = None
+            age = costmap.get("age_s", 0.) + result.get("stream_timing", {}).get("request_ms", 0.)/1000
+            if (is_costmap_png and costmap["boot_id"] == self.boot_id and "preview" in result
+                    and age < POSE_DISPLAY_TIMEOUT_S):
+                self.build_costmap = (self.build["session"], scope, Geometry(**costmap["geometry"]),
+                                      result["preview"], costmap["stamp_ns"])
+                self.build_costmap_until = time.monotonic() + POSE_DISPLAY_TIMEOUT_S - age
         if result["status"] not in ("building", "waiting"):
             self.live_png = self.live_geometry = None
-        elif "preview" in result:
+            self.build_costmap = None
+        elif "preview" in result and not is_costmap_png:
             self.action_error.set("")
             self.live_png = result["preview"]
             self.live_geometry = Geometry(**result["geometry"])
@@ -1854,6 +1888,7 @@ class MapWorkbench:
         if self.build and self.build["session"] != session:
             return
         self.live_png = self.live_geometry = self.live_pose = self.live_obstacles = self.build = None
+        self.build_costmap = None
         self.build_preview = None
         self.draw_obstacles()
         self.draw()

@@ -951,6 +951,37 @@ def test_map_navigation_connect_does_not_reopen_a_saved_build(tmp_path, monkeypa
     finally:
         root.destroy()
 
+def test_new_map_draws_live_costmap_without_replacing_the_scan(tmp_path, monkeypatch):
+    import tkinter as tk
+    import t1_map_workbench as ui
+
+    monkeypatch.setattr(ui, 'STORE', tmp_path / 'maps.sqlite3')
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        view = ui.MapWorkbench(root, can_start_navigation=lambda: True)
+        view.link_log = tmp_path / 'link.jsonl'
+        view.boot_id = 'boot'
+        view.build = {'session': 'build'}
+        geometry = vars(Geometry(4, 3, .05, 0., 0., 0.))
+        frame = {'status': 'building', 'detail': '建图中', 'grid_stamp_ns': 1, 'geometry': geometry}
+        scan = render_grid(np.zeros((3, 4), dtype=np.int8))
+        view.preview({**frame, 'preview': scan})
+        assert view.live_png == scan and '本次扫描' in view.costmap_detail.get()
+        output = io.BytesIO()
+        Image.new('RGBA', (4, 3), (143, 20, 33, 220)).save(output, 'PNG')
+        costmap = {'scope': 'global', 'status': 'sampled', 'boot_id': 'boot', 'geometry': geometry,
+                   'stamp_ns': 2, 'age_s': .1}
+        view.preview({**frame, 'costmap': costmap, 'preview': output.getvalue()})
+        assert view.live_png == scan and '实时全局代价图' in view.costmap_detail.get()
+        assert sum(view.canvas.type(item) == 'image' for item in view.canvas.find_all()) == 2
+        view.costmap_mode.set('局部代价图')
+        view.select_layer()
+        assert sum(view.canvas.type(item) == 'image' for item in view.canvas.find_all()) == 1
+    finally:
+        root.destroy()
+
+
 @pytest.mark.parametrize("phase", ["start_requested", "building", "cancel_requested"])
 def test_owned_cancelled_session_clears_without_map_command(tmp_path, phase):
     from types import SimpleNamespace as S
@@ -1322,6 +1353,66 @@ def test_mapping_snapshot_reports_why_the_canvas_has_no_grid(publishers, grid_ns
     assert accepted is None
     assert status['preview_issue'] == reason
     assert ('恢复相机与感知' in status['detail']) is not camera_fresh
+
+
+def test_new_map_stream_reuses_bound_costmaps_for_this_scan_only(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import sys
+    from types import SimpleNamespace as S
+    from lumina import t1_map_board as board
+
+    clock = [0.]
+    monkeypatch.setattr(board.time, 'monotonic', lambda: clock[0])
+    def abstamp(ns):
+        return S(sec=0, nanosec=ns)
+
+    origin = S(position=S(x=0., y=0., z=0.), orientation=S(x=0., y=0., z=0., w=1.))
+    grid = S(info=S(width=2, height=1, resolution=.05, origin=origin),
+             header=S(frame_id='map', stamp=abstamp(20)), data=[0, 100])
+    base = [grid, 5]
+    response = S(header=S(frame_id='map', stamp=abstamp(29)), data=bytes([0, 254]),
+                 metadata=S(size_x=2, size_y=1, resolution=.05, origin=origin, map_load_time=abstamp(5)))
+    requested = []
+    client = S(service_is_ready=lambda: True, call_async=lambda _: S(
+        done=lambda: True, result=lambda: S(map=response)))
+    node = S(get_clock=lambda: S(now=lambda: S(nanoseconds=30)),
+             create_client=lambda _type, service: requested.append(service) or client)
+    backend = S(node=node, state={}, boot_id=lambda: 'boot')
+    monkeypatch.setattr(board, 'FactoryMapBackend', lambda **_: nullcontext(backend))
+    monkeypatch.setattr(board, 'subscribe_mapping_grid', lambda _: None)
+    monkeypatch.setattr(board, 'FactoryBaseReader', lambda _: S(poll=lambda: tuple(base)))
+    monkeypatch.setattr(board, 'mapping_snapshot', lambda *_: ({'status': 'building', 'grid_stamp_ns': 20}, grid))
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(GetCostmap=S(Request=object)))
+    session = 'a'*32
+    journal = tmp_path / 'data/maps/workbench' / ('session-' + session) / 'teaching-map.json'
+    journal.parent.mkdir(parents=True)
+    journal.write_text('{"task_id":"task","grid_after_ns":10}', encoding='utf-8')
+
+    def serve(_backend, _commands, _wire, sample, *, select_costmap):
+        select_costmap('global')
+        meta, scan_png = sample()
+        assert scan_png and meta['costmap']['status'] == 'waiting_for_map'
+        assert not requested
+        base[:] = [S(info=grid.info, header=grid.header, data=[100, 100]), 22]
+        meta, png = sample()
+        assert not png and meta['costmap']['status'] == 'waiting_for_map'
+        assert not requested
+        base[:] = [grid, 24]
+        sample()
+        assert requested == [board.bound_costmap_service('global')]
+        meta, png = sample()
+        assert not png and meta['costmap']['status'] == 'waiting_for_map'
+        clock[0] += 1
+        response.metadata.map_load_time = abstamp(24)
+        sample()
+        meta, png = sample()
+        assert meta['costmap']['scope'] == 'global' and meta['costmap']['status'] == 'sampled'
+        assert png != scan_png
+        with Image.open(io.BytesIO(png)) as image:
+            assert image.getpixel((1, 0)) == (143, 20, 33, 220)
+
+    monkeypatch.setattr(board, 'serve_preview_samples', serve)
+    board.serve_mapping_preview(tmp_path, session, None, None)
 
 
 def test_preview_stream_reuses_channel_and_sends_png_only_on_grid_change():
