@@ -401,6 +401,7 @@ def test_saved_map_stream_revokes_both_masks_during_same_geometry_switch(tmp_pat
 
     def create_subscription(kind, topic, callback, qos, *, callback_group=None):
         if topic == board.GLOBAL_MAP:
+            assert qos['depth'] >= 2
             subscription = S(handle=SubscriptionHandle(), msg_type=kind, raw=False)
             assert not callback_group.can_execute(subscription)
             return subscription
@@ -427,11 +428,12 @@ def test_saved_map_stream_revokes_both_masks_during_same_geometry_switch(tmp_pat
     base_data = [100, 0, -1, 0] + [0] * 12
     messages = []
 
-    def sample(sync, map_id, source):
+    def sample(sync, map_id, *sources):
         nonlocal current_map
         current_map = map_id
-        base_samples.append((S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)),
-                               info=info, data=base_data), {'source_timestamp': source}))
+        for source in sources:
+            base_samples.append((S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)),
+                                   info=info, data=base_data), {'source_timestamp': source}))
         observer.next_check = 0.
         observer.sample()
         return sync.publish()['status']
@@ -446,7 +448,9 @@ def test_saved_map_stream_revokes_both_masks_during_same_geometry_switch(tmp_pat
         payload['static_clear'] = live_keepout_mask(row, {(0, 0): 100})
         sync.update(payload)
         observer.binding.record(identity, 9, 10)
-        assert sample(sync, '3', 10) == 'waiting_for_subscribers'
+        retained = (9, 10) if identity_first else (10, 9)
+        assert sample(sync, '3', *retained) == 'waiting_for_subscribers'
+        assert not base_samples and observer.source_ns == 10
         assert list(messages[-1].data[:2]) == [1, 100]
         assert sample(sync, '4' if identity_first else '3', 10 if identity_first else 20) == 'waiting_for_map'
         assert len(messages) == (2 if identity_first else 1)

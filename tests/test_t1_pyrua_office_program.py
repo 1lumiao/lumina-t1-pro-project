@@ -33,3 +33,15 @@ def test_uses_state_from_previous_cell_and_handles_a_failed_receipt():
     plan.run('receipt = robo.goto("reception")')
     plan.run('if receipt.ok:\n    robo.report("arrived")\nelse:\n    robo.report("blocked")')
     assert called == ["blocked"]
+
+
+def test_boolean_expressions_short_circuit_and_return_operand_values():
+    called = []
+    plan = Program({'report': called.append})
+    plan.run("robo.report('ready' or missing.field)\n"
+             "robo.report(0 and missing.field)\n"
+             "robo.report((None or 'first') and 'second' and 'last')")
+    assert called == ['ready', 0, 'last']
+    with pytest.raises(ProgramError):
+        plan.run("robo.report('started')\nrobo.report(True or robo.report('hidden'))")
+    assert called == ['ready', 0, 'last']

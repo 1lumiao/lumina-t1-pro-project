@@ -41,7 +41,7 @@ def point_distance(box, points):
     return float(np.linalg.norm(clipped - points, axis=1).min())
 
 
-def handle_of(bag, handle):
+def handle_of(bag, handle, support_box=None):
     x1, y1, x2, y2 = bag.box
     hx1, hy1, hx2, hy2 = handle.box
     center_x = (hx1 + hx2) / 2
@@ -49,7 +49,8 @@ def handle_of(bag, handle):
     return (any(token in handle.phrase.split() for token in ("handle", "strap"))
             and y1 - .43 * bag.height <= hy1 <= y1 + .3 * bag.height
             and x1 - .18 * bag.width <= center_x <= x2 + .18 * bag.width
-            and .015 <= handle.area / bag.area <= .65 and hy2 < y2 - .05 * bag.height)
+            and .015 <= handle.area / bag.area <= .65 and hy2 < y2 - .05 * bag.height
+            and (support_box is None or box_distance(support_box, handle.box) <= .1 * handle.height))
 
 
 def upper_bag_region(bag, width, height):
@@ -64,14 +65,14 @@ def box_distance(first, second):
     return float(np.hypot(max(a - z, x - c, 0), max(b - w, y - d, 0)))
 
 
-def find_bag_pair(detector, frame, hands):
+def find_bag_pair(detector, frame, hands, *, support_box=None):
     height, width = frame.shape[:2]
     bags = [b for b in detector(frame, BAG_QUERY, .24) if b.width >= .025 * width
             and b.height >= .045 * height and b.area <= .36 * width * height and b.height >= .5 * b.width]
     if not bags:
         return None
     handles = detector(frame, HANDLE_QUERY, .25)
-    if hands:
+    if hands and support_box is None:
         fingertips = np.vstack([np.asarray(hand)[[4, 8, 12, 16, 20]] for hand in hands])
         pairs = [(bag.score + handle.score - gap / width, bag, handle)
                  for bag in bags if bag.score >= .32 and point_distance(bag.box, fingertips) <= .03 * width
@@ -84,11 +85,13 @@ def find_bag_pair(detector, frame, hands):
     # A distant or partly occluded grip may be too small for a whole-frame hand landmark.
     for bag in sorted(bags, key=lambda d: -d.score)[:3]:
         window = upper_bag_region(bag, width, height)
-        supported = [d for d in handles if handle_of(bag, d)]
+        supported = [d for d in handles if handle_of(bag, d, support_box)]
         if not supported:
             cropped = detector(frame, CROPPED_HANDLE_QUERY, .26, region=window)
-            supported = [d for d in cropped if handle_of(bag, d)]
+            supported = [d for d in cropped if handle_of(bag, d, support_box)]
         if supported:
+            if support_box is not None:
+                return bag, max(supported, key=lambda d: d.score)
             grip_boxes = detector(frame, HAND_QUERY, .45, region=window)
             for handle in sorted(supported, key=lambda d: -d.score):
                 if any(box_distance(handle.box, grip.box) <= .1 * handle.height for grip in grip_boxes):
@@ -99,9 +102,14 @@ def find_bag_pair(detector, frame, hands):
 def find_forearm(detector, frame):
     height, width = frame.shape[:2]
     candidates = detector(frame, FOREARM_QUERY, .25)
-    return max((d for d in candidates if d.box[1] > .55 * height and d.box[3] > .96 * height
-                and .14 * height <= d.height <= .44 * height and d.width <= .43 * width),
+    return max((d for d in candidates if in_receiving_view(d.box, width, height)),
                key=lambda d: d.score, default=None)
+
+
+def in_receiving_view(box, width, height):
+    left, top, right, bottom = box
+    return (top > .55 * height and bottom > .96 * height and
+            .14 * height <= bottom - top <= .44 * height and right - left <= .43 * width)
 
 
 def find_helper(detector, frame, forearm_box):

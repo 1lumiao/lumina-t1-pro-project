@@ -1,9 +1,10 @@
 """Collect selected offline reference assets and record exact provenance."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
-import shutil
+import os
 import zipfile
 from pathlib import Path
 
@@ -23,7 +24,15 @@ def save_exact(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--paper",
+        type=Path,
+        default=None,
+        help="Path to local 2410.06237v1.pdf (optional if references/paper/ already exists)",
+    )
+    args = parser.parse_args(argv)
     archive = ROOT / "primebot-t1.zip"
     factory_root = ROOT / "references/factory"
     records = []
@@ -78,14 +87,27 @@ def main() -> None:
     save_exact(ROOT / "references/yuanzai/dependencies/manifest.json",
                (json.dumps(dep_manifest, ensure_ascii=False, indent=2) + "\n").encode())
 
-    paper = Path(r"D:/1_science_research/move_actlearning/2410.06237v1.pdf")
     destination = ROOT / "references/paper/2410.06237v1.pdf"
-    data = paper.read_bytes()
-    save_exact(destination, data)
-    save_exact(ROOT / "references/paper/manifest.json", (json.dumps({
-        "source": str(paper), "path": destination.relative_to(ROOT).as_posix(),
-        "arxiv_version": "2410.06237v1", "sha256": sha256(data), "bytes": len(data)
-    }, ensure_ascii=False, indent=2) + "\n").encode())
+    paper_manifest = ROOT / "references/paper/manifest.json"
+    env_paper = os.environ.get("LUMINA_BUMBLE_PAPER_PDF")
+    paper = args.paper or (Path(env_paper) if env_paper else None)
+    if paper is None:
+        if destination.is_file() and paper_manifest.is_file():
+            data = destination.read_bytes()
+            recorded = json.loads(paper_manifest.read_text(encoding="utf-8"))
+            if sha256(data) != recorded.get("sha256"):
+                raise ValueError("Existing paper PDF differs from references/paper/manifest.json")
+        else:
+            raise FileNotFoundError(
+                "Missing 2410.06237v1.pdf; pass --paper <path> or set LUMINA_BUMBLE_PAPER_PDF"
+            )
+    else:
+        data = paper.read_bytes()
+        save_exact(destination, data)
+        save_exact(paper_manifest, (json.dumps({
+            "source": str(paper), "path": destination.relative_to(ROOT).as_posix(),
+            "arxiv_version": "2410.06237v1", "sha256": sha256(data), "bytes": len(data)
+        }, ensure_ascii=False, indent=2) + "\n").encode())
     print(json.dumps({"factory_reference_files": len(records), "additional_dependencies": len(dependencies),
                       "paper_sha256": sha256(data), "firmware_version": "not observed"}, indent=2))
 

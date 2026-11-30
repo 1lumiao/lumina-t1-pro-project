@@ -1,0 +1,40 @@
+{
+  "static_mesh_root": "/Scan",
+  "scan_floor_z": 0.01,
+  "scan_floor_patch": [-3.4, 1.45, -0.60, 6.10],
+  "base_height_m": 0.715,
+  "front_optical_height_m": 0.42,
+  "navigation_radius_m": 0.28,
+  "observer": [-0.95, 0.9, 3.55, 129.0, 59.0],
+  "navigation_bounds": [-3.45, 1.35, -0.5, 6.2],
+  "navigation_obstacles": [
+    [-1.70, 1.35, -0.5, 2.1],
+    [-1.35, 2.1, -0.5, 3.65],
+    [-1.30, 3.65, -0.5, 4.5],
+    [-1.58, 4.5, -0.5, 5.80]
+  ],
+  "stations": {
+    "issuer": [-2.15, 2.02, 1.5707963267948966],
+    "reception": [-2.15, 2.53, 1.5707963267948966],
+    "printer": [-2.15, 3.06, 1.5707963267948966],
+    "meeting_door": [-2.28, 3.88, 1.78],
+    "meeting_dropoff": [-2.56, 5.23, 2.04]
+  },
+  "arm_skill": {
+    "source": "取外卖 v4 / verified_map_stop / F08 / upper_pose",
+    "source_task_sha256": "bb857f787683d81600a03a0423c6bc49d0bef621ac1d890cc97dc183388d291b",
+    "forearm_link": "FR_KNEE_Link",
+    "joint_targets_rad": {
+      "FR_HIP_ROLL_Joint": 0.031,
+      "FR_HIP_PITCH_Joint": 2.636,
+      "FR_KNEE_Joint": 0.587
+    },
+    "asset_joint_zero_rad": {"FR_HIP_PITCH_Joint": 1.5707963267948966},
+    "max_velocity_rad_s": 0.49
+  },
+  "props_options": {
+    "arm_reception_offset": [0.60, 0.47],
+    "printer_object_xy": [-1.52, 3.63],
+    "door_geometry": {"center_xy": [-2.28, 4.60], "width_m": 1.28, "yaw": 1.9}
+  }
+}

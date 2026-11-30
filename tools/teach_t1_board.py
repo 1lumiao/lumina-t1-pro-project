@@ -17,7 +17,7 @@ from t1_agent_remote import (ACTIVE, ACTIVE_RUN, ROOT, cancel_teaching, close_te
                              new_session_id, recall_teaching, relearn_teaching, resume_teaching_run,
                              run_teaching, start_teaching, mark_teaching_node)
 from lumina.t1_teaching_capture import SESSION_ID
-from lumina.t1_teaching_program import BOARD_RECEIPTS_POLICY, MAP_ARRIVAL_CONDITION
+from lumina.t1_teaching_program import BOARD_RECEIPTS_POLICY, MAP_ARRIVAL_CONDITION, format_learning_gaps
 from lumina.teaching_memory import normalize_cue
 from ssh_readonly import save
 from t1_map_workbench import MapWorkbench
@@ -793,7 +793,9 @@ class BoardWorkbench:
         if not self.cue.get().strip():
             self.cue.set(cue)
         self.show_task(result["task"], result["version"])
-        self.status.set("已载入上次示教。可改填本次召回词，再点「运行测试」。")
+        limit = result.get('testable_until_step')
+        self.status.set(f'已载入可测试程序，执行至第 {limit} 步后停稳。' if limit else
+                        '已载入上次示教。可改填本次召回词，再点「运行测试」。')
         self.refresh()
 
     def clear_restore(self):
@@ -977,6 +979,8 @@ class BoardWorkbench:
         mapped = bool(self.restored and self.restored["result"].get("teaching_map", {}).get("navigation_ready"))
         readiness = ("确认元仔已在本次示教的二维地图中正确定位，现场具备本次任务所需条件，且你可以停机。" if mapped else
                      "确认元仔已回到示教起点，现场具备本次示教任务所需条件，且你可以停机。")
+        if self.restored and (limit := self.restored['result'].get('testable_until_step')):
+            readiness = f'本次只执行到第 {limit} 步，之后停稳。\n\n{readiness}'
         recording = read_record(ACTIVE).get("session") if execute else None
         discard = False
         if recording:
@@ -1170,7 +1174,7 @@ class BoardWorkbench:
                     result = None
                 if result:
                     if pending["operation"] == "learning":
-                        if result["status"] == "learned":
+                        if result["status"] in ("learned", "testable"):
                             saved = read_record(LEARNING_RETRY)
                             if saved and saved.get("source_session_id") == result.get("source_session_id"):
                                 LEARNING_RETRY.unlink(missing_ok=True)
@@ -1249,6 +1253,10 @@ class BoardWorkbench:
                             self.log('   · ' + item)
                         if not mapped and not result.get('exit_confirmed'):
                             self.log('   进度 · 后续根据实际动作和新画面确认完成；这不是禁止移动的提示。')
+                    elif event == 'program_handoff_wait':
+                        detail = f"第 {result['step']} 步 · {result['detail']}"
+                        self.status.set(detail)
+                        self.log(detail)
                     elif event == "navigation_progress":
                         source = ('备用路径 · 原厂跟踪' if result.get('source') == 'lumina_footprint_plan_factory_follow_path'
                                   else '原厂地图导航')
@@ -1380,7 +1388,7 @@ class BoardWorkbench:
                         self.run_id = result["run_id"]
                         self.status.set("示教已保存，对话投递及学习状态见「任务与回执」。")
                         self.log(f"Codex 学习运行编号  {result['run_id']}")
-                    elif result["status"] == "learned":
+                    elif result["status"] in ("learned", "testable"):
                         if result.get('source_session_id'):
                             session = result["run"].rsplit("/", 1)[-1]
                             save(RESTORE, {"task_session": session})
@@ -1392,7 +1400,10 @@ class BoardWorkbench:
                         if alignment.get("quality") == "segment_only":
                             ms = alignment["uncertainty_ns"] / 1_000_000
                             self.log(f"两板时间不确定度约 {ms:.0f} ms。关节数据按动作时间段使用。")
-                        if result.get('navigation_mode') == 'scene':
+                        if limit := result.get('testable_until_step'):
+                            self.status.set(f'已保存可测试程序。点「运行测试」执行至第 {limit} 步后停稳。')
+                            self.log(format_learning_gaps(result['learning_gaps']))
+                        elif result.get('navigation_mode') == 'scene':
                             self.status.set('场景示教已学好。回到起点后可运行测试，按阶段识别地标并判断行走。')
                         elif result.get('teaching_map'):
                             self.status.set('示教、地图和转弯路线已保存。在本图内正确定位后可运行。'
@@ -1401,6 +1412,11 @@ class BoardWorkbench:
                             self.log('对应地图 · ' + result['teaching_map']['map']['map_id'])
                         else:
                             self.status.set("学习已保存到板端。可关闭重开工作台，再召回或运行测试。")
+                    elif gaps := result.get('learning_gaps'):
+                        self.log(format_learning_gaps(gaps))
+                        numbers = '、'.join(str(number) for number in sorted({gap['step'] for gap in gaps}))
+                        retry = '可点「重试上次学习」。' if self.failed_learning_run() else ''
+                        self.status.set(f'草案已保存。第 {numbers} 步仍缺执行证据，详情见「任务与回执」。{retry}')
                     else:
                         self.log(result.get("error", result["status"]))
                         detail = (str(result.get("error") or "").strip() or result["status"]).splitlines()[-1]

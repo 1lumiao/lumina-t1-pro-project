@@ -3,6 +3,8 @@ import copy
 import threading
 import time
 
+from .t1_upper_compensation import UpperCompensation
+
 
 class HoldCompletion:
     def __init__(self, hold_id):
@@ -21,8 +23,11 @@ class HoldCompletion:
 
 
 class UpperHold:
-    def __init__(self, publish, check, cancelled):
+    def __init__(self, publish, check, cancelled, *, reset=None, compensation=None):
         self.publish, self.check, self.cancelled = publish, check, cancelled
+        self.reset = reset
+        self.compensation = compensation or UpperCompensation()
+        self.applied = None
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.target = None
@@ -41,8 +46,9 @@ class UpperHold:
             self._end_target()
             self.hold = HoldCompletion(hold_id)
             self.target = (dict(positions), dict(efforts))
+            self.applied = self.compensation.efforts(efforts)
             self.events.append({'event': 'hold', 'time_ns': time.time_ns(),
-                                'positions_rad': dict(positions), 'efforts_nm': dict(efforts)})
+                                'positions_rad': dict(positions), 'efforts_nm': dict(self.applied)})
 
     def pause(self):
         # Serializes with publishing, so no obsolete hold frame follows a new trajectory.
@@ -51,6 +57,8 @@ class UpperHold:
             self.events.append({'event': 'trajectory_handoff', 'time_ns': time.time_ns()})
 
     def _end_target(self, fault=None):
+        if self.reset is not None:
+            self.reset()
         if self.target is not None:
             self.target = None
             self.hold.fault = fault
@@ -73,7 +81,8 @@ class UpperHold:
                     'hold_id': self.hold.id if self.hold else None,
                     'hold_fault': self.hold.fault if self.hold else None,
                     'target_positions_rad': dict(self.target[0]) if self.target else None,
-                    'feedforward_effort_nm': dict(self.target[1]) if self.target else None}
+                    'requested_effort_nm': dict(self.target[1]) if self.target else None,
+                    'feedforward_effort_nm': dict(self.applied) if self.target else None}
 
     def _run(self):
         previous = None
@@ -82,7 +91,7 @@ class UpperHold:
             with self.lock:
                 if self.target is not None:
                     try:
-                        self.check()
+                        measured = self.check()
                         if self.stop_event.is_set():
                             return
                         if self.cancelled():
@@ -93,7 +102,10 @@ class UpperHold:
                         sending = time.monotonic()
                         if previous is not None:
                             self.max_gap_s = max(self.max_gap_s, sending - previous)
-                        self.publish(*self.target)
+                        positions, base = self.target
+                        efforts = self.compensation.update(base, positions, measured, sending)
+                        self.publish(positions, efforts)
+                        self.applied = efforts
                         self.frames += 1
                         previous = sending
                     except Exception as error:

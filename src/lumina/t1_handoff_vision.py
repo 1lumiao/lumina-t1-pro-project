@@ -224,8 +224,8 @@ class HandoffVision:
             pixels = self.torch.zeros((1, 3, size, size), device=self.device)
             self.predictor.forward_image(pixels)
 
-    def start(self):
-        return HandoffTrack(self)
+    def start(self, *, track_bag=False):
+        return HandoffTrack(self, track_bag=track_bag)
 
     def close(self):
         self.prompt_worker.shutdown(cancel_futures=True)
@@ -233,8 +233,9 @@ class HandoffVision:
 
 
 class HandoffTrack:
-    def __init__(self, vision):
+    def __init__(self, vision, *, track_bag=False):
         self.vision = vision
+        self.track_bag = track_bag
         self.state = None
         self.boxes = {}
         self.index = 0
@@ -248,13 +249,16 @@ class HandoffTrack:
     def seed_boxes(self, rgb, hands, existing):
         detector = self.vision.detector
         found = {}
-        if 'handle' not in existing and (pair := find_bag_pair(detector, rgb, hands)):
+        if not self.track_bag and 'handle' not in existing and (pair := find_bag_pair(detector, rgb, hands)):
             # The bag locates the handle during initialization. Once the
             # handle has a prompt, the validated rule reads the handle mask.
             found['handle'] = pair[1].box
         if 'forearm' not in existing and (arm := find_forearm(detector, rgb)):
             found['forearm'] = arm.box
         arm_box = found.get('forearm', existing.get('forearm'))
+        if self.track_bag and 'bag' not in existing and arm_box:
+            if pair := find_bag_pair(detector, rgb, hands, support_box=arm_box):
+                found['bag'], found['handle'] = pair[0].box, pair[1].box
         checked = bool(arm_box and 'helper_hand' not in existing)
         if checked:
             if helper := find_helper(detector, rgb, arm_box):
@@ -283,7 +287,8 @@ class HandoffTrack:
             self.helper_checked |= checked
             self.boxes.update(found)
             self.pending = None
-        if self.pending is None and len(self.boxes) < len(OBJECTS) - 1 and index - self.last_seed_index >= 4:
+        expected_objects = len(OBJECTS) if self.track_bag else len(OBJECTS) - 1
+        if self.pending is None and len(self.boxes) < expected_objects and index - self.last_seed_index >= 4:
             job = self.vision.prompt_worker.submit(self.seed_boxes, rgb, hands, self.boxes.copy())
             self.pending = job, index, rgb, stamp_ns
             self.last_seed_index = index

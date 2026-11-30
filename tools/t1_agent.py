@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from lumina.teaching_memory import (export_memory, memory_is_retired, normalize_cue, recall_memory,
                                     retire_memory, reusable_action_blocks, save_memory)
 from lumina.teaching_session import write_json
+from lumina.t1_task_checkpoint import last_run_event
+from lumina.t1_teaching_program import BOARD_RECEIPTS_POLICY, format_learning_gaps
 from lumina.t1_teaching_capture import (cancellation_file, capture, capture_ready_for_learning, discard_capture,
                                         learning_lock_path, mark_capture, mark_node, session_path,
                                         start_capture, status, stop_capture)
@@ -25,6 +27,7 @@ from lumina.t1_teaching_capture import (cancellation_file, capture, capture_read
 def remember(memory, run, cue, draft, *, require_program=False, source_session=None):
     session = json.loads((run / 'session.json').read_bytes())
     gaps = list(draft.get('learning_gaps', ()))
+    testable_until = 0
     if require_program:
         from lumina.teaching_session import mapped_learning_gaps, unmeasured_upper_joints
         from lumina.t1_teaching_program import validate_program
@@ -50,9 +53,29 @@ def remember(memory, run, cue, draft, *, require_program=False, source_session=N
                     break
     if gaps:
         write_json(run / 'proposal.json', {**draft, 'learning_gaps': gaps})
-        return {'status': 'blocked', 'proposal_preserved': True, 'learning_gaps': gaps,
-                'error': '示教方案已保留，尚未学成可执行版本。' + '。'.join(
-                    f'第 {item["step"]} 步 {item["action"]} · {item["reason"].rstrip("。")}' for item in gaps)}
+        if require_program:
+            outstanding_hold = False
+            first_gap = min(gap['step'] for gap in gaps)
+            for number, step in enumerate(steps[:first_gap - 1], 1):
+                if step['kind'] == 'navigation' and not session.get('teaching_map', {}).get('navigation_ready'):
+                    break
+                handoff = step.get('handoff_kind')
+                holding_action = any(item['action'] in ('upper_joint', 'upper_pose')
+                                     and item['parameters'].get('finish', 'hold') == 'hold'
+                                     for item in (step.get('action_block') or {}).get('actions', ()))
+                if handoff == 'delivery':
+                    outstanding_hold = False
+                elif handoff == 'pickup' or holding_action:
+                    outstanding_hold = True
+                if not outstanding_hold:
+                    testable_until = number
+        if not testable_until:
+            return {'status': 'blocked', 'proposal_preserved': True, 'learning_gaps': gaps,
+                    'error': '示教草案已保存。部分步骤仍缺执行证据。' + format_learning_gaps(gaps)}
+        draft = {**draft, 'task': {**draft['task'], 'steps': steps[:testable_until]},
+                 'pyrua_program': {**draft['pyrua_program'], 'cells': draft['pyrua_program']['cells'][:testable_until]},
+                 'testable_until_step': testable_until, 'learning_gaps': gaps,
+                 'execution_policy': BOARD_RECEIPTS_POLICY}
 
     def prepare(version):
         temporary = run / ".task-pending.zip"
@@ -66,6 +89,9 @@ def remember(memory, run, cue, draft, *, require_program=False, source_session=N
 
     version = save_memory(memory, cue, draft, prepare=prepare, restore=restore_package)
     result = {"status": "learned", "version": version, "task": draft["task"], "package": "task.zip"}
+    if testable_until:
+        result.update(status='testable', testable_until_step=testable_until, learning_gaps=gaps,
+                      proposal_preserved=True)
     if program := draft.get('pyrua_program'):
         result['pyrua_program'] = program
     if policy := draft.get('execution_policy'):
@@ -91,7 +117,7 @@ def select_run_task(workspace, memory, cue, task_session, *, pinned=False):
     # The wake phrase may differ from the saved cue, so resolve using the package cue.
     source = task.get("source_session_id", task["session_id"])
     latest = None
-    if not pinned:
+    if not pinned and not task.get('testable_until_step'):
         try:
             latest_version, latest = recall_memory(memory, task["cue"], source_session_id=source)
         except ValueError:
@@ -134,31 +160,6 @@ def recorded_terminal(run):
         pass
     event = last_run_event(run, "run_terminal")
     return event.get("result") if event else None
-
-
-def last_run_event(run, name):
-    try:
-        with (run / "run-events.jsonl").open("rb") as stream:
-            marker = f'"event": "{name}"'.encode()
-            position = stream.seek(0, os.SEEK_END)
-            head = b""
-            while position:
-                size = min(position, 65536)
-                position -= size
-                stream.seek(position)
-                lines = (stream.read(size) + head).split(b"\n")
-                head = lines.pop(0) if position else b""
-                for line in reversed(lines):
-                    if marker in line:
-                        try:
-                            packet = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(packet, dict) and packet.get("event") == name:
-                            return packet
-    except OSError:
-        pass
-    return None
 
 
 @contextmanager
@@ -459,6 +460,9 @@ def main():
     learning.add_argument("--detached-worker", action="store_true", help=argparse.SUPPRESS)
     recall = commands.add_parser("recall")
     recall.add_argument("cue")
+    improve = commands.add_parser("improve-task", help="从已有运行回执改进所选任务的失败步骤")
+    improve.add_argument("--task-session", required=True)
+    improve.add_argument("--failure-run", required=True, help="原运行编号或工作台回执目录")
     commands.add_parser("clock")
     camera_ready = commands.add_parser("camera-ready")
     camera_ready.add_argument("--output", type=Path)
@@ -506,6 +510,7 @@ def main():
     relearn.add_argument("cue")
     relearn.add_argument("--run-id", required=True)
     relearn.add_argument("--source-session-id")
+    relearn.add_argument("--failure-run", help="根据这次执行的失败回执重学原示教")
     relearn.add_argument("--notes")
     relearn.add_argument("--discard-version", type=int)
     relearn.add_argument("--detach", action="store_true")
@@ -522,6 +527,7 @@ def main():
     running = commands.add_parser("run")
     running.add_argument("cue")
     running.add_argument("--task-session", help="Use this saved task version and the entered cue for this run")
+    running.add_argument("--improvement-sources", type=json.loads, default=[], help=argparse.SUPPRESS)
     running.add_argument('--ace-grounding', action='store_true')
     running.add_argument("--intrinsics", type=Path, required=True)
     running.add_argument("--execute", action="store_true", help="Explicitly enable factory movement and speech")
@@ -532,6 +538,7 @@ def main():
     running.add_argument("--motion-relay", action="store_true", help=argparse.SUPPRESS)
     running.add_argument("--upper-peer", action="store_true", help=argparse.SUPPRESS)
     running.add_argument("--run-id")
+    running.add_argument("--resume-run", help="Continue from the last confirmed step of this previous run")
     running.add_argument("--listen", action="store_true")
     running.add_argument("--detach", action="store_true")
     running.add_argument("--detached-worker", action="store_true", help=argparse.SUPPRESS)
@@ -543,7 +550,36 @@ def main():
         parser.error('本次路线需要指定对应的示教版本会话')
 
     workspace = args.workdir.resolve()
+    if args.command == 'relearn' and args.failure_run is not None:
+        try:
+            failed_run = session_path(workspace, args.failure_run)
+            if args.failure_run == args.run_id or not failed_run.is_dir():
+                raise ValueError('失败反馈需指定已有且与本次重学不同的运行编号')
+        except ValueError as error:
+            print(json.dumps({'status': 'blocked', 'error': str(error)}, ensure_ascii=False))
+            return 1
     memory = workspace / "data" / "teaching" / "memory.sqlite3"
+    if args.command == 'improve-task':
+        from lumina.t1_step_improvement import package_identity, record_failure
+
+        try:
+            selected = session_path(workspace, args.task_session)
+            package = selected / 'task.zip'
+            if not package.is_file():
+                package = selected.with_name('board_' + selected.name) / 'task.zip'
+            identity = package_identity(package)
+            if identity['session_id'] != selected.name:
+                raise ValueError('任务包与所选版本会话不一致')
+            failed = Path(args.failure_run)
+            if not failed.exists():
+                failed = session_path(workspace, args.failure_run)
+            change = record_failure(memory.parent, package, failed, identity=identity)
+            result = {'status': 'improvement_saved' if change else 'no_applicable_improvement',
+                      'step_improvement': change, 'motion_commands_sent': False}
+        except (OSError, ValueError, KeyError, BadZipFile, sqlite3.Error) as error:
+            result = {'status': 'blocked', 'error': str(error), 'motion_commands_sent': False}
+        print(json.dumps(result, ensure_ascii=False))
+        return int(result['status'] == 'blocked')
     if args.command == "control-check":
         import rclpy
         from rosidl_runtime_py.utilities import get_message
@@ -837,7 +873,7 @@ def main():
 
             if args.command == "learn":
                 draft = learn_task(args.video, run, args.notes, "", model_id, model_call=model, cue=args.cue,
-                                   require_program=True)
+                                   require_program=True, experience_memory=memory.parent)
             else:
                 from fcntl import LOCK_EX, LOCK_NB, flock
                 from lumina.t1_teaching_evidence import extract_recording
@@ -856,7 +892,7 @@ def main():
                                                     output=run if run != recording else None)
                         draft = learn_evidence(session, run, "", model_id, model_call=model, require_heading=True,
                                                cue=args.cue, reusable_skills=reusable_action_blocks(memory, args.cue),
-                                               require_program=True)
+                                               require_program=True, experience_memory=memory.parent)
                     saved_cue = run / "teaching-cue.json"
                     if not saved_cue.exists():
                         write_json(saved_cue, {"cue": args.cue})
@@ -878,6 +914,7 @@ def main():
                     source_ref = json.loads(source_file.read_bytes())
                     if (source_ref["cue"] != args.cue or
                             (args.source_session_id is not None and source_ref["session_id"] != args.source_session_id) or
+                            source_ref.get("failure_feedback_run_id") != args.failure_run or
                             source_ref.get("discard_version") != args.discard_version or
                             source_ref.get("notes") != args.notes):
                         raise ValueError("本次重新学习已绑定另一组学习输入")
@@ -897,6 +934,13 @@ def main():
                     if (cue_file.is_file() and
                             normalize_cue(json.loads(cue_file.read_bytes())["cue"]) != normalize_cue(args.cue)):
                         raise ValueError("所选原示教与本次召回词不一致")
+                failure_feedback = None
+                if args.failure_run is not None:
+                    from lumina.t1_failure_feedback import feedback_for_relearning
+
+                    failure_feedback = feedback_for_relearning(failed_run, run, source,
+                                                              source_ref.get('failure_feedback_run_id'))
+                    source_ref['failure_feedback_run_id'] = args.failure_run
                 if not source_file.is_file():
                     if args.discard_version is not None:
                         source_ref["discard_version"] = args.discard_version
@@ -926,7 +970,8 @@ def main():
                         reference_goal = original_plan["task"]["goal"]
                     draft = learn_evidence(evidence, run, "", model_id, model_call=model, require_heading=True,
                                            reference_goal=reference_goal, cue=args.cue,
-                                           reusable_skills=reusable_action_blocks(memory, args.cue), require_program=True)
+                                           reusable_skills=reusable_action_blocks(memory, args.cue), require_program=True,
+                                           failure_feedback=failure_feedback, experience_memory=memory.parent)
                 result = remember(memory, run, args.cue, draft, require_program=True, source_session=source.name)
                 if args.discard_version is not None:
                     result["discarded_version"] = args.discard_version
@@ -941,10 +986,15 @@ def main():
             package, version = select_run_task(workspace, memory, args.cue, args.task_session,
                                                pinned=args.route_binding is not None)
             from lumina.t1_visual_runtime import execute_task
+            from lumina.t1_step_improvement import (load_step_improvements, package_identity,
+                                                   record_failure, verify_step_improvements)
 
-            write_json(run / "task-source.json", {"session_id": package.parent.name, "version": version,
-                                                   "run_cue": args.cue, "requested_session_id": args.task_session,
-                                                   "release": str(ROOT)})
+            identity = package_identity(package)
+            changes = (load_step_improvements(memory.parent, package, identity=identity,
+                                              sources=args.improvement_sources) if args.execute else {})
+            write_json(run / "task-source.json", {**identity, "run_cue": args.cue,
+                                                  "requested_session_id": args.task_session,
+                                                  "step_improvements": changes, "release": str(ROOT)})
             print(json.dumps({"event": "task_selected", "session_id": package.parent.name,
                               "version": version, "requested_session_id": args.task_session,
                               "run_cue": args.cue}, ensure_ascii=False), flush=True)
@@ -963,7 +1013,22 @@ def main():
                     result = execute_task(package, args.intrinsics, run, model, True, args.max_decisions,
                                           native_waypoints=args.native_waypoints,
                                           goal_check_enabled=runtime.get('goal_check_enabled', True),
-                                          route_binding=args.route_binding)
+                                          route_binding=args.route_binding,
+                                          step_improvements=changes,
+                                          resume_from=session_path(workspace, args.resume_run) if args.resume_run else None)
+                    try:
+                        if changes:
+                            result['step_improvements'] = changes
+                            checks = verify_step_improvements(memory.parent, package, run, result, identity=identity)
+                            summaries = [{k: v for k, v in row.items() if k != 'step_receipt'} for row in checks]
+                            result['step_improvement_checks'] = summaries
+                            result['verified_step_improvements'] = [row for row in summaries if row['status'] == 'verified']
+                        if result['status'] in ('failed', 'blocked'):
+                            change = record_failure(memory.parent, package, run, result=result, identity=identity)
+                            if change:
+                                result['step_improvement'] = change
+                    except (OSError, ValueError, KeyError, BadZipFile, sqlite3.Error) as error:
+                        result.setdefault('evidence_errors', {})['step_improvement'] = str(error)
             else:
                 result = execute_task(package, args.intrinsics, run, model, False, args.max_decisions,
                                       native_waypoints=args.native_waypoints,
@@ -976,6 +1041,8 @@ def main():
                   "proposal_preserved": (run / "proposal.json").is_file()}
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, BadZipFile) as error:
         result = {"status": "blocked", "error": str(error)}
+    if args.command == 'relearn' and args.failure_run is not None:
+        result['failure_feedback_run_id'] = args.failure_run
     publish_result(run, result)
     print(json.dumps(result, ensure_ascii=False))
     return 1 if result["status"] in ("blocked", "failed") else 0

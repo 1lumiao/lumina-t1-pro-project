@@ -101,9 +101,15 @@ def load_vision(assets, device, grounding_device=None, grounding_size=800, groun
                          grounding_size=grounding_size, grounding_half=grounding_half)
 
 
-def main():
+def asset_paths(manifest):
+    paths = json.loads(manifest.read_text(encoding='utf-8'))
+    return {key: (manifest.resolve().parent / path).resolve() for key, path in paths.items()}
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--assets', type=Path, required=True,
+    parser.add_argument('--remote-url', help='Windows inference endpoint, e.g. http://127.0.0.1:35117')
+    parser.add_argument('--assets', type=Path,
                         help='JSON manifest containing the local model paths')
     parser.add_argument('--profile', type=Path, default=ROOT / 'configs/t1_agent_rgbd.json')
     parser.add_argument('--port', type=int, required=True)
@@ -115,26 +121,42 @@ def main():
     parser.add_argument('--grounding-size', type=int, default=800,
                         help='Short image edge for the initial GroundingDINO model')
     parser.add_argument('--grounding-half', action='store_true', help='Use FP16 GroundingDINO weights on CUDA')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 < args.port <= 65535 or not 0 < args.observe_seconds < float('inf'):
         parser.error('需要有效的本地端口和观测限时')
     if args.grounding_size < 32:
         parser.error('初始定位图片的短边需至少 32 像素')
     if args.grounding_half and not (args.grounding_device or args.device).startswith('cuda'):
         parser.error('GroundingDINO 的半精度权重需要 CUDA')
-    paths = {key: (args.assets.resolve().parent / path).resolve()
-             for key, path in json.loads(args.assets.read_bytes()).items()}
-    vision = load_vision(paths, args.device, args.grounding_device, args.grounding_size, args.grounding_half)
+    vision = observer = None
+    if args.remote_url is not None:
+        from lumina.t1_remote_handoff import RemoteHandoffObserver, remote_address
+        try:
+            remote_address(args.remote_url)
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        if args.assets is None:
+            parser.error('本地推理需要 --assets')
+        vision = load_vision(asset_paths(args.assets), args.device, args.grounding_device,
+                             args.grounding_size, args.grounding_half)
     try:
-        with factory_frames(json.loads(args.profile.read_bytes())) as (frames, clock_ns):
-            observer = HandoffObserver(frames, vision.start, clock_ns=clock_ns, timeout_s=args.observe_seconds)
+        with factory_frames(json.loads(args.profile.read_text(encoding='utf-8'))) as (frames, clock_ns):
+            if args.remote_url is not None:
+                observer = RemoteHandoffObserver(frames, args.remote_url, clock_ns=clock_ns,
+                                                 timeout_s=args.observe_seconds)
+            else:
+                observer = HandoffObserver(frames, vision.start, clock_ns=clock_ns, timeout_s=args.observe_seconds)
             with HandoffServer(args.port, observer) as server:
                 print(json.dumps({'status': 'ready', 'model': MODEL, 'port': args.port}), flush=True)
                 server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        vision.close()
+        if vision is not None:
+            vision.close()
+        elif observer is not None:
+            observer.close()
 
 
 if __name__ == '__main__':

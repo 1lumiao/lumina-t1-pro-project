@@ -1277,6 +1277,16 @@ def configure_upper_peer(brain, motion):
     put(motion, authorized_path, b"\n".join([*preserved, authorized]) + b"\n")
 
     lock = shlex.quote(remote_path(motion.base, "runs", ".motion.lock"))
+    if not changed:
+        probe_pid = execute_capture(
+            motion.client,
+            "bash --noprofile --norc -c " + shlex.quote(
+                f"pid=$(systemctl --user show -p MainPID --value {unit} 2>/dev/null || echo 0); "
+                "[ \"$pid\" -gt 0 ] 2>/dev/null && tr '\\0' ' ' < /proc/\"$pid\"/cmdline 2>/dev/null || true"),
+            timeout=10,
+        )
+        running_cmd = probe_pid["stdout"] if probe_pid["exit_code"] == 0 else ""
+        changed = motion.release not in running_cmd
     if changed:
         shell(motion, f"flock -n {lock} bash -c " + shlex.quote(
             f"set -e; systemctl --user daemon-reload; systemctl --user enable {unit}; systemctl --user restart {unit}"))
@@ -1301,6 +1311,17 @@ def deploy_direct_control(*, dynamic_keepout=False):
             raise RuntimeError('两块板的发布版本不一致')
         upper_peer = configure_upper_peer(connection.brain, motion)
         keepout = configure_factory_keepout(connection.brain) if dynamic_keepout else None
+        # The factory image can report a disabled unit file even when the user
+        # manager has loaded its default.target.wants link (including legacy installs).
+        wants = execute_capture(connection.brain.client, "systemctl --user show default.target -p Wants --value",
+                                timeout=5)
+        if wants["exit_code"] != 0:
+            raise RuntimeError(wants["stderr"].strip() or "无法读取大脑板开机目标")
+        if {"lumina-site-map.timer", "lumina-site-map.service"}.intersection(wants["stdout"].split()):
+            boot = connection.brain.run(["site-map", "enable-boot"])
+            if boot.get("status") != "enabled":
+                raise RuntimeError("大脑板未确认刷新开机地图服务")
+            receipts["brain"]["site_map_boot"] = boot
     result = {"status": "deployed", "boards": receipts, "upper_peer": upper_peer}
     if keepout is not None:
         result["factory_keepout_profiles"] = keepout

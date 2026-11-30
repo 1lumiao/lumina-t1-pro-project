@@ -15,8 +15,8 @@ import xml.etree.ElementTree as ET
 
 import mujoco
 import numpy as np
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.extend([str(ROOT/'src'),str(ROOT/'tools'),'D:/anaconda3/Lib/site-packages'])
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.extend([str(ROOT/'src'),str(ROOT/'tools')])
 import cv2
 import certifi
 from PIL import Image,ImageDraw,ImageFont

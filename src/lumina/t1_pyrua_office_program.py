@@ -67,6 +67,10 @@ class Program:
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             self._check_value(node.operand)
             return
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+            for operand in node.values:
+                self._check_value(operand)
+            return
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
             self._check_value(node.left)
             self._check_value(node.comparators[0])
@@ -88,6 +92,13 @@ class Program:
             return value
         if isinstance(node, ast.UnaryOp):
             return not self._value(node.operand)
+        if isinstance(node, ast.BoolOp):
+            is_and = isinstance(node.op, ast.And)
+            for operand in node.values[:-1]:
+                value = self._value(operand)
+                if bool(value) != is_and:
+                    return value
+            return self._value(node.values[-1])
         equal = self._value(node.left) == self._value(node.comparators[0])
         return equal if isinstance(node.ops[0], ast.Eq) else not equal
 

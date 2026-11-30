@@ -184,7 +184,7 @@ def extract_recording(recording, notes="", external=None, *, output=None, naviga
         last_state = key
     nodes = teaching_nodes(recording, mc, start, end)
     video_file = recording / 'video-frames.jsonl'
-    video_rows = [json.loads(line) for line in video_file.read_text().splitlines()] if video_file.is_file() else []
+    video_rows = [json.loads(line) for line in video_file.read_text(encoding='utf-8').splitlines()] if video_file.is_file() else []
     video_rows.sort(key=lambda row: row['source_ns'])
     video_times = [row['source_ns'] for row in video_rows]
 

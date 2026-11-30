@@ -345,6 +345,33 @@ class MapRouteProgress:
     def complete(self, step):
         return bool(self.receipts.get(step)) and self.next(step) is None
 
+    def at_verified_stop(self, navigation, arrival_action_id, *, after_ns):
+        """Check the current same-map pose against the last stop selected for this run."""
+        from .t1_map_navigation import HEADING_TOLERANCE_RAD, POSITION_TOLERANCE_M
+
+        if not arrival_action_id or not self.receipts:
+            return False
+        stage = max(self.receipts)
+        if not self.complete(stage):
+            return False
+        arrival = self.receipts[stage][-1]
+        if (arrival.get('action_id') != arrival_action_id or arrival.get('stop_confirmed') is not True
+                or arrival.get('verified') is not True or arrival.get('map_id') != self.route['map']['map_id']):
+            return False
+        goal = arrival.get('goal_map')
+        if not isinstance(goal, dict) or any(type(goal.get(key)) not in (float, int) or
+                not math.isfinite(goal[key]) for key in ('x_m', 'y_m', 'yaw_rad')):
+            return False
+        try:
+            pose = navigation.wait_localized_pose(after_ns=after_ns)
+            return (navigation.current_map() == arrival['map_id']
+                    and math.hypot(pose['x'] - goal['x_m'], pose['y'] - goal['y_m']) <= POSITION_TOLERANCE_M
+                    and abs(angle(pose['yaw'] - goal['yaw_rad'])) <= HEADING_TOLERANCE_RAD)
+        except InterruptedError:
+            raise
+        except (RuntimeError, OSError, ValueError):
+            return False
+
     def assess(self, step, definition, capture_ns, current_pose=None):
         final = self.goals(step)[-1]
         receipts = self.receipts.get(step, [])

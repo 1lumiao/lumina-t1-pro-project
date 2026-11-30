@@ -50,11 +50,12 @@ def test_action_decision_advances_steps_without_hidden_model_checks(tmp_path, mo
     telemetry=[{'id':ref,'offset_ms':i*1000,'joint_change':{'ordered_joint_samples':{
         'FL_HIP_PITCH_Joint':[[i*1000,.1+i,.2,.3]]}}} for i,ref in enumerate(('F01','F02'))]
     with ZipFile(package,'w') as z:
-        z.writestr('task.json',json.dumps({'schema_version':1,'version':1,
+        z.writestr('task.json',json.dumps({'schema_version':1,'version':1,'cue':'door',
             'session_id':'20261112_204014_teaching_c3dd0a66',
             'task':{'goal':'approach and move arm','steps':steps},
             'frames':[{'id':ref} for _, ref in stage_refs], 'demonstration_telemetry':telemetry}))
         for _, ref in stage_refs:z.writestr('frames/'+ref+'.png',picture.getvalue())
+    monkeypatch.setattr('lumina.t1_map_navigation.factory_boot_id', lambda: 'decision-replay-boot')
     monkeypatch.setitem(sys.modules,'rclpy',SimpleNamespace(init=lambda:None,shutdown=lambda:None,
         create_node=lambda *a,**k:SimpleNamespace(destroy_node=lambda:None,
             get_service_names_and_types=lambda:[],get_topic_names_and_types=lambda:[],

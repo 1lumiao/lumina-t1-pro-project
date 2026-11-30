@@ -114,8 +114,6 @@ class BumbleGsam:
         from groundingdino.util.inference import predict
         from groundingdino.util.misc import clean_state_dict
         from groundingdino.util.slconfig import SLConfig
-        from segment_anything import SamPredictor, build_sam_hq_vit_b
-
         if "cuda" in (dino_device, sam_device) and not torch.cuda.is_available():
             raise RuntimeError("the selected GSAM devices require the project CUDA runtime")
         if dino_device == "cuda":
@@ -155,6 +153,10 @@ class BumbleGsam:
         evidence.update(torch=torch.__version__, bumble_wrapper_sha256=digest,
                         dino_missing_keys=state.missing_keys, dino_unexpected_keys=state.unexpected_keys)
         self.dino.to(dino_device).eval()
+        if sam_device is None:
+            return
+        from segment_anything import SamPredictor, build_sam_hq_vit_b
+
         sam = build_sam_hq_vit_b()
         # The upstream checkpoint was saved with CUDA tensor locations.
         sam.load_state_dict(torch.load(assets / "sam_hq_vit_b.pth", map_location="cpu", weights_only=True))

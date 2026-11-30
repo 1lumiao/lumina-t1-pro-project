@@ -16,7 +16,7 @@ from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial.transform import Rotation
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "references/primebot-t1-model/xml/scene_plane.xml"
 UPRIGHT = Rotation.from_euler("y", -90, degrees=True)
 ARMS = ("FL", "FR")

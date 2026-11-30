@@ -131,6 +131,61 @@ def test_missing_workbench_credentials_reports_setup_without_connecting(tmp_path
         t1_agent_remote.brain_connection()
 
 
+@pytest.mark.parametrize(('failure', 'bootstrap'), [('installation', None), ('wrong-host-key', None),
+                                                      (None, None), (None, '192.0.2.9')])
+def test_setup_motion_mdns_changes_only_the_address_after_pinned_ssh(tmp_path, monkeypatch, capsys, failure, bootstrap):
+    from paramiko import SSHException
+    import ssh_readonly
+
+    store = tmp_path / 'robot-access.dpapi.json'
+    stored_host = 'yuanzai-motion.local' if bootstrap else '192.0.2.7'
+    original = {'schema_version': 1, 'protection': 'Windows DPAPI CurrentUser', 'boards': {
+        'motion_control': {'username': 'run', 'host': stored_host, 'port': 2222,
+                           'host_key_sha256': 'SHA256:' + 'M' * 43, 'password_dpapi': 'synthetic-motion'},
+        'brain': {'username': 'run', 'host': '10.1.1.101', 'host_key_sha256': 'SHA256:' + 'B' * 43,
+                  'password_dpapi': 'synthetic-brain', 'via_motion_control': True}}}
+    store.write_text(json.dumps(original), encoding='utf-8')
+    events = []
+
+    def connect(target, login, **_):
+        host = target['host']
+        events.append(('connect', host, target['port'], target['host_key_sha256']))
+        assert login.username == 'run'
+        if host == 'yuanzai-motion.local' and failure == 'wrong-host-key':
+            raise SSHException('Host fingerprint does not match the configured board')
+        return types.SimpleNamespace(host=host, close=lambda: events.append(('close', host)))
+
+    def run_setup(client, command, **kwargs):
+        events.append(('setup', client.host, command))
+        assert 'allow-interfaces=wlan0' in kwargs['input_text']
+        assert 'publish-aaaa-on-ipv4=no' in kwargs['input_text']
+        return {'exit_code': 1 if failure == 'installation' else 0, 'stderr': 'systemd error' if failure == 'installation' else '',
+                'stdout': 'active\nenabled\n' if not failure or failure == 'wrong-host-key' else ''}
+
+    monkeypatch.setattr(ssh_readonly, 'read_login', lambda *_: Login('run', 'offline-secret'))
+    monkeypatch.setattr(ssh_readonly, 'connect_pinned', connect)
+    monkeypatch.setattr(ssh_readonly, 'execute_capture', run_setup)
+    argv = ['ssh_readonly.py', 'setup-motion-mdns', '--credentials', str(store)]
+    if bootstrap:
+        argv.extend(['--bootstrap-address', bootstrap])
+    monkeypatch.setattr(sys, 'argv', argv)
+
+    assert ssh_readonly.main() == (2 if failure else 0)
+    pin = 'SHA256:' + 'M' * 43
+    deployment_host = bootstrap or stored_host
+    assert events[:3] == [('connect', deployment_host, 2222, pin),
+                           ('setup', deployment_host, 'sudo -n /bin/bash -s'), ('close', deployment_host)]
+    if failure != 'installation':
+        assert events[3] == ('connect', 'yuanzai-motion.local', 2222, pin)
+    else:
+        assert len(events) == 3
+    if failure is None:
+        original['boards']['motion_control']['host'] = 'yuanzai-motion.local'
+        assert events[-1] == ('close', 'yuanzai-motion.local')
+    assert json.loads(store.read_text(encoding='utf-8')) == original
+    assert 'offline-secret' not in capsys.readouterr().out
+
+
 @pytest.mark.skipif(os.name != 'nt', reason='requires Windows DPAPI')
 def test_first_configuration_saves_password_for_the_current_windows_user(tmp_path, monkeypatch, capsys):
     import ssh_readonly

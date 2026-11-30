@@ -62,6 +62,6 @@ F04 门帘与把手分别为 0.983、0.615；F06 灭火器箱 0.654；F12 面板
 - `runs/20261112_p3_som_comparison_001/`：CPU DINO、CUDA SAM；固定类别；同轮 DS/ACE 基线真实调用。
 - `runs/20261112_p3_som_comparison_002/`：相同查询及权重的 CUDA PyTorch 注意力分支；DS SoM 重新实际调用，基线注明复用 `_001`。
 - `runs/20261112_p3_som_comparison_003/`：真实 DS 目标预选→逐目标 GPU 分割→真实 DS 编号选择；基线同样明确来自 `_001`。
-- `tools/benchmark_som_local.py`、`benchmark_som_api.py`、`score_som_benchmark.py`：可重跑入口。每批协议先于该批推理保存，后续改动保留在下一批。
+- `tools/benchmarks/benchmark_som_local.py`、`tools/benchmarks/benchmark_som_api.py`、`tools/benchmarks/score_som_benchmark.py`：可重跑入口。每批协议先于该批推理保存，后续改动保留在下一批。
 
 本地 CV 能明显缩短候选生成时间，用户指出的目标预选也改善候选覆盖。当前配置在该小样本中仍未达到 DS＋ACE 的目标完整性，包含两次 DS 调用时总耗时也没有领先。维持已有生产流程，不据此扩大部署。下一步先在现场授权下核对 Orin 的 CUDA 环境和原厂运行资源，再以可行的板端模型/分辨率测相同指标；对于小目标漏检和盆栽部分/整体歧义应另设开发与验证样本，避免在这 4 张图上继续调到通过后当作泛化成绩。

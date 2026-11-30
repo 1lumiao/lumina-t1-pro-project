@@ -8,6 +8,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,9 +18,9 @@ import mujoco
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-# Reuse installed media packages without installing into the other project's venv.
-if Path('D:/anaconda3/Lib/site-packages').exists():
-    sys.path.append('D:/anaconda3/Lib/site-packages')
+if extra_site := os.environ.get('LUMINA_EXTRA_SITE_PACKAGES'):
+    if Path(extra_site).exists():
+        sys.path.append(extra_site)
 import cv2
 import imageio_ffmpeg
 

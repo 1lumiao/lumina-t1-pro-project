@@ -1,8 +1,143 @@
 # 当前状态
 
-后续发布涉及本机示教工作台的更新时，按用户要求由 Codex 直接重开工作台，并确认正常入口可用。现场建图和运动仍由操作者发起。
+**2026-11-30 P2/P5 · 已保存任务失败后的局部改进（#0018）。** 正常运行可将视觉步骤因证据不足退出的终态登记到任务长期记忆，以包 SHA-256、步骤号、失败运行和修订编号追踪。下一次运行在该步骤提示调整，按新回执复核原条件。另一运行实际经历恢复并满足原谓词后，才将该方法登记为已验证经验。[运行入口](../tools/t1_agent.py) · [局部修订与复验](../src/lumina/t1_step_improvement.py) · [学习输入读回](../runs/20261130_p2_p5_task_improvement_001/learning-memory-readback.json)<br>取外卖 v5 的[实机终态](../runs/dialogue_20261129_220658_teaching_f01b61f7/terminal.json)中，第 2 步左肩低约 4.76°，4 帧确认可承接。第 3 步缺少交接证据，原图未保存。本机已登记仅针对第 3 步的修订 `a8db7381…`，保留原包与通过步骤。6 趟正常工作台离线回放覆盖接袋、蓝盒巡检自然失败后自动改进、直接通过与明确阴性。接袋后续现场观测、净空和导航为模拟。13 个关联测试文件共 373 项通过。[修订来源](../runs/20261130_p2_p5_task_improvement_001/local-selected-task.json) · [回放与独立回执](../runs/20261130_p2_p5_task_improvement_001/workbench-replay.json) · [回归](../runs/20261130_p2_p5_task_improvement_001/final-regression.txt)<br>本机工作台已重开并选中 v5。候选发布 `665b2caa446bf4c9` 的 74 个清单文件通过本地打包检查，55 个 Python 文件编译通过。双板部署因固定主机名解析失败中断，两个已知局域网地址的 SSH 也超时。本轮未下发运动。下一步在网络恢复后运行 `python -X utf8 tools/t1_agent_remote.py deploy --control`，读回双板版本和板间握手，再由操作者发起带袋试验。[发布尝试](../runs/20261130_p2_p5_task_improvement_001/deployment.json) · [连通性](../runs/20261130_p2_p5_task_improvement_001/network.json) · [工作台](../runs/20261130_p2_p5_task_improvement_001/workbench-reopened.json)
+
+## 2026-11-29 第 3 讲《视觉语言导航》连贯重构与启元生态扩充
+
+以 [第3讲 视觉语言导航 (2).pptx](<../ppt/第3讲 视觉语言导航 (2).pptx>) 为底稿，严格沿用北邮原风格完成连贯性重排、启元生态扩充、公式页结构化视觉补强与实机 Demo 动图融入，保留原件未动（未纳入电梯口 Gazebo Demo）。2026-11-30 完成第二轮课堂可讲授性精调，已直接更新 126 页主成品 [第3讲 视觉语言导航（连贯与启元生态版）.pptx](<../ppt/第3讲 视觉语言导航（连贯与启元生态版）.pptx>)。
+
+核心改动：① 调整第 2 章页序，将「最终停止与沿途最近位置」移至仿真引擎演进之后、评测指标之首；② 清除人机味模板句、否定句式与自证表述，全套顶部折行重叠清零；③ 从原始论文 PDF（BUMBLE、Nav2、Habitat、R2R、VLN-CE、nDTW、DUET、CoRL 2020 Sim-to-Real、NaVILA）提取高相关性原图替换简陋框框与 S060/S068/S069 卡通门，S005 改为三任务对等对照表，S007 恢复原北邮导航闭环图，重绘 S009 里程计累积漂移/地图校正曲线与 S012 二维刚体坐标变换图，S054 剥离送袋 Demo 仅讲启元仿真平台能力，重构 S075–S079 过门案例收口并自然引出 DUET/VLMaps/NavGPT/NaVILA 四大研究主线；④ 第 109 页采用用户提供的实机取外卖全程实拍动图（270×480、72 帧、4.47 MB）。
+
+验证情况：全量 126 页离线 QA、文字重叠与风格扫描全部归零（越界 0、图片变形 0、空公式 0、残留 LaTeX 0、孤字换行 0、顶部折行重叠 0、缺失页码 0、缺失页眉 0、人机味 0、否定句式 0，4 段内嵌 GIF 逐帧解码通过）；WPS Presentation COM 导出 60 页重点页高清 PNG 并逐张人工复检 S005/S009/S012/S054/S068/S078 等关键改造页通过。本轮仅离线课件制作，4 段 GIF 全屏放映流畅度待试讲确认。
+
+交接约定与入口：底稿固定为 `ppt/第3讲 视觉语言导航 (2).pptx`，延续北邮风格与内嵌轻量 GIF。原构建脚本位于 `tmp/vln_v2_20261129/`。<br>**2026-11-30 课堂修订。** 基于 [首次衔接修订](<../ppt/第3讲 视觉语言导航（连贯与启元生态版·衔接修订）.pptx>)，删去双门算例中画面没有的沙发和第 70 页重复释义，在第 71 页标出起点、行进方向和 B 门前停车区。再审全套 126 页，精修 78 页的重复解释、预防性措辞与转场。第 38 页换为同一厨房回放的入口帧，第 72–77 页由机载画面接过门几何与回执，第 109–122 页按接袋位、门区、桌边和交接顺序讲解。试讲使用 [课堂修订课件](<../ppt/第3讲 视觉语言导航（连贯与启元生态版·课堂修订）.pptx>)。PowerPoint 16.0 正常打开并导出 126 页，改动文字无越界，原公式、母版和内嵌 GIF 保留。 [双门修订入口](../tmp/vln_v2_20261129/cross-page/revise.py) · [全套精修入口](../tmp/vln_v2_20261129/cross-page/polish.py) · [验证回执](../tmp/vln_v2_20261129/cross-page/polish-check.json)
+
+## 2026-11-29 P1 地图 3 双发布者底图绑定
+
+用户在发布 `5524d439e6489643` 实测切图和重定位成功。绑定的 map_server 样本为 `1795941799827749965`，同图 aimrt_vslam 在进入 kLoc 前重新发布 `1795941800670745639`，导致位姿与禁行图持续等待。在 `65e13b4cc3faadf1` 实测底图与双代价图源戳全部对齐并成功发车至门口（`20261129_172554_teaching_3485e996`），修复 [t1_native_navigation.py](../src/lumina/t1_native_navigation.py) 第 172 行 `numpy.ndarray(uint8[16])` UUID 比较（[test_t1_map_navigation.py](../tests/test_t1_map_navigation.py) 136 passed）并零运动部署至 `06729cb39103211e`（`site_map_boot` 自动刷新 `enabled`）后，第 1 步在 `20261129_174812_teaching_37ef1286` 实测完美到点（误差 `0.21 m`、`0.02 rad`、`stop_confirmed=true`）；但第 2 步伸臂时因 [t1_dialogue_remote.py](../tools/t1_dialogue_remote.py) 中继启动 `watch_program()` 抢在 `_start()` 写入 `board-release.json` 前误以旧模式开启运控 `control-session` 提前创建运行目录，导致板间 `upper-peer-server` 报「本次运控会话已退出，未留下停稳回执」。现已修复 `LiveRunBridge._uses_board_upper_peer()`（4 个关联测试文件 146 passed），清理无动作空会话、重启运控 `lumina-upper-peer.service` 并重开本机示教工作台。
+
+跨图保留停止旧定位、确认 kDefault 和 SwitchCurMap 的顺序。同图或跨图启动后等待新鲜 kLoc 状态，再调用 LoadNaviMap。绑定时核对地图 ID、调用后的发布时间、与存档逐格一致的内容，以及复读时仍为同一样本。工作台显式加载会重新取得发布，可修复旧记录。两路保留样本按 DDS 源戳取最新，两张代价图各自核对已应用源戳。双板部署入口读取大脑板用户 default.target 的 Wants，仅当地图 timer 或旧地图 service 已启用时刷新开机单元。[加载与绑定](../src/lumina/t1_map_navigation.py) · [部署入口](../tools/t1_agent_remote.py)
+
+离线 pytest 共 28 个关联文件、642 项通过。双发布时序与门口正常入口 19 项复核通过，覆盖 base_first、id_first、old_master 和两张代价图先后更新。发布哈希用例在首轮同进程测试出现一次子进程超时，独立复跑及所在文件 92 项均通过。测试临时目录已清理。待另行授权后再做板端 ROS 2 插件编译和地图 3 实测，核对位姿蓝箭头、禁行图和两张代价图的最终源戳。21:21:00 工作台记录等待地图，21:23:13 地图 3 首次绘出定位蓝点，至 21:23:37 连续 105 帧为 `localized`。本轮只查本机实测回执，等待期间的板端加载时间及 DDS 源戳未采集，下次复现时需对照这两项。[地图连接记录](../runs/20261129_211949_p1_map_workbench_9cb81280/link.jsonl) · [定位记录](../runs/20261129_211949_p1_map_workbench_9cb81280/blue-point.jsonl) · [时序回归](../tests/test_t1_map_navigation.py) · [观察器与禁行图](../tests/test_t1_map_workspace.py) · [开机单元刷新](../tests/test_t1_live_control_entry.py)
+
+## 2026-11-29 P1 开机地图恢复跨图切换（SwitchCurMap）修复与双板部署
+
+针对开机恢复地图 `3` 报错「原厂加载已受理，尚未收到本次底图和地图 ID」，只读排查确认两处原因：① 11-27 17:40 板端新建地图 `4` 后原厂 `/robot/data/keyinfo/MapManagerModule/current_map` 变为 `4`，而原 `load_selected()` 未先停止旧图定位，也未调用原厂切图服务 `/aimdk_5Fmsgs/srv/SwitchCurMap`，导致 `/navi/loadmap` 虽在 53 ms 内发布了地图 `3` 底图，但 `GetCurrentMap` 仍持续返回 `4` 直至 12 秒超时；② 大脑板 `lumina-site-map.service` 与 `lumina-camera-ready.service` 仍指向 11-26 旧版 `380ae94b9e89ab7d`。
+
+已联合本机桌面版 Codex（`codex.exe exec`，会话 `01a2265a-0287-7df0-a42c-4453eb8c128e`）修改 [t1_map_navigation.py](../src/lumina/t1_map_navigation.py) 与 [test_t1_map_navigation.py](../tests/test_t1_map_navigation.py)：跨图加载（`active_map != self.map_id`）时若旧图仍在定位则先调用 `MMStopLocalization` 等至 `kDefault`，再依次执行 `SwitchCurMap(map_id)`、`LoadNaviMap`、`MMStartLocalization(map_id)`；若开机首轮定位被拒后的重试阶段原厂不重发同图 `/map`，则复用本次启动、同地图版本、加载开始后的匹配底图。
+
+验证与部署状态：
+- **离线通过**：23 个关联测试文件 `629 passed`（0 failed）。
+- **真机零运动部署与只读核验通过**：已部署版本 `5524d439e6489643` 至大脑板与运控板，`control-check` 与 `upper-peer-probe` 均返回 `ready`、`motion_commands_sent=false`；大脑板已执行 `site-map enable-boot`，`lumina-site-map.service`、`lumina-camera-ready.service` 与轻量视觉代理 `start-observer.sh`（`active`）均已切换至 `5524d439e6489643`。
+- **待现场验证**：本开机未自动触发切图或运动；下一步由操作者在工作台「地图导航」点一次地图 `3` 的「加载并定位」，或在下次重启后验收跨图自动恢复与蓝箭头就绪。
+
+## 2026-11-28 P2 启元 T1 变形爬楼跟拍 Isaac Sim 双视角演示
+
+联合本机桌面版 Codex（`codex.exe exec`，会话 `01a220bd-c10a-7f81-93eb-45f1a37d2010`、`01a220c7-c176-7ca2-91d1-ce1e6a4e75da`、`01a22245-029d-7e22-be07-22ccc185064a`），通过 Tailscale 远程 72 号机（`deeptouch6@100.119.239.77`，RTX 4080 SUPER，Isaac Sim 6.2.0）完成启元 T1 Pro「一楼人形跟拍 → 楼梯口双足变四足 → 四足逐级爬两跑楼梯 → 二楼恢复人形继续跟拍」双视角运动学演示。复用现成 Revit 官方双层建筑模型（`rac_advanced_sample_project.ifc`，26 级楼梯，0.146 m 级高 × 0.300 m 踏深 × 1.60 m 净宽）、NVIDIA 官方写实骨骼人物 `F_Business_02` 及原厂完整 12 自由度 + 双轮 `T1-V2` 模型，新增 [t1_stair_film.py](../tools/sim_nav/t1_stair_film.py)、[t1_stair_motion.py](../tools/sim_nav/t1_stair_motion.py) 与 [t1_isaac_stair_film.json](../configs/t1_isaac_stair_film.json)，未改动 `src/`。
+
+离线仿真验证（首版 `runs/20261128_t1_stair_film_001/`、v2 `runs/20261128_t1_stair_film_002/` 与最终 v3 `runs/20261128_t1_stair_film_003/`）：最终版成片 [dual-view-demo.mp4](../runs/20261128_t1_stair_film_003/dual-view-demo.mp4)（36.5 秒、1920×540、20 fps、H.264 `yuv420p`）730 帧本地全帧解码通过，七个回传文件 SHA-256 与 72 号机一致。按用户审片意见完成四项修正并实测核验（[v3 指标](../runs/20261128_t1_stair_film_003/metrics.json)）：① 双足严格满足两轮差速非完整约束（1F 沿 `+X` 纯直退 + 原地转向、2F 原地转向 + 沿 `-X` 纯直行，316 个双足间隔最大横向速度 `9.36e-17 m/s`，轮速误差 `3.12e-6 m/s`）；② 人形直立手臂改为体侧自然垂放（髋俯仰 `1.57 rad`、膝角 `-0.14 rad`、外展 `±0.12 rad`）；③ 明确区分「一二楼人形拍摄态」与「变形/爬楼暂停转场态」——1F/2F 共 304 帧点亮 3D REC 灯、云台跟人、叠加 `● REC`/取景框/绿框并连续计时，变形/爬楼/起身共 426 帧熄灭 REC 灯、云台平滑回正固定前视、撤掉 REC/取景框/跟踪框并显示 `⏸ STANDBY · 暂停录制` 且时码冻结在 `00:00:07:09`（二楼首帧续计）；④ 爬楼段保留机身步态起伏与横滚/俯仰微振，636 个支撑足样本对 CAD 踏面最大误差 `2.01e-7 m`。左视角 730/730 帧可见 T1，右机载视角 1F/2F 跟拍人物 100% 全身入画；[九帧拼图](../runs/20261128_t1_stair_film_003/qa_contact_sheet.jpg) 与高清单帧人工审图通过，新增脚本（582 / 375 行）AST 与零硬编码路径检查通过。本次仅为离线运动学视觉演示，不替代真机原厂运控双足↔四足变形与爬楼动力学验收；后续上真机前需在目标楼梯实测原厂 `BIPED_TO_QUADRUPED` 与 `QUADRUPED_LOCOMOTION_TERRAIN` 通过率。
+
+## 2026-11-29 第 3 讲《视觉语言导航》PowerPoint 打开修复
+
+配套 [逐页详解讲稿](<../ppt/第3讲 视觉语言导航（逐页详解讲稿）.docx>) 按实际播放顺序覆盖第 1–118 页，含 21 处公式、读图和案例展开解释。已用 Microsoft Word 排版为 28 页并检查渲染。老师过稿时可按标题导航与课件同步翻阅。 [对应课件](<../ppt/第3讲 视觉语言导航 (2).pptx>)
+
+从用户截图指定的 118 页课件复现 Microsoft PowerPoint 打开失败。第 53–54 页缺少形状树的 `p:nvGrpSpPr`，补回该元素。原稿与修正版逐部件对照，仅这两个页面的结构改变，公式、图片和三段 GIF 保留。本机 Microsoft PowerPoint 16.0 以 `OpenAndRepair=False` 打开全部 118 页，并导出封面、公式和修复页检查。后续试讲使用此修正版，课件再编辑后沿用 Microsoft PowerPoint 打开验证。 [修正版](<../ppt/第3讲 视觉语言导航（PowerPoint 修正版）.pptx>)
+
+## 2026-11-28 第 3 讲《视觉语言导航》元仔案例衔接版联合优化
+
+与本机桌面版 Codex（`codex.exe exec`，会话 `01a220c5-bcf6-7b02-9e64-8192360ebaa2`、`01a220d9-45f7-7b21-863c-0b6032610ca8`、`01a220e4-51bd-7223-81e7-666c45b1b779`）联合完成《机器人认知计算》第 3 讲《视觉语言导航》PPT 的原风格优化，保留原件 [元仔案例衔接版](<../ppt/第3讲 视觉语言导航（元仔案例衔接版）.pptx>)，交付 [优化版课件](<../ppt/第3讲 视觉语言导航（PowerPoint 修正版）.pptx>)（共 118 页，严格沿用北邮模板配色、字号与母版）。
+
+核心改动：修正 S92 NaVILA 表 IV 外部观测条件（Go2 为 LiDAR、H1 为 Height Scan）；在 S71 嵌入裁切后的归档门洞开口识别实景图并理顺像素与深度反投影步骤；将 S114 改造为 R2R / VLN-CE / 元仔取外卖返程三方对照表；S94 总览补齐 NavGPT-2；S02 重绘覆盖全课四章的可编辑总览路线图；S08/S42/S115 补齐闭环反馈箭头；S99 拆分大脑板规划与运控板执行并加双反馈回线；修复 S53 两处重叠、S17 图注贴近、S98 间距拥挤与全套 OMML 一元加减号排版；彻底清除 S104 内部编号 `S4W1`（含 XML 形状名），校准 S53–S54、S70–S77、S107–S113 的时间归属、静态复算与误差推导（9.52 cm / 9.24°）；统一全套 113 页正文右上角章节页眉、66 处脚注引用格式，消除 26 处孤字换行，并将 55 条重复参考资料去重归并为 4 组 35 条（S116–S118，分列 Anderson 2018 的 R2R 与 SPL 两篇论文）。
+
+验证情况：全量离线结构 QA（118 页越界 0、图片变形 0、空公式 0、残留 LaTeX 0、内部编号 0、文本重叠 0、顶部孤字换行 0、缺失页眉 0、3 段内嵌 GIF 102/112/197 帧逐帧解码通过）、WPS Presentation COM 全量 118 页 1280×720 PNG 导出与 10 张总览拼图人工复检通过、Codex 只读交叉核验 6 项指标通过（修正其检出的 S104 XML 名称残余后复测零命中）。本轮仅离线课件制作，未连接或驱动机器人；3 段内嵌 GIF 的全屏放映动态流畅度留待试讲时现场确认。
+
+## 2026-11-28 P2/P3/P5 视觉卸载 Windows GPU 与四层闭环改造
+
+联合本机桌面版 Codex（`codex.exe exec`，第一波会话 `01a220a2-6363-7431-bfe4-06ff33cd3d78`、第二波会话 `01a220b5-2f88-7e23-abfc-2bb738cffffb`）完成五项系统改造并实机零运动联调通过：
+
+1. **交接视觉推理卸载到 Windows RTX 4060**：新增 [t1_remote_handoff.py](../src/lumina/t1_remote_handoff.py)、[t1_windows_vision_server.py](../tools/t1_windows_vision_server.py) 和 [run_windows_vision_server.ps1](../tools/run_windows_vision_server.ps1)，扩展 [t1_handoff_observe.py](../tools/t1_handoff_observe.py) 支持 `--remote-url` 纯采图代理模式（大脑板不加载 `torch`/`mediapipe`/`cv2`），并通过 SSH 反向端口转发打通大脑板 `127.0.0.1:35117` 至本机 RTX 4060。实机联调修正了空场景观察窗口到期时最后一帧抛出 503 的边界（已收到远端帧且窗口到期时平滑返回最新 200 回执）。
+2. **第一层上肢异常保护闭环**：新增 [t1_upper_protection.py](../src/lumina/t1_upper_protection.py) 与 [t1_upper_protection.json](../configs/t1_upper_protection.json)，接入 [t1_factory_tools.py](../src/lumina/t1_factory_tools.py) 轨迹循环与 [t1_upper_hold.py](../src/lumina/t1_upper_hold.py) 100 Hz 持位循环，覆盖瞬时力矩（28 Nm）、持续过载（18 Nm / 0.15 s）和跟踪卡滞（0.35 rad / 0.40 s），触发当帧停发并上报故障，重复读回同一帧不累计时长。
+   - **2026-11-29 P2/P3/P5 上肢重力与负载补偿，离线通过并完成双板零运动部署 `46a5cbf47cf875dc`。** 运行 `20261129_180911_teaching_ca1c8151` 左肩实际角差 +0.08301 rad，前馈 0、实测 +1.7143 N·m。轨迹及持位积分增益分别为 40、20 N·m/(rad·s)，限速 4、2.5 N·m/s，单关节补偿限幅 ±6 N·m。0.10 s 一阶模型中，左肩抬至 2.63593 rad 后 0.31 s 验证通过，误差 0.02774 rad；额外挂载 2.5 N·m 后 1.08 s 回到容差，取走后瞬态上抬峰值 0.1014 rad、1.02 s 回到容差；硬卡滞停发，回位末帧为 0 N·m。12 个离线测试文件共 259 项通过；双板零运动部署 `46a5cbf47cf875dc`（`control-check`、`upper-peer-probe` 均 `ready`/`motion_commands_sent=false`，`site_map_boot` 自动刷新 `enabled`）并重开工作台。21:24 的[实机终态](../runs/dialogue_20261129_212401_teaching_3b79b95d/terminal.json)确认同一发布到门口并停稳，第 2 步左肩目标 2.63593 rad、实测 2.55415 rad，差 0.08178 rad，超过 0.05 rad 容差上限。末帧补偿指令 +2.638 N·m、实测 +1.714 N·m。到位和持位均未获确认，任务随即阻塞并交还原厂 WBC，未进入接袋。通用程序已接入持续持位动作的效果恢复：按本步声明的动作后证据复核，接袋前的单臂准备动作按对应前臂的实时画面验收。原始第 5 版包和同趟伸臂回执经工作台回放，未知及姿态过低时保持第 2 步，同一持位控制器继续修正；视觉通过才接袋。晚间原回执没有同步相机图，补用历史右目 RGB 的 56 帧 RTX 实际推理和一个合成低姿态样本，后续交接与导航为模拟。其他操作的自定义观测、明示重试、取消及失去持位均有回归。按随后现场授权，大脑板和运控板已部署 `f9c4a1121bc859a0`，两板 control-check 与板间 upper-peer-probe 均 ready，开机地图服务 enabled。大脑板相机代理进程读回同一发布，左右前臂观测已登记。Windows 视觉桥已刷新，工作台已重开并选回第 5 版。真实右目经板端代理和 Windows 模型返回 HTTP 200，新鲜帧上左右可承接状态均为未知。本次部署全程零运动。随后工作台[22:06 实机运行终态](../runs/dialogue_20261129_220658_teaching_f01b61f7/terminal.json)显示，第 2 步左肩目标 151.03°、实测 146.27°，同一持位期间[4 帧视觉观测](../runs/dialogue_20261129_220658_teaching_f01b61f7/board-readback/decision-004/perception-evidence.json)确认左前臂可接袋并进入第 3 步，本趟未触发不可接袋时的调整。随后[交接识别](../runs/dialogue_20261129_220658_teaching_f01b61f7/board-readback/decision-005/perception-evidence.json)末次提手与前臂边缘有 962 像素重叠，但提手未通过可见判据，没有指尖距离，挂稳证据 0 帧。该次模型服务返回 HTTP 200，任务侧回执校验失败并标为不可重试。板端运行目录只留数值，无该次相机画面可复查。程序在第 3 步阻塞，停稳并释放上肢，未返程。22:28 单独只读采样保留了 115 帧和原始模型应答：有效判定帧过期时服务返回空时间戳及全未知事实。相同原始应答在旧版本触发永久错误，新版本保留本步并重新观测。[真机应答对比](../runs/20261129_p2_p5_handoff_receipt_recovery_001/board-receipt-comparison.json) · [相机核验](../runs/20261129_p2_p5_handoff_receipt_recovery_001/live-camera.json)。实际 22:08 的原图和校验前应答未保存。第 5 版同运行持位复看已经用该趟动作及视觉数值在工作台离线验证，新有效回执及返程为模拟。[回放](../runs/20261129_p2_p5_handoff_receipt_recovery_001/workbench-replay.json)。新学和重学入口加载[项目长期经验](../configs/t1_teaching_lessons.json)，普通蓝盒巡检回放跨过采样超时和连续不确定画面，等到目标可见，用同一步骤核验。[跨任务验收](../runs/20261129_p2_p5_handoff_receipt_recovery_001/general-check.txt)。[最终回归](../runs/20261129_p2_p5_handoff_receipt_recovery_001/final-regression.txt) 210 项通过。双板已确认基础交接修复版本 b6f14b3543d7075e。最终通用版 ae9e6d79ccda6363 已加入学习经验配置与普通视觉步骤恢复，发布期间板间 SSH 失联，最终双板版本未读回。[发布状态](../runs/20261129_p2_p5_handoff_receipt_recovery_001/final-deploy-status.json)。同网恢复后先核对该发布的双板摘要与学习输入，完成部署读回后按现场指令执行带袋试验。[双板部署](../runs/20261129_p2_p5_held_pose_recovery_001/deployment.json) · [实时视觉回执](../runs/20261129_p2_p5_held_pose_recovery_001/live-vision-probe.json) · [工作台重开](../runs/20261129_p2_p5_held_pose_recovery_001/workbench-reopened.json)。[工作台与实测回执回放](../runs/20261129_p2_p5_held_pose_recovery_001/workbench-replay.json) · [视觉逐帧结果](../runs/20261129_p2_p5_held_pose_recovery_001/gpu-vision.json) · [关联回归](../runs/20261129_p2_p5_held_pose_recovery_001/regression.txt)。[实测回执](../runs/dialogue_20261129_180911_teaching_ca1c8151/dialogue-progress.json) · [补偿器](../src/lumina/t1_upper_compensation.py) · [回归测试](../tests/test_t1_upper_compensation.py)
+3. **第二层学习契约固化**：[teaching_session.py](../src/lumina/teaching_session.py)、[t1_teaching_program.py](../src/lumina/t1_teaching_program.py) 与 [learning-rules.md](../skills/robot-teaching-learning/references/learning-rules.md) 正式支持并规范步骤级 `recovery_prompt` 和 `after_action.max_retries`（0–3），确保后续新示教默认学出带恢复引导与有界重试的闭环程序。
+4. **第三层任务级主动恢复与防串任务断点续跑**：新增 [t1_task_checkpoint.py](../src/lumina/t1_task_checkpoint.py) 并接入 [t1_visual_runtime.py](../src/lumina/t1_visual_runtime.py) 与 [t1_agent.py](../tools/t1_agent.py)。交接持续未知每 20 秒主动语音引导（每步最多 3 次，播报失败不中断持位）；操作后 `mismatch` 按配额停稳重派；每步确认后写单运行目录 `checkpoint.json`，全新启动永远从第 1 步开始，仅显式 `--resume-run` 且通过 `boot_id`、任务会话/版本、非终态、30 分钟时效、路线绑定及当前持位/定位校验后才允许续跑。
+5. **第四层跨次运行失败样本回流闭环**：新增 [t1_failure_feedback.py](../src/lumina/t1_failure_feedback.py) 并接入 `t1_agent.py relearn --failure-run`，自动提取失败步骤的现场回执和 `failure-*` 图像（与示教 `Fxx` 帧隔离）并校验原示教一致性，直接送入重学流程生成修正版任务。
+
+离线验证：全量 `python -m pytest` 回归 **980 passed, 3 skipped**（+ 本轮远端窗口收尾专项补测 32 passed，总计 981 项通过，3 项主动倾听因 Anaconda PyTorch CUDA DLL 加载失败跳过），`python tools/verify_project.py` 通过，`configs/t1_agent_files.json` 共 71 项文件与传递依赖完整。RTX 4060 离线 10 Hz 接袋回放直连 **3.80 秒**、SSH 桥接 **3.89–3.91 秒**确认挂稳与松手。
+
+真机零运动部署与端到端实测：双板部署发布版本 `a2f27136e77bc82e`，大脑板与运控板 `control-check` 及 `upper-peer-probe` 均返回 `ready`、`motion_commands_sent=false`。大脑板 `start-observer.sh` 已切换至轻量代理模式（原本地 CUDA 脚本保留为 `start-observer.sh.local-cuda.bak`），本机 RTX 4060 推理与反向桥接服务已启动。实机端到端 `/observe` 请求 `bag_transferred`（大脑板实时右目 → 轻量代理 → SSH 隧道 → Windows RTX 4060 → 回传大脑板）返回 **HTTP 200**（`ELAPSED_S=18.01`，`capture_ns=1795846617375138890`，18 秒内完成 **46 次** GroundingDINO 定位更新，较板端本地 14 次提升 3.3 倍）。大脑板观测进程 RSS 降至 **74.7 MB**，整板可用内存由 529 MiB 提升至 **1988–2027 MiB**（净释放约 1.46 GB），Swap 降至 771 MiB。已通过大脑板原生 `remember()` 将 11-27 自主「取外卖」候选（`20261127_002100_teaching_e347a11f`）注册为「取外卖」**第 5 版**（保留第 4 版），大脑板独立进程 `recall` 与 `task.zip` SHA-256（`9975fd0886da3099...`）均已核对一致，本机工作台默认载入已切换至第 5 版（原 v4 选择备份于 `workbench-restore.v4.bak.json`）。本轮零运动指令；真机带载上肢保护阈值标定、实际挂袋/取袋端到端执行与断点实机续跑仍待现场站立定位后按授权验收。
+
+## 2026-11-28 P2/P3/P5 示教程序执行缺陷修复与双板同步
+
+联合本机桌面版 Codex（`codex.exe exec`，会话 `01a2207d-c245-72a3-98fb-c23bc67f8381`）修复示教程序编译与运行链路中的 4 项代码缺陷并同步双板：
+
+1. **可调站位接 `learned_action` 中断**：[t1_visual_runtime.py](../src/lumina/t1_visual_runtime.py) 改用 `anchor_id` 匹配最终停靠锚点，避免 `adaptive` 站位（带随机后缀 `id`、偏移或预检路径）因字典全等比较失败而丢失 `block_arrival` 导致后续动作块 `blocked`。
+2. **动作块拓扑限制**：[teaching_session.py](../src/lumina/teaching_session.py)、[t1_teaching_program.py](../src/lumina/t1_teaching_program.py) 与 [t1_visual_runtime.py](../src/lumina/t1_visual_runtime.py) 放宽 `verified_map_stop` 以支持同站位跨播报/交互/连续动作块复用到达回执，并新增 `trigger="stationary"` 支持首步或无前置导航的停稳动作块，继续限定 `ARRIVAL_SKILL_TOOLS` 上肢白名单。
+3. **PyRUA 布尔表达式与学习纠错**：[t1_pyrua_office_program.py](../src/lumina/t1_pyrua_office_program.py) 安全支持 `and`/`or` 短路求值；[teaching_session.py](../src/lumina/teaching_session.py) 将学习解析纠错重试上限从 1 次增至 2 次。
+4. **交接永久配置故障不再原地死等**：[t1_program_perception.py](../src/lumina/t1_program_perception.py) 新增 `permanent_observation_error`，[t1_visual_runtime.py](../src/lumina/t1_visual_runtime.py) 在遇到未登记模型或无效配置时立即 `blocked` 并停稳收尾，保留正常 `unknown`/`mismatch`、临时网络错误和局部代价图受阻时的原地持位等待。
+
+离线验证：定向 10 个测试套件 **293 passed**；全量 `python -m pytest` 回归 **896 passed, 3 skipped**（3 项主动倾听因本机 Anaconda PyTorch CUDA DLL 加载失败跳过），`python tools/verify_project.py` 通过。
+
+真机零运动同步与只读核验：经固定局域网名 `yuanzai-motion.local`（`192.168.5.57`）连通双板，使用 `python -X utf8 tools/t1_agent_remote.py deploy --control` 部署发布版本 `f907cd2fc1144db6`，大脑板与运控板 `control-check` 及 `upper-peer-probe` 均返回 `ready`、`motion_commands_sent=false`。同步将大脑板 `start-observer.sh` 升级指向 `f907cd2fc1144db6`、在 `perception-models.json` 补齐 `bag_transferred` 事实并重启 `lumina-efficienttam-observe.service`；实机只读 `/observe` 探针请求 `bag_transferred` 返回 **HTTP 200**（耗时 18.08 秒，14 次实时 GroundingDINO 更新，`capture_ns=1795842699718432222`，空场景返回 `null`），服务 `active` 无 OOM，整板剩余可用内存约 529 MiB。当前大脑板 `lumina-site-map.service`（仍指向旧版 `380ae94b9e89ab7d`）停在 `waiting_for_odom` 等待操作者通过原厂 App 让元仔站立。本轮未发任何运动、建图或加载指令；真实站立定位、开机服务更新、带载过门、托袋承载及交付识别仍待现场授权真机验收。
+
+## 2026-11-28 P0 文档历史归档、tools 目录分层与核心大文件拆分
+
+完成第三批结构整理。将 `docs/STATUS.md` 中 2026-11-05 至 2026-11-22 的 1038 行历史记录归档至 `docs/history/STATUS_ARCHIVE_20261105_20261122.md`（主文件从 475 KB 缩减至约 119 KB），并同步更新 6 处跨文档锚点链接；将 `docs/PROJECT_PLAN.md` 第 1、6 节中 2026-11-22 及之前的 303 行历史变更归档至 `docs/history/PROJECT_PLAN_CHANGELOG_20261110_20261122.md`（主文件从 114 KB 缩减至约 42 KB），保留核心计划结构不变。将 `tools/` 下 40 个非 T1 主线脚本按主题移入 `tools/q1_dance/`（19 个）、`tools/sim_nav/`（10 个）和 `tools/benchmarks/`（11 个），同步修正 11 个脚本的 `parents[1]` 路径与文档引用，移除 `tools/benchmarks/benchmark_t1_elevator_sim.py` 和 `tools/simulate_t1_door_proposals.py` 中的硬编码 `D:/anaconda3` 路径，并新增 `tools/README.md` 目录索引。将 `tools/t1_map_workbench.py` 中的 SSH 连接、流式预览与图层辅助抽离为 `tools/t1_map_connection.py`（350 行），将 `src/lumina/t1_visual_runtime.py` 中的 ROS2 传感器与运控接口层抽离为 `src/lumina/t1_robot_interface.py`（548 行），保留原模块重新导出，并将 `src/lumina/t1_robot_interface.py` 同步加入 `configs/t1_agent_files.json`（共 66 项）。
+
+本地离线验证：全量 `python -m pytest` 回归 **882 passed, 3 skipped**（3 项因本机 Anaconda PyTorch CUDA DLL 加载失败跳过），兼容旧命令 `python -m pytest -o "pythonpath=src tools" tests/test_office_pyrua_audit.py` 通过（4 passed），`python tools/verify_project.py` 通过，220 个 Python 文件 AST 语法检查通过，`configs/t1_agent_files.json` 66 项文件与传递依赖完整，Markdown 断链与源码本机路径硬编码均为 0。本轮仅离线结构整理，未连接、部署或驱动元仔；后续向元仔部署时将随新发布清单自动同步 `src/lumina/t1_robot_interface.py` 并按现场授权核验。
+
+## 2026-11-28 P0 项目工程配置、编码与临时残留整理
+
+新增 `pyproject.toml` 声明 pytest 的 `pythonpath = ["src", "tools"]` 与 `testpaths = ["tests"]`，修复 `README.md` 原测试命令在 pytest 7.4.4 下因缺少 ini 配置文件触发 `AssertionError` 的问题；补全 `.gitignore`（增加 `.pytest_cache/`、`.pytest-*/`、`/tmp/`、`/ppt/`、`/启元T1_仿真Demo.zip`）。移除 `tools/prepare_reference_assets.py` 中硬编码的本机论文路径，改为支持 `--paper` / `LUMINA_BUMBLE_PAPER_PDF` 并在已有归档存在时校验复用。补齐 `src/lumina/` 与 `tools/` 中 7 处文本/JSON 读写的 `encoding="utf-8"`。整理 `docs/TEACHING_WORKBENCH.md` 开头过时的 2026-11-12/13 状态说明（保留至文末历史归档），并修复 `docs/HANDOFF_CONTROL.md`、`docs/STATUS.md` 及 `docs/history/` 共 8 处失效或本机绝对路径链接。清理根目录 4 个 `.pytest-boot-*` 与 `tmp/` 下 241 个 `pytest-*` / `map-picker-*` 测试残留目录，释放约 4.83 GB，`tmp/` 其余 67 项保留未动。
+
+本地离线验证：不设 `PYTHONPATH` 直接运行 `python -m pytest` 全量回归 **882 passed, 3 skipped**（3 项主动倾听因本机 Anaconda PyTorch CUDA DLL 加载失败跳过），兼容旧命令 `python -m pytest -o "pythonpath=src tools" tests/test_windows_first_run.py` 通过（7 passed），`python tools/verify_project.py` 通过，Markdown 失效/绝对路径链接和源码本机路径硬编码均为 0。本轮仅离线工程整理，未连接、部署或驱动元仔。后续可选事项为 `docs/STATUS.md` / `docs/PROJECT_PLAN.md` 早期记录归档与 `tools/` 目录结构整理，真机发布和现场验证仍沿用既有授权流程。
+
+## 2026-11-27 私有 GitHub 同步与新机回拉验收
+
+新 Windows 兼容修复和「元仔示教交接」已推送到私有 GitHub main 的 f8e83d1。提交含 23 个允许的源码、依赖、文档和测试文件。示教操作指南已按地图定位、录制、学习、版本召回和运行回执更新。 [远端提交](https://github.com/1lumiao/lumina-t1-pro-project/commit/f8e83d12c0b53bf1c2ccfcc6e15664574c5de440) · [示教交接](TEACHING_HANDOFF.md)
+
+提交前远端基线上的 83 项专项通过。从 GitHub 重新克隆同一提交，按新机步骤安装 Python 3.13 依赖并运行 pip check。原示教与地图入口都检测到真实 Tk 窗口，并正常关闭。下一项由接收人在自己的账号验证 Codex 真实投递和现场接入。 [发布和回拉证据](../runs/20261127_windows_github_sync_001/evidence.md)
+
+## 2026-11-27 新 Windows 设备可用性检查
+
+用含中文、空格和单引号的干净源码副本按新机文档建立 Python 3.13 环境。补工作台和主动倾听的独立依赖清单，修复 Tcl/Tk 路径、首次任务缺目录、Codex 票据写死维护机路径、文件侧栏搜索框影响对话识别，以及默认只读采集依赖历史 ZIP。主动倾听启动器支持各设备的 Python 和 FFmpeg 路径。
+
+实际打开示教、地图和离线示教窗口。隔离票据经真实 PowerShell 返回绑定回执，现有桌面打开侧栏时只读识别唯一 Codex 对话。无凭据的只读计划报告配置缺项。在干净副本 363 项逻辑测试和 6 项独立 Tk 用例通过，48 项随归档或可选条件跳过。带本机归档的示教专项 44 项通过。原机 CUDA 主动倾听回放识别两条已知口令，固定方向离线转写并保存。 [检查与证据](../runs/20261127_new_windows_001/evidence.md) · [新机安装](TEACHING_WORKBENCH.md#新-windows-电脑首次使用)
+
+当前修复保存在本地工作区。私有 GitHub 连接器返回 404，Git HTTPS 连接被重置。下一项由接收端核验私有仓库权限、真实 Codex 投递和首次连接，再按现场授权查原厂地图导入和示教。
+
+## 2026-11-27 P2/P3/P5 取外卖新版全程演示交接
+
+用户要看同一次运行的全程演示，以便亲自核对效果。从正常工作台选择本次重学修订的「取外卖」程序、点「运行测试」开始。连续展示前往地图 3 的 F08 门外、停稳伸左臂、递袋人松手及自动确认挂稳、通道受阻超过旧时限仍持位、通道让开后原导航只派发一次返程、带袋到 F14 工位停稳、自动确认接收人确实取袋、其后解除持位和任务终态。运行期人工确认 0 次、Codex 接手 0 次。保留真实的等待和实际观察时刻。优先提供同一次完整运行的场景画面和工作台回执，有条件时包括外部和机器人视角。上一轮的局部时间轴只用于定位回归证据。
+
+当前成果属于本地软件回放。相同任务包经正常工作台/板端执行链使用模拟硬件回执走完五步。定时对照用同一任务包和同样的 12 秒阻挡，隔离进程恢复旧超时收尾时约 10 秒松臂，新逻辑等清障后持位派发返程。另覆盖约 36 秒未知交付后阳性、等路中主动取消，以及 250 项相关本地回归。当前真机局域网名称解析失败，发布候选 `5fe924f474a0b851` 未部署，工作台真机选择仍是旧版。真实托袋、相机取袋识别和原厂运控尚待验证。 [本次任务包与版本](../runs/20261127_p2_p3_p5_autonomous_program_001/candidate-readback.json) · [正常入口五步回放](../runs/20261127_p2_p5_handoff_wait_001/candidate-workbench-replay.json) · [定时对照](../runs/20261127_p2_p5_handoff_timed_replay_001/summary.json) · [连通性证据](../runs/20261127_p2_p5_handoff_wait_001/board-connection.json)
+
+本轮用候选 5fe924f474a0b851 和同一重学任务包，从本机工作台点击「运行测试」录制软件运行 20261127_014016_teaching_d5d5ac29。录像 48.58 秒，保留地图 3 的 F04 起点、F08 门外、F14 工位和工作台实录。F08 挂稳后受阻 12.011 秒且持续持位，净空后只派发一次返程。工位收到模拟接收人带袋离臂的回执后才解除持位，工作台显示五步完成和停稳，期间人工确认和 Codex 接手均为 0。复用项目足迹规划和净空判定，底盘、关节、相机事实与交接画面由软件模拟。 [完整录像](../runs/20261127_p2_p3_p5_takeout_full_demo_001/capture-9f16839e/full-run.mp4) · [同趟回执与时间](../runs/20261127_p2_p3_p5_takeout_full_demo_001/evidence.md)
+
+Isaac 72 号主机的 SSH 连接超时，现有 Scene-N1 独立试跑入口尚未接入新版的地图 3 站位与设备接口。待主机可访问后，先补工作台到仿真的定位、导航、上肢、观测和代价图接口，再核验接触、承载、带袋过道与相机取袋判定。真机环节遵循现场授权。 [Isaac 检查](../runs/20261127_p2_p3_p5_takeout_full_demo_001/isaac-check.json) · [已有 Isaac 回放](../runs/20261124_p1_p2_p3_p5_pyrua_office_001/evidence.md)
+
+## 2026-11-27 P2/P5 交接观测超时后的原地持位与自动恢复
+
+自动示教程序将交接观测超时、证据未知或尚未满足留在同一运行、同一步，保持既有上肢持位并继续观察。挂稳和松手确认后，程序持续读取当次局部代价图。在通道仍被挡、没有新鲜代价图或尚未停稳时不派发返程。通道让开后续用现有导航，保留已确认的接袋，无需重派伸臂或重新确认松手。交付时相机准备或取袋证据未通过仍持位，核验实际转移后正常解除。工作台报告自动等待，不产生人工或 Codex 决策票据。显式取消、倒地和运控实际持位故障沿原停机回执。 [同包回放](../runs/20261127_p2_p5_handoff_wait_001/candidate-workbench-replay.json)
+
+原 00:08 示教派生的取外卖候选用修改后的正常工作台执行入口模拟完成。缺视觉结果多轮后恢复、交付准备延迟、通道超过原时限后通行及等路中取消均纳入回归，250 项通过。65 个文件发布候选 `5fe924f474a0b851` 已做本地哈希与语法核对。本机连接仍因元仔局域网名称解析失败，尚未部署或切换工作台真机版本。恢复设备互访后，按下节发布并核对观测服务、局部代价图和工作台选择，再由操作者发起真机测试。 [回归](../runs/20261127_p2_p5_handoff_wait_001/regression.txt) · [发布候选](../runs/20261127_p2_p5_handoff_wait_001/release-preview.json) · [连接结果](../runs/20261127_p2_p5_handoff_wait_001/board-connection.json)
+
+同一任务包从正常工作台执行链完成真实耗时的离线对照，设备反馈为模拟。通道实际挡住 12.002 秒。隔离进程恢复旧超时收尾后约 10.004 秒解除持位，测试检查到第 3 步终止及无返程。当前代码约 12.035 秒才派发返程，派发时仍持位。工位两轮各等待 18 秒并返回未知，随后约 36.011 秒收到取袋阳性反馈，36.021 秒完成解除持位。阻挡中主动取消未派发返程。三趟当前程序均无人工确认或 Codex 决策，30 项持位和回放回归通过。带袋接触、相机实际识别及长期运控效果仍待真机验证。 [时间汇总](../runs/20261127_p2_p5_handoff_timed_replay_001/summary.json) · [旧超时对照](../runs/20261127_p2_p5_handoff_timed_replay_001/old-timeout-control.json) · [相关回归](../runs/20261127_p2_p5_handoff_timed_replay_001/regression.txt)
+
+## 2026-11-27 P2/P3/P5 通用示教程序执行和交接自动判断
+
+按用户要求修复所有示教任务共用的保存、工作台选择和执行流程。完整程序沿原工作台执行。后段缺证据时保存整份草案，并只将已经能独立执行、不会停在未完成持位或交接中的前序步骤保存为可测试程序。工作台在启动前显示边界。板端跑完这些步骤后记录停稳和后续缺项，默认召回仍指向完整版本。学习提示只显示事实缺口，自动程序通过现场回执推进。
+
+接袋沿用板载视觉的松手和持续承载核验。返程前的近段净空读原厂同图实时局部代价图，支持在同一停稳、持位步骤中等人员离开，再交由已有导航从当前位置执行。工位交付复用同一板载相机，先看到袋在前臂上，再核对接收者抓住并带袋离开，遮挡或疑似掉落保留未知。到站后先取得相机准备证据再播报取袋。执行期间无人工确认或 Codex 分支。学习、工作台与相关感知和导航共 288 项本地回归通过。 [回归](../runs/20261127_p2_p3_p5_autonomous_program_001/regression.txt)
+
+基于实际 00:08 重学答复和它对应的同图原始记录生成新的取外卖候选，保留 F08、F14 和原左臂动作，两个交接步骤改用上述观测。F08–F11 仅为局部净空核验，F11 未加入导航目标。独立召回与任务包读回通过。同一任务包经正常工作台和板端执行入口模拟走完五步，Codex 和人工确认均 0 次。两次尝试均无法解析元仔的局域网名称，未向元仔发布候选或启动任务，工作台现有真机测试入口尚未切换。恢复同网后先发布并读回观察服务、局部代价图已知空间及新登记，再保存并选择候选。真机运动由操作者点「运行测试」发起。 [原重学终态](../runs/dialogue_20261127_000835_teaching_ec16cebf/terminal.json) · [候选程序及召回](../runs/20261127_p2_p3_p5_autonomous_program_001/candidate-readback.json) · [同包回放](../runs/20261127_p2_p3_p5_autonomous_program_001/candidate-workbench-replay.json) · [连接结果](../runs/20261127_p2_p3_p5_autonomous_program_001/board-final-connection.json)
 
 ## 2026-11-26 P1 原厂地图位姿数值越界与同图恢复
+
+随后核对示教「运行测试」前，板端在同一开机内返回 `kLoc:kTracking` 和新鲜地图 TF。正常地图工作台连续读到地图 3 的三笔 `localized` 回执，位置约 (-1.21, -0.08) m，朝向约 0.93 rad。现场位置及朝向由操作者核对。本次只读，未发任务。 [工作台跟踪回执](../runs/20261126_p1_factory_tf_outlier_001/later-same-map-tracking.json)
+
+按用户授权执行免重启恢复。同一开机中先确认机身静止并结束异常定位，原厂受理地图 3 重新定位。越界 TF 停止实时发布。由于原厂导航无状态回执，按原厂入口单独恢复导航模块，退出启动低功耗并获得 `Navigation initialized`。导航恢复后重启同图定位一次。最终原厂导航为 IDLE，同图 SLAM 仍为 `kLoc:kInitializing`。5 秒收到 226 帧公开 `/odom`、0 帧 `/loc_pose`，原厂日志记到全局视觉匹配零内点和 SLAM 内部 `no leg odom`，仍无新鲜地图变换。未重启元仔，未发运动指令。保留同图定位会话，后续需核对原厂 SLAM 对里程计输入的使用及同图视觉匹配。 [原厂恢复回执](../runs/20261126_p1_factory_tf_outlier_001/execute-no-reboot-after-wake.json) · [末次只读回执](../runs/20261126_p1_factory_tf_outlier_001/final-no-reboot-readback.json)
+
+用户询问能否免整机重启。再次只读核对，同一开机内原厂导航启动进程及地图加载、定位停止和启动服务均可见，机身反馈静止，地图 ID 为 3，SLAM 仍报跟踪且 `map→odom` 偏移仍约 3.14 亿米。本次未收到导航状态话题。可先通过原厂接口结束这次错误定位，再启动同图定位。如导航状态仍未恢复，再处理原厂导航模块。现场恢复操作尚未执行。 [免重启核对](../runs/20261126_p1_factory_tf_outlier_001/no-reboot-readonly.json)
 
 工作台显示地图 3「原厂定位 TF 超出导航栅格索引范围」。同次日志先记录跟踪恢复和原厂定位与 TF 不一致，随后板端 `map→odom` 报出约 3.14 亿米的平面偏移，同次 `odom→base_link` 约 1 米，原厂 SLAM 仍报 `kLoc:kTracking`。地图 3 的原厂导航栅格为 305×349 格、0.05 m/格。导航日志最后有代价图越界，随后只读核对无导航状态和进程。原厂 SLAM 日志在异常前后记录 PnP 重定位和缺少可用腿部里程计；崩溃信号和数值异常内部原因未确认。
 
@@ -30,13 +165,29 @@
 
 本地地图与示教导航回归 250 项通过。大脑板发布版本 `a1a852d244f9e158` 全部 65 个文件哈希读回一致，从新版入口读回 `connected`，板端模块导入成功。未修改开机服务，未发加载、建图或运动请求。下一步由操作者重开工作台，选原地图点「加载并定位」，核对「原厂跟踪中」和实际位置、朝向一致的蓝箭头。 [板端回执](../runs/20261126_p1_map_nav_init_deploy_001/deployment.json) · [回归结果](../runs/20261126_p1_map_nav_init_deploy_001/regression.txt)
 
+## 2026-11-26 P1 地图 3 当前定位只读诊断
+
+工作台选中地图 3 版本 `1f3fc98d`，板端这次开机的加载记录与原厂当前地图 ID 也为 3。连续两次读回均等待本次底图与加载状态对齐，原厂 SLAM 为 `kDefault`，有实时 `odom→base_link`，未观测到地图坐标到里程计的 TF。六秒采样双目各 68 帧、里程计 308 帧，最新原厂建图回执为已取消。地图 3 的 19 个文件属于同一个原厂目录，包括二维图、关键帧、特征、点云和索引。此次只读，未发切图、建图或运动命令。下一项由操作者在地图导航选择地图 3 点「加载并定位」，核对 `kLoc:kTracking` 和实时蓝箭头。 [板端只读回执](../runs/20261126_p1_current_localization_readonly_001/readback.json)
+
 ## 2026-11-26 P1 建图合并到地图导航
 
-示教工作台仅保留「地图导航」作为地图入口。顶部有新建、保存和结束，导入、定位备份、相机恢复和地图设置在「地图管理」。重开和连接只读地图状态，不接续旧建图预览或派发建图请求。手动点「新建地图」时先核对已有会话，终态已取消或失败就清理本机待办并打开新建表单。原厂已受理但开始回执丢失时，可从同一会话的原厂状态登记开始结果。工作台现有地图库沿用。295 项相关回归通过。本轮未连接元仔、未发建图或运动请求。下一步由使用者重开示教工作台，从地图导航点连接、新建并现场验收。 [入口与操作](T1_MAP_WORKBENCH.md)
+用户要求提前发布后自己重开工作台现场新建。已沿共用发布入口向大脑板上传当前工作台会选择的版本 `d99338f991d3e400`，65 个文件哈希读回一致，`site-map status` 返回 `connected`。本次发出建图和运动请求均为 0，实际建图由用户验收。 [部署回执](../runs/20261126_p1_map_navigation_deploy_001/deployment.json)
+
+示教工作台仅保留「地图导航」作为地图入口。顶部有新建、保存和结束，导入、定位备份、相机恢复和地图设置在「地图管理」。重开和连接只读地图状态，不接续旧建图预览或派发建图请求。手动点「新建地图」时先核对已有会话，终态已取消或失败就清理本机待办并打开新建表单。原厂已受理但开始回执丢失时，可从同一会话的原厂状态登记开始结果。工作台现有地图库沿用。295 项相关回归通过。本轮未连接元仔、未发建图或运动请求。下一步由使用者重开示教工作台，从地图导航点连接、新建并现场验收。 [入口与操作](T1_MAP_WORKBENCH.md) · [本机回归](../runs/20261126_p1_map_navigation_merge_001/regression.txt)
+
+## 2026-11-26 P1 工作台使用固定局域网名称
+
+用户选定固定主机名，要求电脑和元仔一起换到允许设备互访和 mDNS 的局域网后，运控板 IP 改变时工作台能自动重连。运控板使用已有 Avahi，在 DHCP 的 `wlan0` 上发布 `yuanzai-motion.local`。专用服务在运行且已设为开机自启。配置工具通过旧地址部署，确认新名称通过原 SSH 主机指纹后才切换 Windows 目标。 [计划](PROJECT_PLAN.md#6-数据与变更) · [配置入口](../tools/ssh_readonly.py)
+
+用户实际切换了电脑与元仔的局域网。运控板 `wlan0` 从 `192.168.5.57` 变为 `192.168.43.16`。首次连接的 IPv6 路径超时，同一板卡的新 IPv4 通过原 SSH 指纹。修正专用 Avahi 配置，只发布已验证的 Wi-Fi IPv4。使用已安装板端版本 `56501b9fd74b4048`，现有地图工作台连接新地址并读到同一大脑板。关闭验证窗口的 SSH 会话后，原工作台轮询在 6.859 秒内自动恢复为「已连接元仔」，私有配置始终使用固定名称。运动及建图指令各零次。 [新网络验证](../runs/20261126_p1_motion_mdns_001/after-network-switch.json) · [工作台连接记录](../runs/20261126_p1_motion_mdns_001/after-network-switch-link.jsonl)
+
+SSH 与地图工作台专项 113 项通过。全量回归 828 项通过、10 项跳过。主动倾听的 `test_stop_and_close_do_not_request_release_twice` 在本机 Tk 初始化时因找不到 `scrlbar.tcl` 失败，单独复跑通过。只读确认机器人自带热点接口 `p2p0` 为 AP，地址为 `192.168.88.88`，SSH 监听所有 IPv4 接口。热点入网和端到端 SSH 仍待另一轮现场验证。 [连接说明](WINDOWS_SSH.md#运控板固定局域网名称)
 
 ## 2026-11-26 P1 建图预览 ROS Humble 回调修复
 
-新截图确认当前板端 Humble 调用 `/tf` 订阅回调时只传消息，工作台建图预览要求同时传 `MessageInfo`，收到 TF 后预览进程以 `TypeError` 退出。现兼容两种回调形式，标识不明的 TF 仍须通过单原厂发布者核验。界面只显示断流错误末行，完整堆栈留在 `link.jsonl`。回归先重现错误，再核对收到 TF 后同会话仍返回首张原厂栅格，两种回调形式及共 172 项专项通过。更新代码并重开工作台后走原连接发布入口。现场读回待使用者重试。 [地图工作台说明](T1_MAP_WORKBENCH.md#开机后建图无画面)
+新截图确认当前板端 Humble 调用 `/tf` 订阅回调时只传消息，工作台建图预览要求同时传 `MessageInfo`，收到 TF 后预览进程以 `TypeError` 退出。现兼容两种回调形式，标识不明的 TF 仍须通过单原厂发布者核验。界面只显示断流错误末行，完整堆栈留在 `link.jsonl`。回归先重现错误，再核对收到 TF 后同会话仍返回首张原厂栅格，两种回调形式及共 172 项专项通过。 [地图工作台说明](T1_MAP_WORKBENCH.md#开机后建图无画面)
+
+按用户授权已通过工作台共用发布入口将 `56501b9fd74b4048` 部署到大脑板，64 个文件哈希读回一致，`site-map status` 返回 `connected`。从该发布目录创建实际 ROS 预览订阅，5 秒拿到原厂栅格和最近会话已取消的终态，当时未收到 TF。运动和建图请求各零次。由用户重开工作台清理已取消会话后新建，继续验收本次会话的首张有效栅格。 [大脑板部署与只读回执](../runs/20261126_p1_map_tf_deploy_001/deployment.json)
 
 ## 2026-11-26 P1 建图空画布与换机地图导入
 
@@ -50,132 +201,317 @@ Git 下载版启动地图工作台时，旧代码先打开未入库的 `20261106
 
 私有 GitHub `main` 已同步示教工作台、PyRUA、已有导航复用、板端实时交接观测、配置和学习规则，代码提交 `8250aae03b8c1239bd1bd10f5be8da0ffe64dd39`。新克隆专项 371 项通过，52 项依赖本机归档而跳过，原工作区带归档的学习、路线与回放专项 70 项通过。交接优先用新录制验证学习、独立召回、现场交接和执行期间 Codex 0 次。 [代码提交](https://github.com/1lumiao/lumina-t1-pro-project/commit/8250aae03b8c1239bd1bd10f5be8da0ffe64dd39)
 
+## 2026-11-26 P2/P5 GroundingDINO 峰值内存与实机观测
+
+元仔大脑板已部署并启用 `efficienttam-s-handoff`，双板源码 `cb7084c491cfba5d`。保留既有 GroundingDINO Swin-B 权重及交接事实判据，沿用 480 短边，跳过随机初始化和重复读取 BERT 权重，缓存五个固定提示词的编码，分块处理注意力，改用 CUDA FP16。相同五张实拍画面的 Windows CUDA 分配峰值从 1287.9 MiB 降至 427.3 MiB，八项检测的标签一致，框坐标最大差 0.030 像素。 [同图与板端发布证据](../runs/20261126_p2_p5_handoff_memory_001/evidence.md)
+
+大脑板同一服务进程连续通过四笔独立的实时右目回执，再登记给工作台并用 PyRUA 的板端观测入口复核一笔。每笔有当次实际完成的 1 至 2 次定位，回执画面距返回 174 至 303 ms，静止场景请求约 18 秒。服务 OOM 为零，整板最低剩余 672 MiB 可用，服务继续运行。当前两项交接事实均为未知。无运动指令。下一项由用户从工作台发起新示教和现场任务，核对实际松手、挂稳及后续行为。 [实机摘要](../runs/20261126_p2_p5_handoff_memory_001/verification-summary.json) · [登记与服务读回](../runs/20261126_p2_p5_handoff_memory_001/board-final-readback.json)
+
+## 2026-11-26 P2/P5 EfficientTAM-S 板端实时观测
+
+用户要求将模型接进元仔大脑板，授权部署，由用户发起新实拍和真机测试。新增观察服务订阅原厂右目，按同一板端时钟发布递袋手离开与短时独立承载。板端 PyRUA 直接消费 `/observe` 回执。实拍原片的本地回放用工作台入口学成并独立召回检查播报程序，至少一个运行使用实际模型得到两项阳性事实并播报，执行期 Codex 0 次。部分对照因前臂定位迟到保留未知。 [本轮集成与回放](../runs/20261126_p2_p3_p5_live_handoff_001/evidence.md)
+
+程序 `3c4abd0e7b627cbc`、模型文件和独立运行环境均已发布，双板控制入口与板间握手通过。完整 CUDA 服务启动曾伴随大脑板 SSH 失联，恢复后读回近期重启。CPU 定位、CUDA 跟踪的独立服务在首个真实观测触发内存上限而退出。480 短边配置已发布，当前可用内存 1960 MiB，观测服务保持禁用和未登记。最新只读复核仍收到本轮右目连续画面，运动指令 0。当前待处理项是降低初始定位峰值内存，获得实机 `/observe` 回执后启用给新示教使用。 [启动阻塞](../runs/20261126_p2_p3_p5_live_handoff_001/board-observer-cpu-oom.json) · [实机最终读回](../runs/20261126_p2_p3_p5_live_handoff_001/board-final-readback.json)
+
+## 2026-11-26 P2/P3/P5 从示教视频生成程序并复用现有导航
+
+用户最后确认，给一段示教视频就尝试生成可执行程序，运行由程序和已有工具回执推进，目标是无需 Codex 接手。导航沿用此前已验证的方案。Codex 学习任务目标、必要动作、哪些站位按任务可调、用户明确的必经点以及关键动作的完成证据。运行时调用已有方案，用当前定位、全局和局部代价图及 0.25 m 足迹校验，通过后交原厂跟踪。普通示教路点留作证据。已有第 4 版整趟执行记录用于证明接口和方法，原片独立试验仍只用本次原始输入及通用工具契约，每次复试开新 Codex 对话。
+
+本地已从工作台学习转发保存新 PyRUA，以独立 Python 进程召回第 1 版，再由「运行测试」选择同一任务包。新程序调用现有地图站位选择和足迹路径跟踪，使用运控动作回执及板载感知事实推进。新增两种实际程序行为。观测有有效时间但结果未知时在同一步补一次新观测。证据仍缺或动作回执无效时留下未完成步骤和停稳回执。5 个模拟原厂回放均为执行期 Codex 0 次、人工确认 0 次，其中 2 个完成、3 个按故障位置停稳。学习失败只留草稿时可从工作台重学同次原录制。纯视频导入保留当次派生帧和通用工具，已有任务库的旧动作示例不进入票据。 [运行 20261126_p2_p3_p5_program_workbench_001](../runs/20261126_p2_p3_p5_program_workbench_001/evidence.md)
+
+取外卖原片用独立新对话盲测，运行 `20261126_112700_teaching_55ad5cd8` 一次答复保存四步草稿。接袋仅绑定松手，独立进程无可召回版本。要补本次同图位置、伸臂的有效关节与机身反馈、独立持续承载、人员离开返程区及工位实际交付。 [原片输入及独立读回](../runs/20261126_p2_p3_p5_program_workbench_001/evidence.md)
+
+本地候选 `0a5c70557e69da41` 核对 60 个板端文件，807 项测试通过，3 项主动倾听因 PyTorch CUDA DLL 跳过。本轮未连接、部署或驱动元仔。下一项按现场授权核对同次同图定位、上肢反馈与板载连续输入，用已验证的 EfficientTAM-S 候选接入松手及挂稳观测，再补返程人员净空和工位转交的实时证据，从工作台用新录制生成并验证整趟程序。实际外伸带载包络仍待实测。 [发布预览](../runs/20261126_p2_p3_p5_program_workbench_001/release-preview.json) · [已有导航现场回执](../runs/20261126_p1_p3_p5_live_deploy_001/live-planning.json)
+
+## 2026-11-26 P1/P3/P5 目标导航双板发布
+
+元仔开机后用户授权部署试用。初版发布后定位一度停在 `kLoc:kInitializing`，用户确认恢复后取得有效同图位姿。地图 3 的全局和局部代价图均读回 0.25 m 机身半径。旧版在门口原厂路径被足迹拒绝后，即使接袋点已有可用备选，仍继续试其他站位，55 秒诊断到期。 [初版发布、恢复和定位日志](../runs/20261126_p1_p3_p5_live_deploy_001/evidence.md)
+
+本机复现后已修正选位和路线复用，180 项相关测试通过。大脑板和运控板已发布 `19ec6cd1e3602ba1`，两端控制入口和板间握手均返回 `ready`。大脑板核对了 60 个发布文件和地图 3 的 19 个原厂地图文件。现场只规划诊断从本次重学草稿取出 F08，坐标与已保存第 4 版相同。首选目标的原厂路线被拒一次，选位用时 4.302 秒，直接复用通过当前代价图复核的 4.404 m 路线，站位偏移 0 m，零运动。 [新版部署](../runs/20261126_p1_p3_p5_live_deploy_001/deployment-recovery.json) · [规划回执](../runs/20261126_p1_p3_p5_live_deploy_001/live-planning.json) · [离线回归](../runs/20261126_p1_p3_p5_live_deploy_001/planning-regression.txt)
+
+已保存的「取外卖」第 4 版有真机整趟完成证据。11 月 22 日运行 `20261122_184412_teaching_89d6d4f5` 在 Codex 现场确认参与下完成门外接袋、带袋返程、工位桌面交付和原厂 WBC 交还，运行沿用现有 25 cm 足迹规划与原厂路径跟踪。现有第 4 版包哈希与此前记录一致，用当前本地代码从原工作台执行链回放的两个原包用例通过。新发布现场只验证了 F08 规划。 [历史真机终态](../runs/dialogue_20261122_184412_teaching_89d6d4f5/terminal.json) · [第 4 版原包](../runs/board_20261122_171418_teaching_75f11e3d/task.zip) · [原包回放](../runs/20261126_p1_p3_p5_live_deploy_001/takeout-v4-replay.txt)
+
+## 2026-11-25 P1/P3/P5 实时目标导航与示教站位策略
+
+新学地图任务仅保存任务目标和明确必经点。运行从当前位置按原厂当前全局、局部代价图和既有 25 cm 机身足迹计算通行路径，由原厂跟踪实际通过检查的路径。跟踪中止后确认停稳并重算同一目标，同位置和代价图再次失败时等待条件变化。历史代价图回放从 F04／F07 到 F08 各得 4.40／0.91 m，新障碍绕行 4.52 m，固定目标被占时无路径。 [不同起点和障碍绕行](../runs/20261125_p1_p3_p5_goal_navigation_001/evidence.md)
+
+用户明确站位以任务为依据。两次不同 Codex 对话使用同次原始图像、18 帧同步位置及关节观测重学。首次从单一站位保守选固定，修后运行 `20261125_230527_teaching_a6b4a418` 按人员接袋和交付需求，将 F08 门外与 F14 桌边均设为同区可调。任务另有真实对准或明确固定地点时保留原位，任务允许的偏移不能超过机身选位配置。新学习规则与可移植技能同步。此次仍为可复查草稿，独立召回无版本，持续承载、出发净空和现场交付缺证据。全项目分组 796 项通过，3 项因本机 PyTorch CUDA DLL 跳过。未连接、部署或运动。下一现场验收从正常工作台核对同地图两起点、挡路换线、可调站位实际可用性以及带载外廓和交付。 [修正复试、回归与技能包](../runs/20261125_p1_p3_p5_goal_navigation_002/evidence.md)
+
+## 2026-11-25 P2/P3/P5 取外卖独立对话盲测与自主修复
+
+按用户要求，每次实际试验开一个新 Codex 对话，沿正常入口接收相同原片及通用工具，不传入上轮答复或地图。首个新对话运行 `20261125_221829_teaching_a7196bbe`。接袋只绑定部分事实时入口重复要求补完，最终只归档原回复，未留结构化草稿。已将学习侧的部分事实与执行版完整性分别校验。部分核验及缺项随草稿保存，执行版仍须提供完整现场事实。 [首轮与最小复现](../runs/20261125_p2_p3_p5_takeout_fresh_learning_003/evidence.md)
+
+修正后另开无历史的新对话，运行 `20261125_222755_teaching_6b2d86df`。回执保留四步和四项待补证，绑定了松手参考，持续独立承载、返程净空、真实交付、同步地图路点和伸臂参数仍缺。独立进程未召回可执行版本。全项目离线重跑 786 项通过，3 项主动倾听因本机 PyTorch CUDA DLL 跳过。无真机运行或发布。下一现场验收沿原授权取得同次同步定位、有效关节采样和接袋／交付对应的实时观测，再以独立新对话验证。 [修后盲测与独立读回](../runs/20261125_p2_p3_p5_takeout_fresh_learning_004/evidence.md)
+
+## 2026-11-25 P2/P3/P5 示教学习规则、跨电脑技能与验证
+
+按用户确认的规则，本地工作台的首学、重学与导入视频共用新的保存校验。普通同图导航保留本次同步位姿与原厂有序到达回执，关键动作和交接分别保存实际动作、适用参数和独立核验。上肢关节动作有针对当前关节的本次对齐记录。常规暂停、现场再问 Codex、例行人工确认、无可用核验或无可绑定路线的候选显示「示教待补证」，保留草稿及逐步缺项，现有可召回版本按原流程继续使用。 [学习规则](../skills/robot-teaching-learning/references/learning-rules.md) · [验证记录](../runs/20261125_p2_p3_p5_learning_rules_001/evidence.md)
+
+用正常命令行原片入口回放第一次纯视频重学所存答复。运行 `20261125_222000_teaching_baa924d2` 保留七步及七项缺口，未生成任务包，独立进程未召回。不含地图、旧技能与同步关节输入。另以到点操作示例核对保存动作和后置结果程序，以及已有任务版本可继续召回。通用技能已归档并安装到本机 Codex 用户目录，另在样例项目从 ZIP 恢复并由 Codex 识别。报告按八篇原始论文记录语义分段、能力可行性、现场观测、示教补充和冻结程序的证据。 [原片对照](../runs/20261125_p2_p3_p5_learning_rules_001/pure-video-cli-verification.json) · [可移植技能](../runs/20261125_p2_p3_p5_learning_rules_001/robot-teaching-learning.zip) · [论文对照](DEMONSTRATION_LEARNING_RESEARCH.md)
+
+全项目离线回归 784 项通过，3 项主动倾听因本机 PyTorch CUDA DLL 加载失败跳过。本轮未发布或连真机。下一次用独立现场示教和当前原厂回执验证新学任务时，记录可用的连续原始观测、动作派发及关键结果。元仔实际挂袋带载、持续持位和最终交付仍沿原现场验收条件。 [完整回归](../runs/20261125_p2_p3_p5_learning_rules_001/full-final-tests.txt)
+
+## 2026-11-25 P2/P3/P5 取外卖伸臂动作学习
+
+用户指出门外交接位的伸臂步骤不应只留暂停。用同一原始示教的 F08、F09 停稳机身回执与 F08 后段三关节同步实测，另存本机地图第 2 版 20261125_214419_teaching_462f3c19。第 3 步在门外原站位到点停稳后派发任务已存的左臂 upper_pose，原厂到位与持位反馈完成该步，挂袋状态留在第 4 步。离线从正常入口召回第 2 版，运行 20261125_214538_teaching_e712319d 以模拟原厂回执核对只派发一次并进入第 4 步。未连真机，现场角度、持位和实时核验服务仍待验收。 [动作数据与派发记录](../runs/20261125_p2_p3_p5_takeout_waypoint_learning_001/arm-learning.md)
+
+## 2026-11-25 P3/P5 取外卖地图路点学习
+
+用户要求学习实际路径点。找到同一原录像录制会话的首次学习观测，18 帧同步位姿与另一次同源输入逐项一致。按实际转向、门洞前后与交接站位在地图 3 的原版本保存去程 4 点、返程 3 点。另存本机地图版 20261125_210331_teaching_e6a12845，隔离进程召回核对通过，模拟回执验证逐点顺序、错图和停稳。纯视频试验未被覆盖。 [选点、坐标和地图](../runs/20261125_p2_p3_p5_takeout_waypoint_learning_001/evidence.md)
+
+F06、F12 原始位姿在历史 25 厘米足迹对照中受阻，作为普通途经点保留原始证据，运行使用当次代价图和原厂可通行站位。已核对的本机来源是 18 帧关键位姿。现场待按授权验证当前同一地图版本、实际轨迹及各点到达回执。此轮未改运行时代码、未连设备、未发布或运动。 [有序路点](../runs/20261125_p2_p3_p5_takeout_waypoint_learning_001/learned-route.json) · [本机核验](../runs/20261125_p2_p3_p5_takeout_waypoint_learning_001/waypoint-readback.json)
+
+用户要求只在关键节点展示和核验任务结果。全程查看的地图导航步显示路点、朝向和原厂回执，关键停靠保留原站位。伸臂、挂稳、返程许可与交付继续显示判断依据和完成条件。地图版导航完成由同图有序到达回执确认。 [地图回执处理](../src/lumina/t1_mapped_route.py)
+
+## 2026-11-25 P2/P3/P5 取外卖整趟重学与挂稳核验
+
+用户要求整趟重新学习，重点验收程序能自己判断袋子放好。隔离学习 20261125_204600_teaching_7c91d3ae 从原片和本次可用工具重新生成任务。审核合并了空等递袋和自动核验，保留原答复，隔离记忆保存并独立召回第 1 版，共九步、五段导航、13 条视觉路标指令。未输入旧任务、地图、同步关节或旧答复。 [证据与任务明细](../runs/20261125_p2_p3_p5_takeout_fresh_learning_002/evidence.md)
+
+保存的第 4 步使用 robo.verify_evidence() 核验松手与挂稳。本机从原片重新检测 56 帧，再以同一 PyRUA 单元与执行器共用证据核验回放。22.88 秒只确认递袋手松开，23.48 秒首度确认连续 3 帧、200 毫秒的短时挂稳，23.68 秒提手视野不足回到未知。30 帧未通过、24 帧未知、2 帧通过。隔离整趟运行 20261125_204900_teaching_3995742c 加载新包并在首步缺同图路线时暂停，运动指令 0 条。未改运行时代码、下载模型、部署或连接元仔。下一项是按现场授权核对新示教同步地图和伸臂持位，从正常入口接入本机连续挂稳事实及现场返程净空、交付证据。 [自动挂稳回执](../runs/20261125_p2_p3_p5_takeout_fresh_learning_002/pickup-program-replay.json) · [整趟终态](../runs/20261125_p2_p3_p5_takeout_fresh_learning_002/runs/20261125_204900_teaching_3995742c/result.json)
+
+## 2026-11-25 P2/P3/P5 取外卖原片重新学习验收交接
+
+用户要求用实际取外卖原片当一段新拍视频，从头让 Codex 学习，说明此前做了什么，并用证据核对本次实际效果。此轮只做离线检验。在隔离的空白工作目录用 `tools/t1_agent.py learn` 提交原片，`tools/chat_t1.py dialogue next/reply --local` 收发任务。空白上下文的 Codex 只见「取外卖」、原片抽取的 16 帧和当天的可用技能清单。票据没有带第 4 版任务计划、旧学习答复、地图库、同图位姿或关节同步数据。第 4 版包只用于定位原片和核对哈希。 [实验目录](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001) · [输入来源](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/input-provenance.json) · [学习票据](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/learning-ticket.json)
+
+学习运行 `20261125_203100_teaching_f65a9d13`，请求 `1352facf10c14c2bb26db57738383524`。答复被正常学习入口接受，保存为隔离任务库的第 1 版，包含 7 步和 PyRUA；另外启动命令行进程已召回同一运行和版本。新程序从视频识别了出门、到门外交接位、伸出支撑端、接袋、返程、工位停靠与交付。接袋和交付都还要求人工确认；独立密集抽帧可看到门外交接动作，最后取袋没有清楚入镜。 [Codex 答复](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/codex-learning-reply.json) · [学习回执](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/reply-receipt.json) · [独立召回](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/recall.json) · [交接帧复核](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/review-handoff-frames.png)
+
+隔离执行从实际 `run 取外卖 --execute` 入口加载该任务，运行 `20261125_203200_teaching_b154f407` 在第 1 步返回 `blocked`。新程序选择 `pause`，理由为缺少从起始工位到门内侧的同图有序路点与到点回执绑定，发出运动指令 0 条。底层运动派发在试验中由替身拦截；未连接、部署或驱动机器人，未安装或下载模型。另有 7 个旧包与其他素材的离线回归通过，结果独立于本次新学任务。 [执行回执](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/runs/20261125_203200_teaching_b154f407/result.json) · [对照回归](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/comparison-tests.txt)
+
+复核已完成。再起命令行进程召回第 1 版与原召回一致，任务包、SQLite 与隔离执行所加载的 PyRUA 一致，第 4 版原包 SHA-256 与试验前一致。任务拆解、保存和召回通过。自主技能生成未通过，七条指令只有五条暂停和两条人工确认。第 4 步接袋没有自动核验，执行入口在首步暂停。若另做完整示教验收，下一项是通过正常采集入口获取同图路线和到点回执、经核验的伸臂持位技能及两次交接的独立现场观测，保留本次纯视频对照。 [验收证据](../runs/20261125_p2_p3_p5_takeout_fresh_learning_001/evidence.md)
+
+## 2026-11-25 P2/P3/P5 示教关键节点按证据验收
+
+用户明确要做通用示教规划。Codex 从每份示教视频识别关键节点，为目标事实选择可用的核验方法并生成程序。独立检查与动作后检查共用证据契约，方法、参数、参考帧和分支随任务版本保存。关节或原厂工具执行结果只证明动作过程。关键节点使用实际现场证据，动作后的观测必须晚于当次动作回执。 [学习契约](ASSISTANT_SKILL_EXECUTION_DESIGN.md#示教按需选择板载感知)
+
+候选 `471411dc358f95da` 在正常入口回放两类素材。真实门扇录像中，伸臂后开口仍窄报告未完成，开口扩大才通过。Isaac 打印机巡检有盒和无盒都能按已学分支报告。正常与已知反向分支均为 Codex 0 次、人工确认 0 次。局部代价图净空作为另一可选方法，保留同图、当前覆盖和 25 cm 足迹核验。分组回归 775 项通过，3 项主动倾听因本机 PyTorch DLL 跳过。 [开发和验证证据](../runs/20261125_p2_p3_p5_operation_verification_001/evidence.md) · [60 个候选文件](../runs/20261125_p2_p3_p5_operation_verification_001/release-preview.json)
+
+未连接或部署元仔。真实视频核验只覆盖已有可比视角，工作台回放的原厂运动使用测试回执。下一项在现场授权后用独立示教和当前相机、栅格读回验证模型选择及动作后的证据，另核验跨任务从学习、保存、重启召回到执行结果的完整链路。
+
+## 2026-11-25 P2/P3/P5 示教断联与执行收尾修复
+
+用户要求按优先级修复单点故障与多余拦截，继续暂停部署。已处理零速及停稳被附属异常跳过、终态写失败丢失回执、停止被文件通道堵住、原厂受理或终态丢失后的同动作续接、工作台同编号重新查看、模型回包错误、证据时间不一致和重复确认。普通途经点检查实际可达性并优先走宽处。原厂反馈暂不可用时保留本次状态和停止入口。 [修复与复现对照](../runs/20261125_p2_p3_p5_stability_fixes_001/evidence.md)
+
+本地候选 `0050f8909e396afc`，59 个文件通过哈希和 Python 3.10 语法核对。原工作台 24 个离线场景已归档。第 4 版原包登记模拟板载模型后，首条接袋响应截断，沿原请求补取后走完七个有序点、伸臂、接袋、返程和交付。该次 Codex 0 次、人工确认 0 次，保留两板模拟停稳及 WBC 交还回执。不同类型的木柜示教和门关后带袋返回分支也在回放中覆盖。 [正常入口回放](../runs/20261125_p2_p3_p5_stability_fixes_001/program-replay.json) · [候选清单](../runs/20261125_p2_p3_p5_stability_fixes_001/release-preview.json)
+
+本机分组回归 756 项通过，3 项主动倾听测试因 PyTorch DLL 跳过。未连接或部署元仔。模型服务缺失时第 4 版原包沿用历史确认流程。下一步待现场授权后先核对两板与模型服务版本，接入并验证承载、松手、人员净空、交付及本机 Agent 的真实输入，再从同一入口核对过门及整趟无常规人工判断、同编号取消和停稳。永久缺失的原厂终态保留待核对。 [板载接口](ASSISTANT_SKILL_EXECUTION_DESIGN.md#示教按需选择板载感知)
+
+## 2026-11-25 P2/P3/P5 示教程序断联与多余限制审查
+
+用户暂停部署，要求独立复查单点断联、单次错误和多余拦截。四个对话完成审查，候选 `3e1fe29ce0368b6c` 的 59 个文件哈希相符，主对话定向回归 181 项通过。额外故障注入复现了模型 HTTP 回包截断导致任务进程无终态退出、辅助清理或写入失败导致停稳跳过或终态丢失、握手占用连接锁导致停止请求到不了板端、启动或答复回执丢失后同编号任务卡住。另确认普通选位可等不可达候选、模型重复调用及已知门状态误转异常。 [综合报告](../runs/20261125_p2_p3_p5_stability_audit_001/evidence.md) · [四个独立审查](../runs/20261125_p2_p3_p5_stability_audit_001/reviews.json)
+
+本轮只在本机审查和复现，程序源码未改，未连接、部署或运动。下一项在同一候选上先修停稳、终态和停止传输，再复测模型断线和同编号续接，按实际状态去掉重复确认与多余读写。真实模型服务、本机 Agent 和现场执行继续按原阶段与授权处理。
+
+## 2026-11-25 P2/P3/P5 示教按需部署板载模型
+
+用户要求不同示教由 Codex 自行选模型、用录像测试并展示结果，最终部署到元仔本机。完整任务的常规判断由板载模型、程序与原厂回执完成，异常先由 Codex 或本机 Agent 处理，需要现场协助时再喊人。已核对任务版本保存和板端发布入口，并调研 RoboSherlock、示教程序合成、ACE-CaP-0 与 NVIDIA Jetson 开发工具。 [板载模型方案](ASSISTANT_SKILL_EXECUTION_DESIGN.md#示教按需选择板载感知)
+
+门外接袋首个跟踪模型选为 EfficientTAM-S 512×512。本机 RTX 4060 Laptop 在原片及两个合成袋身变体上的挂稳误报为 0，三组均在原片 23.48 秒确认短时挂稳。56 帧跟踪时间中位数由 SAM 2.1 的 15.05 秒降为 3.78 秒。Ti 版在提手出画后误报 3 帧。 [三模型对照](../runs/20261125_p2_p5_handoff_model_selection_001/evidence.md)
+
+整体执行器已接按步骤获取的板载模型回执。取外卖第 4 版副本从原工作台用模拟板载回执走通去程四点、接袋、返程三点及工位交付。证据齐全的两次交接无按钮与 Codex，接袋证据不足的用例先请 Codex 判断，再按答复播报并请现场确认。101 项相关测试通过。本地程序候选 `3e1fe29ce0368b6c` 核对 59 个文件。接下来准备实际模型服务，按现场授权读回元仔的推理环境并验证候选的机载连续输入，同趟补齐人员净空和工位转交的证据及本机 Agent 异常入口。 [程序回放](../runs/20261125_p2_p5_handoff_model_selection_001/program-replay.json) · [候选清单](../runs/20261125_p2_p5_handoff_model_selection_001/release-preview.json)
+
+## 2026-11-25 P1/P2/P3/P5 重摆场景与整间房路线
+
+用户要求沿用 Isaac 仿真重新摆放物件和人物，避免擦碰并尽可能走完整个房间，交付同一次在线运行的含推理等待版和仿真时间版。新配置把前台、打印机和交付点分开放置，人物添加了碰撞体、地图占用和执行净空检查。72 号机的 `relayout-open-010` 至 `013` 有前台伸臂接袋、带袋绕人到打印机和识别蓝盒的记录。导航的人体包络最低净空约 0.18 m。独立障碍探针在约 0.06 m 净空下停在原位，没有接触。 `013` 在距门口站位约 0.13 m 处发生朝向停滞，尚未完成过门和交付。 [配置](../configs/t1_isaac_pyrua_scene4_room_route.json) · [重摆场景帧](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-001/observation-02/external.png)
+
+72 恢复连接后已取回 `013` 终态。前移观察点后 `014` 能读出门开，但带袋卡在窄口。行驶中回放定位到袋子与扫描墙面接触。保留示教 F08 的伸臂接袋和交付姿势，加入单独仿真收臂持袋姿势，并把机器人承载的袋子纳入导航异常接触检查。Isaac 在线试次 `relayout-open-017` 通过，起终点跨度 10.48 m，累计导航 12.87 m，人物包络最小净空 0.176 m，无行进异常接触。前台接袋、打印机蓝盒、开门后过窄口、接收方承重及放手均有回执。Codex 调用 3 次，两版录像已取回并核对完整解码。 [试次对照及录像](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/evidence.md)
+
+当前结果覆盖重摆场景的开门、蓝盒在位一趟。后续对照同场景关门带袋返回和相同条件复跑，核对更换持袋姿势后的可重复性。仿真留在 72。百舸已有 A800 训练节点记录，原厂文档为 Isaac Sim 5.0 及以上列出 L20 或支持 RT Core 的节点。6.2 的远程图形、双视角、模型连网和账号卡型配额仍需独立验证。 [百舸 Isaac Sim 文档](https://cloud.baidu.com/doc/AIHC/s/amdsn54gz) · [NVIDIA 6.2 要求](https://docs.isaacsim.omniverse.nvidia.com/6.2.0/installation/requirements.html)
+
+按用户要求将前台、会议室的可见人物换成带纹理的三维真人扫描，校正朝向。原人物碰撞体、规划占用和交接支架保留。72 号 `relayout-open-019` 使用 `017` 的冻结程序回放，完成同一开门取袋交付，14 项通过，0 次在线模型调用。关闭门的长路线对照待验证。 [前台](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-019/receptionist-scene.png) · [会议室](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-019/recipient-scene.png) · [资产和回执](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/evidence.md#真人扫描角色)
+
+用户在平面图圈定场景 X 近 0、Y 约 9–12 m 的小房作为会议室。72 的现用场景已移入门框、接收角色和交付点。原入口扫描约 23.6 cm 高门槛保留，另加实体坡道。沿已有窄口到横廊，按中途停靠回执转向到新门口。开门回放 `relayout-open-023` 到达 X -0.013、Y 10.420 m，实际带袋过坡道并完成承重交付，14 项通过。前台和打印机沿用原站位及技能。 [新路线、视频和回执](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/evidence.md#会议室迁到红圈小房)
+
+关门对照已到新门口并记录门关，带袋返回在横廊停住。保留 `025` 触地和 `026` 低速停滞回执。现用默认仍为通过开门验收的 `023` 配置。恢复关门验收从离开新门口时的转向、横廊站位与实际支撑去查。 [关门回执](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-closed-025/receipt.json) · [低速对照](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-closed-026/receipt.json)
+
+## 2026-11-24 P2/P3/P5 示教工作台五模块审查
+
+并行审查学习与 PyRUA、地图与逐点导航、工作台转发与停止、上肢交接与带载、能力与验收证据。已处理错误版本召回、学习写锁导致无终态、伸臂回执误作场景完成、现场确认被绕过、原站位暂时受阻、启动与停止断线丢失当前运行及停稳误报等。第 4 版继续通过原工作台离线回放四点去程、伸臂、门外确认、三点返程、工位交付、启动前改送和同次取消。Isaac 本地验收器已核对接袋顺序、结构化播报和手臂接触。 [审查、修复与待验](../runs/20261124_p2_p3_p5_module_audit_001/evidence.md) · [五个独立报告](../runs/20261124_p2_p3_p5_module_audit_001/audit-conversations.json)
+
+本地候选 `61a4b67476097dca` 核对 58 个文件，696 项本机测试通过。3 项主动倾听因当前 PyTorch DLL 跳过。归档 16 个正常工作台入口场景。下一项软件工作优先补同运行改送、宽路选点的实际起点可达性和实时 CV 的时序回执接入，然后从同一工作台回放不同类型的第二个真实示教。现场待授权后先读回两板，再验证关闭 Codex 的整趟、实际过门轨迹、真实交接与带载、停稳及原厂语音重启召回。已复核 72 号机较新的三个手臂试次，原始物理挂点、交付或带袋返回及播报回执齐全。应用新验收器及工作台地图、记忆入口仍待接续。 [发布预览](../runs/20261124_p2_p3_p5_module_audit_001/release-preview.json) · [72 号机日志核对](../runs/20261124_p2_p3_p5_module_audit_001/isaac-receipt-check.json) · [项目计划](PROJECT_PLAN.md)
+
+## 2026-11-24 P1/P2/P3/P5 72 号 Isaac 泛化任务与手臂交接
+
+用户指定 192.168.5.72 和 Isaac Sim，复用同机已有场景及启元 T1。任务是前台接资料袋，经过打印机核对蓝盒，再去小王常用的会议室。门开则交袋，门关带袋返回报告。用户明确用手臂接袋，PyRUA 优先调用已有技能。本轮用已有 Scene-N1 扫描及 T1 轮足资产，在线模型根据图片和回执生成程序段。扫描室内的前台、打印机、门和交接人物是仿真任务设施。 [实验约定](../runs/20261124_p1_p2_p3_p5_pyrua_office_001/experiment.md)
+
+已从「取外卖」第 4 版核对 `upper_pose`、三个目标、0.49 rad/s 和现场确认的物理左臂 FR 映射。Isaac 恢复肩肘三个位置驱动，物理回执核对关节持位、提手进入挂点、带袋到站和接收方承重。门开蓝盒在、运行中关门、门开蓝盒缺失三组均通过。开门两组各调用模型三次。关门组首次返程停滞，额外观察一次后在同一运行带袋回发令点。播报通过文本回执和字幕展示，历史事实由试验预置。 [录像及回执](../runs/20261124_p1_p2_p3_p5_pyrua_office_001/evidence.md) · [配置](../configs/t1_isaac_pyrua_scene4.json)
+
+下一项验证从原工作台读取地图和历史记忆、用同一工具契约绑定陌生任务，同时复用已保存的真实伸臂动作块。真实视觉挂稳、带袋行走和工作台真机执行仍按现场授权检验。
+
+## 2026-11-24 P2/P3/P5 示教任务执行交接
+
+[该日完整交接和分步验收](history/STATUS_TEACHING_HANDOFF_20261124.md)
+
+## 2026-11-24 P2/P5 门外挂袋自动定位与换袋验证
+
+按用户要求将原录像的手工提示改为 GroundingDINO 自动定位，结合递袋手及袋口位置筛选袋子和提手，再用 SAM 2.1 追踪提手、前臂与辅助抬臂手。从离线入口复跑原片，30 帧扶袋、22.88 秒松手及 23.48 秒短时挂稳均复现。变黑和加宽袋身的合成变体同样首帧自动定位，复现交接结果，三条录像都没有挂稳误报。 [回放结果](../runs/20261124_p2_takeout_handoff_cv_002/evidence.md) · [离线入口](../tools/replay_handoff_cv.ps1)
+
+三张独立公开照片的大号黑纸袋、宽型白纸袋、黑塑料袋都定位了袋身和提手。两张远距离现场持袋照片未初始化，提手过小或受遮挡。三张空臂或无完整递袋对象的现场照片未误初始化。两条合成录像是同一交接的外观压力测试。下一项按计划用真实黑袋和大袋的完整门外交接录像验证近处手柄跟踪、遮挡与掉落，行走时的视野按现场回执另核验。未连接机器人、未发布或发返程。 [独立图片核验](../runs/20261124_p2_takeout_handoff_cv_002/independent-initialization.json)
+
+## 2026-11-24 P1/P3/P5 语义地图与长时记忆泛化
+
+用户要求加入 PyRUA 并增加泛化用例。新方案给陌生组合接入 Lean 式代码段编排，保留真实回执和选择性观测，任务后借鉴 REAL 用独立回放验证技能改进。已核对官方 `REAL` 分支说明和 Lean 接口，补入 15 类验收和一条连续任务。此次完成方案调整，离线代码入口与真机验证仍待后续。 [PyRUA 接法](SEMANTIC_MEMORY_GENERALIZATION.md#pyrua-在元仔上怎么用) · [验收用例](SEMANTIC_MEMORY_GENERALIZATION.md#泛化案例与验收证据)
+
+用户选定沿用原厂地图，加语义和长时记忆。对上次见过的物体先去原位置复核，没找到时先回来报给发令人，说明拟去的地点，收到同意后才继续找。验收例子包含蓝盒子物品查找和常用会议地点指代的组合交付。 [泛化设计](SEMANTIC_MEMORY_GENERALIZATION.md) · [计划记录](PROJECT_PLAN.md#1-项目目标)
+
+从本机原入口读回地图 3 的当前选择。该版本有两个地标，与取外卖第 4 版绑定的地图版本相同。第 4 版有两个示教停靠点和 15 张关键帧，已保存的门口地标与示教接袋点相距约 0.54 m。当前已形成设计和离线基线，跨运行对象记忆、语义检索、任务组合和搜索批准流程仍待接入。下一项是按方案沿现有地图与示教存储实现可回放的语义绑定和记忆入口。 [离线审计](../runs/20261124_p1_p3_p5_semantic_memory_audit_001/baseline.json)
+
+## 2026-11-24 P2/P5 门外挂袋 CV 离线验证
+
+用户要求只用已有门外示教录像验证扶袋和松手挂稳，先不触发返程。用户说明画面下缘的手用于辅助抬起元仔前臂。用 MediaPipe 手部关键点和 SAM 2.1 分割逐帧对照人工标注。30 帧扶袋均判为扶袋，22.88 秒首次识别递袋手已离开，比人工晚 80 ms。23.48 秒首次确认短时挂稳，比人工可见挂稳区间开始晚 200 ms。4 帧可见挂稳中前 2 帧用于累积证据，后 2 帧确认。提手移出可判读区域后，17 帧均报视野不足，其他阶段无挂稳误报。
+
+本次提示与阈值来自同一片段，确认了该片段内的可分性。未连接元仔，未接入技能运行入口。计划内下一项是用独立门外接袋样本核对挂稳、仍扶袋和提手遮挡时的输出，再决定如何接入第 4 版门外交接。 [运行证据](../runs/20261124_p4_takeout_handoff_cv_001/evidence.md) · [标注回放](../runs/20261124_p4_takeout_handoff_cv_001/handoff-annotated.mp4)
+
+用户现场观察到行走时机载画面看不到袋子，明确轻袋不采用力矩判断。若前臂在视野中，观察提手与前臂的相对位置，出画时回报视野不足。换袋自动定位结果见前文。工作台现场挂稳确认仍可用。 [召回 Codex 的建议条件](ASSISTANT_SKILL_EXECUTION_DESIGN.md#谁处理异常哪些动作可以并行)
+
+## 2026-11-24 P2/P3/P5 智能助手技能执行方案交接
+
+用户已确认换送会议室时直接重选终点及途经点。未教过的前台取袋，由元仔自己规划到前台，举手并播报示意，确认接到后送会议室。袋在桌上且周围有人时播报请人递袋，无人时结束并向任务发出人说明。临时有人挡路由元仔自行恢复，相机看不清挂稳时直接问用户。 [项目计划](PROJECT_PLAN.md#1-项目目标)
+
+已核对一次示教、任务第 4 版、真实回执和原厂语音接入边界，比较现有执行器、行为树和逐段模型编排。建议沿用板端执行器，以参数化步骤与现场回执推进，原厂和自建 Agent 共用请求入口及运行回执。下一步在执行方案选定后，从现有工作台和第 4 版正常入口做离线回放，先核对现场条件、恢复和同编号语音回执。自动挂稳、前台通用举手与交接、稳定带袋返程和原厂语音技能注册仍待验证。此次只更新设计和状态记录，无现场运行。 [技能执行方案](ASSISTANT_SKILL_EXECUTION_DESIGN.md)
+
+用户目标是在真机上把元仔做成完整智能助手，覆盖语音与交互、现场感知、任务理解、示教记忆、执行、异常处理和反馈。用户的初步设想是已学习技能做成程序，正常执行期间不请大模型做动作决策，遇到问题再调用；未学习的任务利用前置知识进行简单泛化。先通过具体例子与用户澄清，再查相关论文、开源方法和原厂接口，提出可比较的实现方案。这是设计接续，未选定新的执行框架或改动现有运行入口。
+
+复用现有任务版本、同图地标、阶段参考画面、原厂工具契约、动作块、板端持续持位、运行编号、取消与停稳回执。已有真机样本支持提前准备示教动作块，停稳后约 92 ms 派发伸臂；挂袋画面到首次受理返程另有 61.3 秒基线，其中约 47 秒为图像传输和 Codex 看图决策。挂稳自动确认、稳定带袋返程及工位交接仍按下文真机证据核对。仿真示教复走提供参考图确认阶段的证据，第二阶段曾提前匹配，现场完成条件应结合可观察回执核验。 [工作台动作块](TEACHING_WORKBENCH.md#本机-codex-对话执行) · [真机等待分解](../runs/20261122_p1_doorway_follow_001/handoff-timing-1953.json) · [示教复走](../runs/20261124_p1_teaching_rgb_replay_001/evidence.md)
+
+P4 原厂 Agent 技能注册和自建 Agent 评估见下一节。可比较让两种语音入口提交同一种任务请求、复用同一技能执行层。原厂 Agent 的增量技能加载和语音绑定契约尚未验证。对话模型沿用项目当前决策边界；本轮先比较已学技能程序化与新任务泛化的设计，现场连接、发布、运动沿用各自的明确授权边界。
+
+## 2026-11-24 P4 开发原厂 Agent 技能
+
+用户明确开发元仔原厂 Agent，沿用原厂的语音识别、语义和回复。先验证原厂能否派发新增「取外卖」技能，再接已保存的第 4 版。用户本轮授权真机只读检查。
+
+从运控板读到运行中的 `aima-agent-app`，启动参数指向 `cfg/t1/agent.yaml`。运控板为 RK3576，八核，Linux 报告 7919 MiB 内存。T1 配置含 17 条意图、130 个技能和 `online_priority` 仲裁。原厂 Agent 目录内找到 DTLN 回声消除与 Silero VAD 模型，以及交互云配置键。所查目录内未找到通用对话模型权重。本轮未测具体语音转写或闲聊请求在哪端推理。 [进程与配置](../runs/20261124_202159_p4_factory_agent_development/native-agent-motion-configs.json) · [硬件与模型文件](../runs/20261124_202159_p4_factory_agent_development/native-agent-hardware.json)
+
+固件自带 `skills_delta_test.json`，用 `nluList` 列出自然语言触发语，Agent 二进制包含技能增量处理函数。新增本机配置候选将「取外卖」关联到一个只调用原厂 `OK` 播报的预览技能。候选按本次实机样例核对，未由原厂运行时加载。公版 T1 SDK `1e5f857369ba06f3bb13def83c9b7b9a67e58d9c`、原厂文档及本机 PrimeConsole 技能相关包内关键字核对均未确认可用的原厂语音技能注册契约。真机 `TaskInjection` 和 `AgentFlowTaskCtrl` 仍可见，载荷以及如何从原厂 Agent 绑定语音触发待确认。 [预览配置](../runs/20261124_202159_p4_factory_agent_development/takeout-native-preview.json) · [增量样例](../runs/20261124_202159_p4_factory_agent_development/native-agent-acknowledgements.json) · [原厂装载线索](../runs/20261124_202159_p4_factory_agent_development/native-agent-registration-hints.json) · [当前服务](../runs/20261124_202159_p4_factory_agent_development/native-agent-readonly.json)
+
+原厂预览候选通过本机核对。语义规则和技能均对应「取外卖」，唯一动作使用实机已有的 `OK` 场景播报「好的」。下一步从支持的注册或加载入口，在现场授权后验证原厂技能命中回执与播报，再接第 4 版的两段地图导航及已学伸臂动作。既有工作台会带 `--dialogue-model`，改用原厂 Agent 后，挂袋和工位交接仍需原厂观测或已确认的现场反馈。 [配置核对](../runs/20261124_202159_p4_factory_agent_development/takeout-native-preview-check.json) · [现行执行入口](../tools/t1_dialogue_remote.py)
+
+用户随后要求同时评估自建智能 Agent。实机的原厂程序通过 Omnis SDK 集成交互，配置包含交互云版本和 TLS 字段。进程已加载科大讯飞 `libEdgeEsr.so`，安装目录含方言、声学、语法与标点等离线识别资源，独立运行能力待验。对原厂程序、SDK 库与配置的定向核对未发现 OpenAI 兼容模型地址或请求格式，具体云端传输与服务端模型尚未验证。自建方案可从原厂降噪音频入手，先确认现有离线识别能否独立复用，由自建 Agent 通过自己的模型接口做决策，再调用原厂任务、运控和播报。若希望沿用原厂 Agent 外壳更换推理后端，需取得厂家兼容协议或开放的模型配置入口。 [Omnis 与云设置](../runs/20261124_202159_p4_factory_agent_development/native-agent-model-transport.json) · [离线识别资源](../runs/20261124_202159_p4_factory_agent_development/native-agent-omnis-config.json) · [进程已加载库](../runs/20261124_202159_p4_factory_agent_development/native-agent-loaded-sdk.json)
+
+已定位固件随附的 `iflytek_esr_demo/esr_run.sh`，入口接收 WAV 并提供 `fast` 与 `realtime` 两种模式。运行中的 Agent 确实映射 `libomnis_infer`、`libEdgeEsr` 和 `libxlite_asr`。自建路线可先用固定中文 WAV 验证独立离线识别，再测试原厂降噪音频接入。此轮仅进行了只读检查和本机配置核对。 [离线识别入口](../runs/20261124_202159_p4_factory_agent_development/native-agent-offline-asr-entry.json) · [实机库映射](../runs/20261124_202159_p4_factory_agent_development/native-agent-offline-asr-demo.json)
+
+## 2026-11-24 P4 先接入元仔原厂语音
+
+用户要求先把元仔的语音模块用上，并在新 Codex 对话接续。本轮优先使用机载麦克风和原厂 ASR，先让单人中文命令进入现有示教任务召回。多人同框的指令归属、MoMuSE、Whisper 和相关模型试验暂缓。
+
+工作台的「等待说出召回词」传入板端 `run --listen`。板端先选定任务版本，再订阅原厂 `/aima/agent/asr_result` 的最终结果，核对完整召回词、置信度（至少 0.6）、消息时间戳和取消状态。命中后写 `voice.json` 并发出 `voice_recalled`。该订阅不改变原厂 Agent 的处理路径。真机语音召回待验证。 [工作台入口](../tools/teach_t1_board.py) · [原厂消息](../references/factory/sdk/aimdk_msgs/agent/msg/AsrResult.msg) · [召回监听](../src/lumina/t1_teaching_voice.py) · [板端入口](../tools/t1_agent.py)
+
+现场已授权只读检查和无运动预览。大脑板读到 `aimrt_agent_node` 发布 `aimdk_msgs/msg/AsrResult`。首个监听窗口未收到消息，随后原厂 SDK 订阅方式和与发布者一致的持久性配置均收到中文最终结果。按原厂手册「远仔远仔」的方式提示后，用户报已说，定向读回「今天是星期几？」、置信度 1.0 和事件编号 `event_GvtR2mfCq7DhAwLp9ZdOK`。消息头时间早于大脑板订阅回调 2.573 ms。直接说话能否稳定触发待测。相关工作台和对话入口 75 项本地回归通过，模拟原厂消息也通过完整词、置信度、最终结果和时间戳的召回门槛核对。 [指定测试句回执](../runs/20261124_194904_p4_factory_asr/factory-asr-test-utterance.json) · [启元 T1 用户手册第 27 页](https://www.primebot.com/upload/download/2026-09/6aae7099f18fb.pdf#page=27)
+
+用户指出，直接说「取外卖」可能同时走原厂 Agent，收到「没有这个功能」的回复。实机 `SetAgentSuppression` 的定义只覆盖唤醒、打招呼与触摸，`only_voice` 只提供原厂降噪音频，本机模式读回为 `normal`。用户另行授权调用一次 `StartVoiceInteraction`，返回成功并发布监听状态。100 秒主监听中见到听取与思考状态，未收到播报状态及指定测试句。另一个订阅读到四条其他最终识别。现场是否说出测试句及是否有口头回答待确认，本次不足以判定播报是否已与识别分开。此轮未启动取外卖预览，未修改固件或发送运动指令。 [原厂服务定义](../runs/20261124_194904_p4_factory_asr/factory-voice-routing-contracts.json) · [应用语音会话回执](../runs/20261124_194904_p4_factory_asr/factory-voice-application-session.json) · [模式读回](../runs/20261124_194904_p4_factory_asr/factory-voice-state-readback.json)
+
+下一步先补齐应用发起的会话中最终识别与播报的同事件证据。确认适用入口后，用工作台已载入的「取外卖」第 4 版，从「预览停靠位姿」核对 `task_selected`、`voice_armed`、`voice_recalled` 和 `voice.json`。工作台由当前打开的 Codex 对话接收预览回执。部署和运动按各自的现场授权处理。 [计划变更](PROJECT_PLAN.md#1-项目目标) · [工作台说明](TEACHING_WORKBENCH.md)
+
 ## 2026-11-24 GitHub 近期项目选择性同步
 
-本次同步补上 11 月 19 日完整快照后有效的地图导航、上肢板间直连、示教工作台和当前仿真源码，保留此前主动倾听和开发交接提交。运行回执按编号在本地项目查找。旧版发布备份、早期训练分支、模型权重、视频和本地数据未随本次同步上传。
+11 月 19 日完整快照后，此前已单独同步主动倾听及其开发交接。本轮私有 GitHub 的 main 更新至 [95e9346](https://github.com/1lumiao/lumina-t1-pro-project/commit/95e9346c5a2574f995e17fbcb63a715f2fa11751)，新增 43 个文件、更新 61 个文件。包含地图导航和局部净空评分、上肢板间直连、示教工作台、当前 Isaac 示教导航、T1 Pro 和 Q1 舞步仿真，以及配套配置、回归和文档。Isaac 的 NavDP 子启动脚本已归入 tools。旧实验入口、回滚包、运行数据、模型权重和视频留在本地。远端逐项读回比对所选文件，原有提交历史保留。
 
-本机验证通过 633 项 pytest、3 项分离流单测和 2 项 C++ 原生测试，pytest 有 6 项跳过。
+本轮离线回归通过 633 项 pytest、3 项分离流单测和 2 项 C++ 原生测试，pytest 另有 6 项跳过。核对板端发布清单的 56 个文件。现场接续仍按本页 P1/P2/P5 和 P4 记录，分别使用原工作台和主动倾听入口，并根据现场授权运行。
 
 ## 2026-11-24 P2 Q1 狗熊哆嗦毛头顶拍手
 
-原教学视频的 27.4 秒和 28.8 秒各有一次头顶拍手。上一版 PPO 在这两个时段没有手部接触。`20261124_q1_bear_clap_003` 用原厂手部碰撞体重定向、生成新的物理演示并加入碰撞几何距离奖励，在百舸三张 A800 上从原模型续训 150 轮。选出的 `model_149.pt` 无扰动完整执行 5.6 秒，两个时段均检测到手部接触，原交叉时序仍为 10/12。五组回放均站稳，四组完成两次拍手，前推组漏第一次，右推组第二处交叉时序偏移。后续从前推后的第一拍对掌误差入手，沿用这五组回放。 拍手与慢放（本地项目路径 `runs/20261124_q1_bear_clap_003/q1-ppo-claps.mp4`） · 模型和验证（本地项目路径 `runs/20261124_q1_bear_clap_003/evidence.md`）
+原教学视频的 27.4 秒和 28.8 秒各有一次头顶拍手。上一版 PPO 在这两个时段没有手部接触。`20261124_q1_bear_clap_003` 用原厂手部碰撞体重定向、生成新的物理演示并加入碰撞几何距离奖励，在百舸三张 A800 上从原模型续训 150 轮。选出的 `model_149.pt` 无扰动完整执行 5.6 秒，两个时段均检测到手部接触，原交叉时序仍为 10/12。五组回放均站稳，四组完成两次拍手，前推组漏第一次，右推组第二处交叉时序偏移。后续从前推后的第一拍对掌误差入手，沿用这五组回放。 [拍手与慢放](../runs/20261124_q1_bear_clap_003/q1-ppo-claps.mp4) · [模型和验证](../runs/20261124_q1_bear_clap_003/evidence.md)
 
 ## 2026-11-24 P2 百舸 Q1 MLP + PPO 训练
 
-`20261124_q1_bear_baige_001` 在百舸三张 A800 完成 300 轮 PPO，11,059,200 控制步，约 4 分 01 秒。512–256–128 MLP 使用 005 对应的反馈数据做初始化，训练通过 Actor 的 22 维关节角度修正控制原厂 Q1。MuJoCo 原生 CPU 采样，三卡执行 Actor、Critic 和 PPO 梯度。`model_200.pt` 通过正常和四种短推力回放，5.6 秒内无摔倒、无非足部触地，最后双脚接地，交叉时序各为 10/12。第一处交叉仍偏短。模型、末轮检查点和验证视频均已回传，三卡训练进程退出。后续若需进一步提升，先按第一处支撑与着地时序调整参考，再沿相同条件评估。 训练与选模回执（本地项目路径 `runs/20261124_q1_bear_baige_001/evidence.md`）
+`20261124_q1_bear_baige_001` 在百舸三张 A800 完成 300 轮 PPO，11,059,200 控制步，约 4 分 01 秒。512–256–128 MLP 使用 005 对应的反馈数据做初始化，训练通过 Actor 的 22 维关节角度修正控制原厂 Q1。MuJoCo 原生 CPU 采样，三卡执行 Actor、Critic 和 PPO 梯度。`model_200.pt` 通过正常和四种短推力回放，5.6 秒内无摔倒、无非足部触地，最后双脚接地，交叉时序各为 10/12。第一处交叉仍偏短。模型、末轮检查点和验证视频均已回传，三卡训练进程退出。后续若需进一步提升，先按第一处支撑与着地时序调整参考，再沿相同条件评估。 [训练与选模回执](../runs/20261124_q1_bear_baige_001/evidence.md)
 
 ## 2026-11-24 P1/P3 4080 写实 RGB-D 导航仿真
 
-新增同场景的从示教图复走。NavDP 定点实走通过窄口，接触前经过选定的门后木柜旁目标，取 12 张沿途图及 3 个阶段，选定末帧距目标 0.028 m。复走时用实时相机与参考图确认进度，VLN 按当前阶段生成目标或轨迹。`teach-internvla-001` 实走 8.09 m，穿过窄口并进入 0.42 m 终点范围，误差 0.372 m，无异常接触。第二张参考图提前匹配，实际轨迹核对通过。LightNav-0 在窄口接触停止，NavDP 原生图像目标对照未起步。从本轮起每次交付含真实等待与仿真时间两种录像。 成对录像、示教记忆与回执（本地项目路径 `runs/20261124_p1_teaching_rgb_replay_001/evidence.md`）
+新增同场景的从示教图复走。NavDP 定点实走通过窄口，接触前经过选定的门后木柜旁目标，取 12 张沿途图及 3 个阶段，选定末帧距目标 0.028 m。复走时用实时相机与参考图确认进度，VLN 按当前阶段生成目标或轨迹。`teach-internvla-001` 实走 8.09 m，穿过窄口并进入 0.42 m 终点范围，误差 0.372 m，无异常接触。第二张参考图提前匹配，实际轨迹核对通过。LightNav-0 在窄口接触停止，NavDP 原生图像目标对照未起步。从本轮起每次交付含真实等待与仿真时间两种录像。 [成对录像、示教记忆与回执](../runs/20261124_p1_teaching_rgb_replay_001/evidence.md)
 
-替换为固定前视 RGB 的 LightNav-0，并在同一住宅场景、元仔模型、起点和 0.32 m/s 速度上限试跑。中文复跑 41 次请求平均 0.252 秒，在 13.81 秒里实走 2.37 米；英语同义对照 52 次请求平均 0.275 秒，18.79 秒里实走 3.51 米。两趟均由模型在门前发出 STOP，末帧目标都指向门前沙发旁的桌子区域。中文首趟左后轮触发扫描表面接触停止，走 1.76 米。三趟均无程序触发的低头切换，完整口令未通过。后续可保留同场景和录像口径验证显式的过门阶段完成条件。 实际录像、选点与验证（本地项目路径 `runs/20261124_p1_lightnav_scene4_001/evidence.md`）
+替换为固定前视 RGB 的 LightNav-0，并在同一住宅场景、元仔模型、起点和 0.32 m/s 速度上限试跑。中文复跑 41 次请求平均 0.252 秒，在 13.81 秒里实走 2.37 米；英语同义对照 52 次请求平均 0.275 秒，18.79 秒里实走 3.51 米。两趟均由模型在门前发出 STOP，末帧目标都指向门前沙发旁的桌子区域。中文首趟左后轮触发扫描表面接触停止，走 1.76 米。三趟均无程序触发的低头切换，完整口令未通过。后续可保留同场景和录像口径验证显式的过门阶段完成条件。 [实际录像、选点与验证](../runs/20261124_p1_lightnav_scene4_001/evidence.md)
 
-试跑采用 Isaac Sim 6.2 和 [Scene-N1 官方试跑包](https://huggingface.co/datasets/InternRobotics/Scene-N1/tree/main)。在 Ubuntu 试跑工作目录将本仓库的 Isaac 脚本放在同一层。先用 [模型导入](../tools/import_t1_isaac_wheels.py)及[场景导入](../tools/import_scene_n1_isaac.py)准备轮式 USD 和场景 4，并按各启动脚本中的路径装好 Isaac Sim、NavDP 或 LightNav、权重及运行依赖。主入口为 [InternVLA-N1 + NavDP](../tools/run_isaac_internvla_navdp.sh) 和 [LightNav](../tools/run_isaac_lightnav.sh)，前者调用 [NavDP 启动器](../tools/run-isaac62-trial.sh)。示教流程使用 [参考图记忆构建](../tools/build_nav_teaching_memory.py)，墙钟录像可使用 [渲染入口](../tools/render_nav_wall_clock.py)。
+完成纯 NavDP 与 InternVLA-N1 + NavDP 的同设置墙钟复跑。首次有效画面到结束分别 33.293、63.714 秒，计入实际请求等待。纯 NavDP 累计等 18.107 秒，通过窄口后触发接触结束。中文指令模式累计等 System 2 50.104 秒、NavDP 5.947 秒，System 2 提前 STOP，未过门。两部 20 fps 双视角全解码，视频时长与记录墙钟误差小于一帧。 [对照录像和时序证据](../runs/20261124_p1_wall_clock_comparison_001/evidence.md)
 
-## 2026-11-22 P1 局部净空优先部署与复测交接
+4080 的 Scene-N1 场景 4 已接通 InternVLA-N1 System 2 和 NavDP。输入原句「穿过门，到右边桌旁」，System 2 根据机载画面选择像素，NavDP 从对应 RGB-D 生成实际轮式导航轨迹。无手输终点或途经点。最新 `internvla-scene4-zh-007` 核对了 32 次真正更新的低头观测和 32 段 NavDP 执行，元仔走了 16.2 秒、4.34 米，无记录到异常接触，System 2 提前在门前发出 `STOP`。过门和桌旁停靠未完成。后续可用保留的逐次目标和最终机载帧诊断完成判断。 [双视角](../runs/20261124_p1_internvla_scene4_007/dual-view.mp4) · [选点](../runs/20261124_p1_internvla_scene4_007/language-decisions.jpg) · [复跑入口和回执](../runs/20261124_p1_internvla_scene4_002/evidence.md)
 
-21:58 第 4 版复测 `20261122_215814_teaching_772c06dd` 门外已挂袋，21:59:57.956 返程原厂控制器报局部路径被致命障碍堵住。停稳重算时，又确认原工位 `S4W1` 的 25 cm 足迹覆盖 `(-1.37, -1.17) m` 的 254 格，格中心离原停靠坐标约 23.7 cm。16:59 保存的地图 3 全局代价图同一位置也标 254，来源待核。该趟在第 4 步取消并确认停稳、交还 WBC，工位交接未完成。原工位坐标和朝向继续作为验收条件，允许在同一工位附近替代停靠的范围有待用户确认。 本次终态（本地项目路径 `runs/dialogue_20261122_215814_teaching_772c06dd/terminal.json`）
+已把元仔 T1-V2 双轮模型导入 Isaac Sim 6.2。保留原厂网格、车轮与既有轮式姿态。为 PhysX D6 关节显式锁定旧 MJCF 中没有的横滚和俯仰。早期导入试跑因两个轴意外自由而倾倒，补齐后 4.8 秒短测保持直行及轮地支撑。长测 `t1-isaac-office-route-001` 由 640×480 机载 RGB-D 驱动 NavDP，使用两轮电机走过 17.01 米和三个途经点，实际仿真 49.2 秒。末端误差 0.563 米，进入本次 0.65 米范围。334 个场景碰撞体启用，无记录到的非支撑接触。办公场景使用局部裁切，外部视角可见裁切边缘，录像覆盖家具旁绕行和转弯。 [双视角](../runs/20261124_p1_rgbd_nav_4080_001/t1-isaac-office-route-001/dual-view.mp4) · [复跑与回执](../runs/20261124_p1_rgbd_nav_4080_001/t1-isaac-office-route-001/evidence.md)
 
-用户开机后授权发布。`a4d607a1ca7aa54b` 已安装到大脑板和运控板，各 56 个发布文件逐项哈希读回一致，两板控制检查及上肢板间握手为 `ready`。大脑板使用原厂 `nav2_dwb_controller` SDK 编译并实例化评分库。在机身静止且无活动导航目标时，用原厂进程管理重启 `navigation`，实际 DWB 进程 PID 5504 已映射新库 `ce73e383dacd5716`。轮式配置逐字节读回一致，全局与局部原厂参数均读回 25 厘米足迹。旧版 `9b02a3282b03df92` 的源文件、原评分库、插件注册、轮式配置与上肢启动入口已备份并校验。 部署回执（本地项目路径 `runs/20261122_p1_doorway_follow_001/clearance-preference-deployment.json`） · 最新板端读回（本地项目路径 `runs/20261122_p1_doorway_follow_001/clearance-preference-final-readback.json`） · 旧版备份（本地项目路径 `runs/20261122_p1_doorway_follow_001/clearance-rollback-9b02a3282b03df92.zip`）
+4080 的 Scene-N1 访问已开通。下载了官方 240,655,484 字节的 Matterport3D 室内试跑包 `gradio_scene_assets.zip`，核对 SHA-256 和 ZIP 内各文件 CRC。包内四个去顶扫描 GLB 保存在 4080 的 `~/lumina-rgbd-nav/scenes/scene-n1-demo/scene_assets`。选用 `scene4_no_ceiling.glb`，转换成米制 Z-up USD，读回同刻 640×480 RGB-D。整套住宅评测 `internscenes_home` 的四个归档合计 50.76 GB，整库 147 GB，此轮只下载试跑包。 [Scene-N1 文件及条款](https://huggingface.co/datasets/InternRobotics/Scene-N1/tree/main) · [导入场景俯视](../runs/20261124_p1_rgbd_nav_4080_001/scene-n1-floorplan-004/overview.png)
 
-发布未派发运动。末次原厂导航仍报告开机低功耗状态，地图恢复记录为 `waiting_for_odom`，工作台地图 3 读回等待 `GetCurrentMap`，定位、朝向、代价图激活和手工障碍同步本次尚未确认。用户需要试走时，可先让元仔站起、保持原地并核对工作台蓝箭头的实际位置和朝向。定位有效后由用户从工作台发起地图 3 的取外卖第 4 版，沿用原地标、朝向、手工障碍、25 厘米足迹和宽路优先。观察门口去返程是否连续通过、挂稳后等待、带袋持位和工位停稳交还。若再次停顿，回收当次原厂路线、局部轨迹及同刻代价图。 工作台地图读回（本地项目路径 `runs/20261122_p1_doorway_follow_001/clearance-preference-workbench-map.json`）
+扫描场景保留原三角形碰撞网格。修正 PhysX 接触预报和轮地支撑的判定，并在扫描场景运行时使用 PhysX 自身的 CPU 调度。长测 `scene-n1-t1-route-006` 以真实仿真轮地接触走 12.04 米、42.8 秒，越过约 0.70 米宽的扫描窄口，两轮均有支撑，无记录到的异常接触。末端误差 0.723 米，未进入 0.65 米范围。正常入口复跑 `scene-n1-t1-route-007` 执行满 58 秒且无异常接触，停在窄口内，通行 1/2。下一项保留同一碰撞几何与终点阈值，比较窄口入口横向偏差与局部轨迹，核对可重复性。 [通过录像](../runs/20261124_p1_rgbd_nav_4080_001/scene-n1-t1-route-006/dual-view.mp4) · [复跑命令与证据](../runs/20261124_p1_rgbd_nav_4080_001/scene-n1-t1-route-006/evidence.md)
 
-## 2026-11-22 P1/P2/P5 取外卖整趟真机验收交接
+从运行 006 的首个导航请求导出 640×480 输入与 224×224 网络预处理图、彩色点云及 24 路点的对照。上游此次使用 8 帧 RGB 和当前深度，点云从已保存深度离线反投影。 [请求图像](../runs/20261124_p1_rgbd_nav_4080_001/scene-n1-t1-route-006/navdp-first-rgbd.png) · [点云与轨迹](../runs/20261124_p1_rgbd_nav_4080_001/scene-n1-t1-route-006/navdp-first-pointcloud.png)
 
-用户从正常工作台启动「取外卖」第 3 版 `20261122_160248_teaching_fe246770`，发布版本 `98454697c2bcad49`，票据由「Lumina 全工作台提速」对话 `01a1f956-8907-7071-94c3-8a5039ff3f8f` 跟进到终态。地图 3 的 25 cm 足迹读回一致。去程 `A000001` 走足迹选路并交原厂跟踪，16:03:45 到门外停稳，停车位姿约 `(0.409, 3.271) m`、27.7°，回执位置误差 22.2 cm、朝向误差 2.8°。工作台随后进入伸臂和交接。 去程到点回执（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/57ff8e104a5942068078ac9c8f681372/request.json`） · 工作台进度（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/dialogue-progress.json`）
+用户选定 RTX 4080 电脑做仿真。已通过 SSH 读回 Ubuntu 26.04、RTX 4080 SUPER 16 GB、约 62 GB 系统内存。项目独立目录为 `~/lumina-rgbd-nav`。NavDP 上游 `bff5eb8857f50e082243fb455d312409daabc3aa` 及作者公开的预训练权重已到位。用旧 MuJoCo 电梯场景的一帧米制 RGB-D 实测 CUDA 推理约 0.24 秒，得到 16 条候选，每条 24 个路点。推理网络无缺失权重，原权重另含四个推理未用的辅助头参数。 [4080 推理回执](../runs/20261124_p1_rgbd_nav_4080_001/policy-smoke.json)
 
-第 3 步播报 `A000005` 已入队，未收到可关联的播放完成回执。16:08:37 和 16:09:08 的画面都可见黑色提手留在左前臂、人员已让开，后一次观测记录 `holding=true`、`fault=null` 和 13411 帧。工作台在 16:09:28 记录提交 `confirm_step` 与 `follow_saved_route`，第 4 步 `A000011` 的目标仍为示教工位 `S4W1` 及原朝向。按板端记录的样本时间，首次可见提手到返程使用的地图位姿约 51.59 秒，复看帧到该位姿约 20.39 秒。现场实际挂袋时刻、动作派发和控制器首次受理时刻仍待读回，Windows 提交时间与板端位姿时间的差值不能用于验收派发耗时。 播报回执（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/e09095aeee1d471e9eeefd84e9fff8fe/request.json`） · 第一帧（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/39fee835f554403eb544a3bfec300266/001-current-rgb.png`） · 复看与持位（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/52e0e8eae8f048679a34117daae1c89b/request.json`）
+4080 上已用原厂 T1-V2 模型的双轮与旧简化电梯场景完成 NavDP 闭环。实时 640×480 RGB-D 持续生成轨迹，执行 2,800 个物理步，从 `(0.95, 0.0)` 穿过 `x=2.15` 的 1 米门洞，全程无非地面穿透碰撞。当模型停止给出可走轨迹时到达 `(2.876, -0.035)`，距目标 `(3.4, 0.0)` 仍 0.525 米，未满足该趟 0.25 米范围。19 项 T1 原厂模型文件远程 SHA-256 逐项一致。 [双视角](../runs/20261124_p1_rgbd_nav_4080_001/dual-view.mp4) · [轨迹回执](../runs/20261124_p1_rgbd_nav_4080_001/receipt.json) · [资源清单](../runs/20261124_p1_rgbd_nav_4080_001/t1-assets.json)
 
-原票据的第 4 步进度记录原厂 `/follow_path` 在 16:09:46 和 16:11:07 报中止，同一编号继续重算，并进入「当前栅格没有可通行的 25 cm 足迹路线，等待代价图变化」。工作台从登记取消到读回终态约 6.69 秒。板端停稳时间为 16:11:59，终态确认已交还 `BIPED_LOCOMOTION_WBC`。持位终态记录 `holding=false`，ROS 未收到关节反馈、iceoryx 关节反馈过期，累计 15994 帧，应用记录最大间隔 231.03 ms。该间隔在返程前已出现，现有记录未确定原厂断流响应、反馈失效的具体时刻及其与路径中止的关系。门外交接已通过，带载返程到工位、停稳交接及停机后袋子状态未核验，整趟真机验收未通过。 运行进度（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/dialogue-progress.json`） · 终态（本地项目路径 `runs/dialogue_20261122_160248_teaching_fe246770/terminal.json`）
+早期在等待 Scene-N1 授权时，采用 NVIDIA 公共 Office 场景的局部 USD。Isaac Sim 4.2 在驱动 595.99.02 上初始化 Hydra 相机渲染段错误。切换到 Isaac Sim 6.2.0 专用环境后，保持主机驱动，取得同分辨率彩色图与光轴米制深度，并接入同一个 NavDP 服务。第一趟 Dingo 接触桌台后未到点。第二趟按渲染俯视图改到桌旁通道，恢复该裁切场景的 334 个静态网格碰撞体，实际执行 312 个物理步和 13 次导航规划，无记录到的非支撑接触。模型停止生成可走轨迹时离目标 0.457 米，未进入本轮的 0.35 米范围。52 帧 1280×360 的双视角视频全解码验证，首帧 RGB/深度均为 640×360。 [写实闭环视频](../runs/20261124_p1_rgbd_nav_4080_001/isaac-office-002/dual-view.mp4) · [本次回执](../runs/20261124_p1_rgbd_nav_4080_001/isaac-office-002/receipt.json) · [第一次桌台接触](../runs/20261124_p1_rgbd_nav_4080_001/isaac-office/receipt.json) · [旧版故障](../runs/20261124_p1_rgbd_nav_4080_001/inspect-isaac-aligned.log)
 
-下一项从同次运行读回返程原厂控制器日志、当时全局和局部代价图、TF 与运控关节反馈，定位两次跟踪中止、随后无路和关节反馈失效，再从工作台复验。地图 3 手工障碍、25 cm 足迹、原站位和朝向沿用，整图优先宽路，只有窄路可通时按原足迹通过，膨胀格计入避让评分。保留原厂步态和停稳反馈，核对现场蓝箭头与机身一致后，由用户发起或明确授权运动。 启动前地图恢复（本地项目路径 `runs/20261122_p1_restore_map3_001/final-pose.json`） · 双板发布（本地项目路径 `runs/20261122_p1_invalid_map_transform_001/deployment.json`） · [工作台入口](TEACHING_WORKBENCH.md#本机-codex-对话执行)
+早期办公场景的 Dingo 复跑在 4080 的 `~/lumina-rgbd-nav` 下执行 `bash run-isaac62-trial.sh --scene previews/office-local.usda --static-mesh-root /Root --start -3.55 1.8 .08 --heading -90 --goal -3.55 -.30 --observer -4.05 .36 2.40 20 63 --max-plans 40 --output logs/isaac62-office-replay`。脚本随每次试验启停 NavDP 本地服务。 [Isaac 入口](../tools/sim_nav/isaac_navdp_trial.py) · [T1 MuJoCo 入口](../tools/sim_nav/mujoco_navdp_trial.py)
 
-## 2026-11-22 P2/P5 示教上肢板间直连
+## 2026-11-24 P2 Q1 狗熊哆嗦毛模仿策略
 
-工作台「运行测试」的新趟改用大脑板到运控板的内网 SSH。学得的动作块可在去程后台预建上肢会话，Codex 决策输入与场景确认继续走原入口。运控板负责本地持续持位及原厂交还。通道断开后复用原运行和动作编号，读相同回执。取消仍从工作台进入大脑板，并走独立的板间停止通道。保留原厂状态、停稳及交还判定，通信恢复没有任务级等待上限。需要确认持续持位的返程决策在板端读取运控状态。
+`20261124_q1_bear_imitation_002` 使用 005 完整物理回放作为示范，并在同一 Q1 模型上离线生成状态偏差修正标签，本机 RTX 4060 完成 450 次监督更新。保存的模型独立输出每个电机目标。无扰动及四种 60 ms 小扰动均跑完 5.6 秒，交叉同拍 10/12，无倒地或非足部触地，双脚站稳。关闭反馈重复两次侧推分别在 2.560 和 2.774 秒倒地。对同一模型独立回放的两例逐步一致。舞步仍继承教师第一处交叉偏短的限制，后续可改善教师的首次落脚，再蒸馏和同口径重验。 [模型、视频及验收回执](../runs/20261124_q1_bear_imitation_002/evidence.md)
 
-两板已发布 `9b02a3282b03df92`，工作台重开选中取外卖第 4 版，地图 3 连接正常。604 项回归通过，含取消打断执行、回执丢失同一动作只执行一次、同会话续接及正常示教流程回放。真机零运动检查中，复用通道的持位状态查询约 11–69 ms，关闭请求通道后约 0.40 秒续接，独立停止约 1.04 秒收到终态。隔离的整条 SSH 连接主动断开后，同一编号约 10.64 秒恢复读取，新通道取得停止回执。两次均为零运动帧，真机带袋持位与手臂运动中停止尚待用户从工作台发起验收。 发布（本地项目路径 `runs/20261122_p2_p5_upper_peer_001/deploy.json`） · 回归（本地项目路径 `runs/20261122_p2_p5_upper_peer_001/tests-verified.txt`） · 工作台（本地项目路径 `runs/20261122_p2_p5_upper_peer_001/workbench-readback.json`） · 通道续接（本地项目路径 `runs/20261122_p2_p5_upper_peer_001/direct-readback.json`） · 整条连接续接（本地项目路径 `runs/20261122_p2_p5_upper_peer_001/direct-ssh-loss.json`）
+## 2026-11-24 P2 Q1 狗熊哆嗦毛闭环重规划
 
-## 2026-11-22 P2/P5 由示教学得技能并执行动作块
+本轮改用同一真人参考及 004 电机目标做初值，按交叉步时相增加双脚横向次序、前后错位和手腕轨迹的物理预测评分。选用 `20261124_q1_bear_refine_005`，三组交叉均出现，与参考同拍的交叉帧从 6/12 增至 10/12。足底 RMS 由 4.21 降至 3.94 cm，手腕 RMS 由 8.69 降至 4.45 cm。自由基座完整运行 5.6 秒，无摔倒及非足部触地，末段两脚持续接地。力矩触顶步数从 90 增至 177。最终入口 007 复跑 2,800 步电机目标、位姿、力矩逐值一致。下一项是第一处交叉后半拍的支撑与落脚时序，以及第二处提前进入交叉。 [三段同步视频](../runs/20261124_q1_bear_refine_005/human-old-new.mp4) · [验证及复跑入口](../runs/20261124_q1_bear_refine_005/evidence.md)
 
-用户要求撤掉第 3 版临时加入的手写伸臂参数。已有代码从学习请求提供原厂工具契约，以及其他任务已经学得的可参考动作块。Codex 依据本次画面与同刻关节生成可选的 `action_block`，存入任务包。正式运行按原地图目标已核验到位停稳的回执派发该块。更换停靠站位、场景证据需更新或旧任务未学到块时，继续由当前对话依据现场生成动作块。挂袋及返程使用实际观测和当下持位，手写参数已从部署配置删除。 [计划变更](PROJECT_PLAN.md#1-项目目标) · [编排配置](../configs/t1_task_execution.json)
+## 2026-11-24 P2 Q1 狗熊哆嗦毛 PPO 训练
 
-`20261122_165927_teaching_e4c93b10` 用户现场报告掉袋和停止无反应。计划与派发记录只含去程、持续持位伸臂和返程计划，无放袋或收臂工具派发。运控板 17:00:59.981 已本地停稳，终态持位中断原因为「取消或外部接管」，随后回到 WBC。它早于工作台提交返程和用户点击停止，运控会话提前结束的具体触发未证实。第 4 步原地占用阻挡，在该运行中未提交返程轨迹。17:02:15.466 大脑板确认停稳，Windows 当时只看到上肢连接关闭。已从两块板核回同编号真终态，保留旧合成结果作为证据。界面卡住源于临时伸臂事件缺少步骤号，已补齐，读旧事件时也继续刷新。当原控制通道已关时，转发会读回同编号的运控终态，继续单独确认大脑板停稳。本趟返程动作块提交前增加核对实际持位，以应对这次过期观测。 原动作证据（本地项目路径 `runs/dialogue_20261122_165927_teaching_e4c93b10/board-readback/execution-evidence.json`） · 运控板原终态（本地项目路径 `runs/dialogue_20261122_165927_teaching_e4c93b10/board-readback/motion-control-terminal.json`） · 已合并停稳终态（本地项目路径 `runs/dialogue_20261122_165927_teaching_e4c93b10/terminal.json`）
+运行 `20261124_q1_bear_ppo_001` 的 PPO 训练已按损失走势停在第 525 轮检查点，离线舞步验收未通过。RTX 4060 并行 512 个环境，各阶段合计 716 次 PPO 更新，8,798,208 个控制步。奖励加重双踝位置、左右脚交叉、摆腕和骨盆跟踪。试过关节目标、参考关节目标修正量及追加骨盆位置误差和机身线速度。最后分支的价值损失中位数四个 50 轮窗口从 0.1721 升至 0.2808，末段为 0.27805。PPO 450、500、525 在固定起点分别 2.20、2.06、2.04 秒摔倒，均无交叉帧。004 MPC 可执行完整 5.6 秒，后两组交叉可见，仍漏第一组。若继续 P2 舞步，从第一组交叉支撑下的实际机身位移和落脚误差入手，沿同一参考与回放验收。 [本轮回执](../runs/20261124_q1_bear_ppo_001/evidence.md) · [训练入口和复跑](HUMAN_DANCE_SIM.md#2026-11-24-q1-狗熊哆嗦毛-ppo)
 
-`75eb8b9b69bc1613` 已在双板发布并核对到 `ready`。以 17:14 原示教录制重学的取外卖第 4 版为 `20261122_171418_teaching_75f11e3d`，保留第 3 版，两个原停靠点的坐标及朝向逐项相同。新第 2 步由 Codex 用 F08 停稳关节窗口和 F09 承载画面生成左臂 `upper_pose`，正式运行保存并发出独立动作块，挂袋仍由实景确认。没有适用的现成其他任务块进入这次学习。使用真实第 4 版任务包离线回放，验证停稳、按原学习值只发一次伸臂、挂稳动作块接续、返程及取消终态。594 项本机回归通过。工作台已载入第 4 版，本轮未发运动。下一项按现场授权验证持位稳定、门口与工位实际足迹及整趟。 学习回执（本地项目路径 `runs/dialogue_20261122_171418_teaching_75f11e3d/terminal.json`） · 生成的动作块和证据（本地项目路径 `runs/20261122_p2_p5_learned_action_blocks_001/learning-response.json`） · 第 4 版回放（本地项目路径 `runs/20261122_p2_p5_learned_action_blocks_001/takeout-replay.json`） · 回归（本地项目路径 `runs/20261122_p2_p5_learned_action_blocks_001/tests.txt`） · 双板发布（本地项目路径 `runs/20261122_p2_p5_learned_action_blocks_001/deployment.json`） · 新版工作台（本地项目路径 `runs/20261122_p2_p5_learned_action_blocks_001/workbench-restart.json`）
+## 2026-11-24 P2 双机舞步连续原帧复跑
 
-## 2026-11-21 P2/P5 上肢任务收尾直接请求解除
+用户要求两个智能体并行复跑，沿用 T1 Pro 原版闪身步、Q1 狗熊哆嗦毛和真人输入。仿真先保留原幅度，出现实际失败后局部修改。对齐每个原始帧时间戳，检查交叉、宽站及跟脚连续片段。T1 原幅度试验在 3.096 秒失稳，复跑补上观察到的轮地支撑，完整持续 8.0 秒。相对上版横向误差 25.9→19.4 mm，末速 48.2→26.6 mm/s。四次跨开峰值最大时差 67→100 ms，力矩触顶步数 37→176。Q1 解除固定脚间距与全局压幅，并按真人两脚前后次序修正实际观察到的重叠。试验 004 完整持续 5.6 秒，足底跟踪均方根 6.9→4.2 cm，首次交叉仍漏拍。两版独立重放的 6800 步位姿及力矩误差均为零。 [更新的对照视频与复跑命令](HUMAN_DANCE_SIM.md#2026-11-24-连续原帧与局部接触修正) · [验收](../runs/20261124_q1_human_bear_004/parent-acceptance.json)
 
-14:32 和 14:34 两次直控的终态显示自定义持位已停止，机身反馈静止，模式仍为 `BIPED_CUSTOM_UPPER`。收尾期间 Lumina 的 `GetMcAction` 预查拦住 WBC 请求，旧回执未单列未通过的字段。14:34 在收尾前另有一次显式切模式走了通用工具，被前方障碍回执拦截。 14:32 回执（本地项目路径 `runs/dialogue_20261121_143219_teaching_1c154418/terminal.json`） · 14:34 回执（本地项目路径 `runs/dialogue_20261121_143428_teaching_aac9a4ca/terminal.json`）
+下一项是依据两段原片时序改善 T1 支撑轮跟脚期间的侧移、Q1 第一处交叉及落脚后过渡，再考虑训练。仿真质量按原动作顺序、支撑、幅度、抖动和收步复验。
 
-直控和示教共用的收尾先清除本趟上肢持位目标，再由停稳的双足自定义上肢模式直接请求 WBC。删除额外的可切换查询及重复状态读取，按实际受理回执和运控完成状态记录解除结果。回归覆盖 `switch_ready=false` 时的正常结束、取消、失败和接口实际拒绝。 [收尾实现](../src/lumina/t1_factory_tools.py) · [原厂 SDK 切换示例](../references/factory/sdk/examples/python/common/mc_action_switcher.py) · 本机 552 项回归（本地项目路径 `runs/20261121_upper_release_gate_001/tests.txt`）
+## 2026-11-23 P2 真人示范到 T1 Pro 闪身步与 Q1 狗熊哆嗦毛
 
-发布 `c0072ef38d91c441` 已在大脑板和运控板各读回 52 个文件哈希，正常入口匹配该发布，`control-check` 均返回 `ready`，上一版 `bc9bb4e9adc13a72` 仍在两板。Windows 工作台文件哈希一致，下一趟会按磁盘清单选用新版。发布和只读核对的运动指令为零。真机下一项是在正常工作台入口确认任务结束时上肢实际解除，并读到 `upper_release.released=true` 和 WBC 模式反馈。 双板部署读回（本地项目路径 `runs/20261121_upper_release_gate_001/deployment.json`） · 发布清单（本地项目路径 `runs/20261121_upper_release_gate_001/release.json`）
+同一公开视频直接提取两段人体动作，无 G1 轨迹输入。T1 Pro 自由双轮接触模型跑完 7.2 秒原版闪身步和 0.8 秒收尾，四次跨开峰值与真人最大差 67 ms，横移范围 33.4 cm。无倒地或其他部位触地，最后 0.25 秒双轮接地、平均余速 4.8 cm/s。Q1 跑完 4.0 秒狗熊哆嗦毛片段、0.8 秒自编收势及 0.8 秒物理收稳，无倒地或非足部触地，末段双脚接地，平均骨盆速度 1.7 cm/s。Q1 落脚误差均方根 6.6 cm、峰值 21.6 cm。 [两个视频与复跑入口](HUMAN_DANCE_SIM.md) · [两趟电机指令独立重放](../runs/20261123_t1_q1_shanshenbu_001/independent-verification.json)
 
-## 2026-11-20 P1 新插件已运行，六格验收卡在原厂定位
+本轮均为离线采样式 MPC。T1 采用原厂 T1-V2 资产的双轮支撑形态，试验 002 将电机触顶步数从 1202 降至 37。Q1 用原厂 V3 模型，横向位移和抬脚量取人体单目估计的 72%，其中 0.8 秒站姿过渡为自编。下一项按需要缩小 T1 末速、Q1 快速落脚误差后再开展训练。 [T1 试验](../runs/20261123_t1_human_shanshenbu_002/receipt.json) · [Q1 试验](../runs/20261123_q1_human_bear_001/evidence.md)
 
-两板已安装 `28ae63095dfcb9b8`。板端 Humble 通过同一订阅句柄读取底图及 DDS 源时间，地图位姿流和导航均复用该读取。示教任务已受理加载后继续等待底图与地图 ID，同一次请求覆盖两种顺序下晚到 13 秒。493 项本机回归通过、1 项跳过，C++ 栅格测试通过。 部署回执（本地项目路径 `runs/20261120_p1_live_readiness_011/deployment.json`） · 回归（本地项目路径 `runs/20261120_p1_live_readiness_011/tests.txt`）
+## 2026-11-23 P2 启元 Q1 闪身步仿真
 
-机身静止且导航待命后，使用原厂进程管理只重启 `navigation`。新 Nav2 进程映射 `liblumina_t1_costmap_1b84badcc329a25d.so`，哈希与部署构建一致，实际启用了全局静态清空层。通过工作台原有入口重载地图 3，全局和局部代价均为 active，并返回与消息头为零的底图一致的 DDS 源时间。 重启回执（本地项目路径 `runs/20261120_p1_live_readiness_011/activation.json`） · 读回（本地项目路径 `runs/20261120_p1_live_readiness_011/final-readback.json`）
+用户已明确后续不用 G1 轨迹，并询问从零制作办法。新参考待从 Q1 原厂模型、足地接触顺序、落脚点和关节限位直接生成。首个验证动作可用单侧跨步、跟脚和双脚停稳，再加入腾空与上身节奏。下列回执和训练参考来自此前的 G1 重定向试验。
 
-原厂恢复定位后仍发 `kLoc:kInitializing`，未收到 `/loc_pose`。原厂 VSLAM 日志有跳过缺少配对腿部里程计的帧和一次全局匹配失败。另查到 `/odom` 与右目图像持续更新，所以仍需定位原厂内部配对或场景匹配原因。工作台存档的六格均已确认为空且当前存档动态障碍未覆盖核心格。现场尚未满足发布修正的定位条件，本轮六格仍为 254，84 个对照格中 69 个仍为 253。本次未试走。保持地图 3，现场核对建图时已知视角和蓝箭头，原厂进入可信跟踪后重跑同格验收。 定位输入（本地项目路径 `runs/20261120_p1_live_readiness_011/runtime-detail.json`） · 原厂定位日志（本地项目路径 `runs/20261120_p1_live_readiness_011/localization-diagnosis.txt`）
+离线验证 `20261123_q1_shanshenbu_002`。启元 Q1 V3.0 在 MuJoCo 自由基座仿真完成公开标准版「闪身步」7.2 秒及 0.8 秒收步。采用原厂模型和原厂力矩上限，由采样式 MPC 输出关节 PD 目标。记录 3 次双脚同时离地、无倒地或非足部触地。最后 0.25 秒双脚持续接地，骨盆平均速度为 0.0128 m/s。4000 步电机指令独立重放的位姿差为零。PD 对照约 1.00 秒倾倒。 [实现与运行入口](Q1_SHANSHENBU_SIM.md) · [仿真视频](../runs/20261123_q1_shanshenbu_002/q1_shanshenbu_physics.mp4) · [物理回执](../runs/20261123_q1_shanshenbu_002/mpc_receipt.json) · [重放校验](../runs/20261123_q1_shanshenbu_002/verification.json)
 
-## 2026-11-20 P1 同图断流保留已确认修正
-
-候选 `142613f86e3530aa` 移除了已生效掩码的两秒过期与预览结束时发送的清空帧。地图发布标识仍对应本次加载时，断流、关闭预览或暂时查不到原厂 ID 均保留已确认占用、边距和静态空地修正。C++ 栅格回归核对 30 秒间隔前后的原始代价均为 `254 / 0 / 253`，三值依次对应障碍、已清静态格和边距。恢复观测时仍按原确认规则更新。 旧版复现（本地项目路径 `runs/20261120_p1_live_readiness_007/same-map-lease.json`） · 专项回归（本地项目路径 `runs/20261120_p1_live_readiness_008/retention-tests.txt`） · 原生栅格（本地项目路径 `runs/20261120_p1_live_readiness_008/native.txt`）
-
-新底图先到时，原生层按新的 DDS 标识撤下旧修正。地图身份先变化时，板端用明确的撤销帧封存旧标识，拒绝后来到达的旧掩码。工作台切图走原厂加载入口，板端在原厂确认加载后发出旧图撤销，预览流已关闭时也可发送。旧图重新加载要等新的底图标识和身份同期。492 项本机回归和第 5 项脚本离线回放通过。原厂板端插件构建、运行实例和地图 3 的六格及 84 个膨胀带格待读回。本轮未连接、发布或移动元仔。 候选清单（本地项目路径 `runs/20261120_p1_live_readiness_008/release.json`） · 全量回归（本地项目路径 `runs/20261120_p1_live_readiness_008/tests.txt`） · 只读脚本回放（本地项目路径 `runs/20261120_p1_live_readiness_008/readback-offline.json`）
-
-独立复核确认 52 个发布文件哈希一致，重跑 492 项本机回归及 C++ 栅格均通过。另复现示教任务起步的晚到边界：原厂已经受理加载，底图和地图 ID 预定在第 13 秒到齐时，`load_selected` 仍在第 12.2 秒抛出等待异常，调用方在进入规划等待前结束本次运行。第 11 秒到齐的对照组通过。待补已受理加载后的可取消等待，沿用同一任务、同一加载请求和目标。 复现结果（本地项目路径 `runs/20261120_p1_live_readiness_009/late-initial-map.json`） · 复现代码（本地项目路径 `runs/20261120_p1_live_readiness_009/check_late_initial_map.py`）
-
-## 2026-11-20 P1 第 2、3 项离线通过，第 5 项等待元仔就绪
-
-离线候选 `1e6bc330e65d5d52`。板端在工作台加载前撤下旧修正，使用原厂加载回执、当前地图 ID、存档逐格值与底图的 DDS 发布时刻确认本次地图。掩码带有底图发布标识和两秒租约，覆盖旧流正常收尾和断线过期。原生栅格测试核对复用消息头及元数据、旧底图和迟到掩码、旧修正撤销及恢复同图。
-
-在原厂代价图更新周期内，全局层重建整图并核对原厂静态层写入的栅格，局部层按同一底图标识重建滚动窗口。板端锁内读回合成代价图，记录底图标识及更新时刻。正常入口回归覆盖零时间戳、新应答携带上一张图的代价、两个异步顺序、点选、地点任务、示教停靠和备用重算。恢复同期后沿用同一运行和目标，等待期间可取消。489 项本机回归、C++ 栅格测试和地图 3 的第 5 项只读脚本离线回放通过。25 cm 足迹和原厂平滑保留。 候选清单（本地项目路径 `runs/20261120_p1_live_readiness_006/release.json`） · 回归（本地项目路径 `runs/20261120_p1_live_readiness_006/tests.txt`） · C++ 栅格（本地项目路径 `runs/20261120_p1_live_readiness_006/native.txt`） · 回读回放（本地项目路径 `runs/20261120_p1_live_readiness_006/readback-offline.json`）
-
-用户确认元仔暂未就绪。板端原厂 SDK 编译、运行实例、DDS 发布时刻实装及六格和 84 个膨胀带对照格的真实清除仍待验收。本轮无现场连接、发布或运动。现场就绪后用现有只读脚本核对活跃进程、同图定位、实际加载库、原厂原始代价与同期读回。使用实际部署回执，如读到旧插件则保留回读，按现场授权处理发布或加载。本轮先不试走。 [续接](HANDOFF_CONTROL.md#2026-11-20-新对话修切图和代价图时序后只读验收)
-
-**2026-11-20 P1 用户要求新对话先修切图与有效代价读回，再做实机只读验收。** 接续候选 `61b923a038c5dca8`，优先修第 2 项同内容或乱序切图导致旧修正串用，以及第 3 项零时间戳和旧有效代价图误通过。迟到或可恢复异常保留原任务等待，离线通过后做第 5 项，本轮先不试走。 [本轮交接](HANDOFF_CONTROL.md#2026-11-20-新对话修切图和代价图时序后只读验收)
+此前的 50 Hz 参考已通过官方入口转换并读回 359 帧，本机采样式 MPC 解算耗时 74.6 秒。自行生成的 Q1 轨迹完成动力学验证后，可送入同一原厂训练入口 `Q1-Tracking-No-State-Estimation`。 [历史 50 Hz 参考](../runs/20261123_q1_shanshenbu_001/q1_shanshenbu_50hz.npz)
 
 ## 2026-11-24 P4 多人语音指令规则评审稿
 
-已更新面向接手同学的 [开发交接](ACTIVE_LISTENING_HANDOFF.md)，在文档中登记了 GitHub 地址、代码基线和验证命令。
-
 已整理多人发令的规则草案，覆盖唤醒和正文归属、重叠时排序、重复和改口、执行中调整、停稳、人脸与音频异常及会话恢复。下一步根据评审结论确认规则，再对照既有工作台入口和现场音视频回执验证。 [规则评审稿](ACTIVE_LISTENING_RULES_DRAFT.md)
 
+已整理给接手同学的开发交接，包含 Windows 回放与现场入口、模型依赖、成功与失败证据、真机只读项目及验收顺序。 [开发交接](ACTIVE_LISTENING_HANDOFF.md)
+
+主动倾听源码、专项测试和规则已同步至私有 GitHub 的 `main`，代码基线 `cf0e919444ee70ed8afb4a406c05ab567af41a0a`。38 项专项测试通过。随后发布含仓库地址、获取命令和本机证据说明的交接文档，提交 `4c17656d7169a26b16e1567e550da4a6cb615b1d`。两次均读回远端分支和文件对象核对。运行产物留在本机。 [代码提交](https://github.com/1lumiao/lumina-t1-pro-project/commit/cf0e919444ee70ed8afb4a406c05ab567af41a0a) · [GitHub 交接文档](https://github.com/1lumiao/lumina-t1-pro-project/blob/main/docs/ACTIVE_LISTENING_HANDOFF.md)
 
 ## 2026-11-24 P4 ESPN 分屏辩论右侧目标
 
-回放 `20261124_p4_espn_right_001` 使用 Google 论文演示页发布的 18.00 秒 ESPN 原始混音。固定 `-TargetX 0.75 -Language en` 后，450 帧均选择右侧轨迹 1，提取音轨 17.84 秒。导出视频完整解码通过，画面流哈希与输入一致。与作者发布的分离版本对照，提取转写保留右侧发言，仍有错词。画面底部球员小图也被现有人脸检测器识别为候选。 [源视频](https://looking-to-listen.github.io/supplemental/audio_visual/espn/CGUpPyA48jE_orig.mp4) · 提取回执（本机 `runs/20261124_p4_espn_right_001/fixed-right/receipt.json`） · 提取视频（本机 `runs/20261124_p4_espn_right_001/fixed-right/target-video.mp4`）
+回放 `20261124_p4_espn_right_001` 使用 Google 论文演示页发布的 18.00 秒 ESPN 原始混音。固定 `-TargetX 0.75 -Language en` 后，450 帧均选择右侧轨迹 1，提取音轨 17.84 秒。导出视频完整解码通过，画面流哈希与输入一致。与作者发布的分离版本对照，提取转写保留右侧发言，仍有错词。画面底部球员小图也被现有人脸检测器识别为候选。 [源视频](https://looking-to-listen.github.io/supplemental/audio_visual/espn/CGUpPyA48jE_orig.mp4) · [提取回执](../runs/20261124_p4_espn_right_001/fixed-right/receipt.json) · [提取视频](../runs/20261124_p4_espn_right_001/fixed-right/target-video.mp4)
 
-同一混音用 `-Cue Who -Language en` 回放。两个分析窗报告归属不清，最终触发一次，正确归到右侧轨迹 1，转写为 `Who doesn't know that?`。词起点 13.40 秒，到首次确认约 17.91 秒。该结果用于英语分屏回放验证。后续原定现场普通话验收与真机读回照旧。 唤醒回执（本机 `runs/20261124_p4_espn_right_001/wake-who.json`） · 作者分离输出转写（本机 `runs/20261124_p4_espn_right_001/author-output-asr.json`）
+同一混音用 `-Cue Who -Language en` 回放。两个分析窗报告归属不清，最终触发一次，正确归到右侧轨迹 1，转写为 `Who doesn't know that?`。词起点 13.40 秒，到首次确认约 17.91 秒。该结果用于英语分屏回放验证。后续原定现场普通话验收与真机读回照旧。 [唤醒回执](../runs/20261124_p4_espn_right_001/wake-who.json) · [作者分离输出转写](../runs/20261124_p4_espn_right_001/author-output-asr.json)
 
-复核播放版，MoMuSE 浮点 WAV 最后约一秒出现 3.90 倍满幅峰值，原 MP4 解码也越过满幅。重新导出播放版时加峰值限制，48 kHz 解码峰值为满幅的 0.8545 倍，画面流哈希一致，前 16 秒与原提取音轨的互相关峰值位于零延迟。用作者发布的分离结果对照，原 WAV 与作者左侧输出相似度下降，与右侧输出的相似度也下降，转写差异也已在原 WAV 上观察到。作者分离输出用于对照，不作为干净真值。 修正播放版（本机 `runs/20261124_p4_espn_right_001/fixed-right/target-video-limited.mp4`） · 播放和波形核验（本机 `runs/20261124_p4_espn_right_001/playback-audit.json`）
+复核播放版，MoMuSE 浮点 WAV 最后约一秒出现 3.90 倍满幅峰值，原 MP4 解码也越过满幅。重新导出播放版时加峰值限制，48 kHz 解码峰值为满幅的 0.8545 倍，画面流哈希一致，前 16 秒与原提取音轨的互相关峰值位于零延迟。用作者发布的分离结果对照，原 WAV 与作者左侧输出相似度下降，与右侧输出的相似度也下降，转写差异也已在原 WAV 上观察到。作者分离输出用于对照，不作为干净真值。 [修正播放版](../runs/20261124_p4_espn_right_001/fixed-right/target-video-limited.mp4) · [播放和波形核验](../runs/20261124_p4_espn_right_001/playback-audit.json)
 
-将 Google 预先发布的 Speaker A/B 分离音轨按已知左右位置接入现有回放的唤醒识别，固定词 `Who`，保留原 ESPN 画面并预设两条音轨与人物轨迹的映射。只触发一次，归属右侧轨迹 1，转写 `Who doesn't know that?`，各窗口无归属冲突。首个命中窗口结束于素材 14.12 秒，本窗识别耗时 0.77 秒，带画面回放的确认耗时约 9.23 秒。本轮测到的是已分离音轨接唤醒，尚未取得 Google 官方可运行模型权重。 唤醒回执（本机 `runs/20261124_p4_espn_right_001/google-output-wake-who.json`） · 音轨来源与逐窗读回（本机 `runs/20261124_p4_espn_right_001/google-output-wake-inputs.json`）
+将 Google 预先发布的 Speaker A/B 分离音轨按已知左右位置接入现有回放的唤醒识别，固定词 `Who`，保留原 ESPN 画面并预设两条音轨与人物轨迹的映射。只触发一次，归属右侧轨迹 1，转写 `Who doesn't know that?`，各窗口无归属冲突。首个命中窗口结束于素材 14.12 秒，本窗识别耗时 0.77 秒，带画面回放的确认耗时约 9.23 秒。本轮测到的是已分离音轨接唤醒，尚未取得 Google 官方可运行模型权重。 [唤醒回执](../runs/20261124_p4_espn_right_001/google-output-wake-who.json) · [音轨来源与逐窗读回](../runs/20261124_p4_espn_right_001/google-output-wake-inputs.json)
 
-已用 Google 的右侧分离音轨导出 18 秒回执标注视频，从源片 14.12 秒起显示右侧框和识别文字。已核对命中前后的画面、完整解码和音轨。 唤醒标注视频（本机 `runs/20261124_p4_espn_right_001/google-wake-who-preview.mp4`）
+已用 Google 的右侧分离音轨导出 18 秒回执标注视频，从源片 14.12 秒起显示右侧框和识别文字。已核对命中前后的画面、完整解码和音轨。 [唤醒标注视频](../runs/20261124_p4_espn_right_001/google-wake-who-preview.mp4)
 
-另导出同一 10.0–15.6 秒片段的对照，依次播放原始混音和 Google 已分离的右侧音轨。两段各 5.6 秒，经完整解码并核对相同画面和切换标签。 原混音与右侧音轨对照（本机 `runs/20261124_p4_espn_right_001/google-wake-who-mix-comparison.mp4`）
+另导出同一 10.0–15.6 秒片段的对照，依次播放原始混音和 Google 已分离的右侧音轨。两段各 5.6 秒，经完整解码并核对相同画面和切换标签。 [原混音与右侧音轨对照](../runs/20261124_p4_espn_right_001/google-wake-who-mix-comparison.mp4)
 
 ## 2026-11-24 P4 MoMuSE 作者双人样本 video3
 
-回放 `20261124_p4_momuse_official_video3_001` 使用作者演示页原样发布的 `video3/mix.mp4`。固定 `-TargetX 0.25 -Language en` 后，208 帧均选中左侧轨迹 2。与作者左侧 `Target_1.mp4` 在共同的 133,004 个样本上比较，SI-SNR 从混音的 −4.81 dB 提高到 9.85 dB。已导出原画面配左侧提取声的 8.33 秒 MP4，完整解码通过，画面流哈希与输入一致。 [作者演示](https://mrjunjieli.github.io/demo_page/MoMuSE/index.html) · 衡量结果（本机 `runs/20261124_p4_momuse_official_video3_001/fixed-left-score.json`） · 提取视频（本机 `runs/20261124_p4_momuse_official_video3_001/fixed-left/target-video.mp4`）
+回放 `20261124_p4_momuse_official_video3_001` 使用作者演示页原样发布的 `video3/mix.mp4`。固定 `-TargetX 0.25 -Language en` 后，208 帧均选中左侧轨迹 2。与作者左侧 `Target_1.mp4` 在共同的 133,004 个样本上比较，SI-SNR 从混音的 −4.81 dB 提高到 9.85 dB。已导出原画面配左侧提取声的 8.33 秒 MP4，完整解码通过，画面流哈希与输入一致。 [作者演示](https://mrjunjieli.github.io/demo_page/MoMuSE/index.html) · [衡量结果](../runs/20261124_p4_momuse_official_video3_001/fixed-left-score.json) · [提取视频](../runs/20261124_p4_momuse_official_video3_001/fixed-left/target-video.mp4)
 
-同一混音再以 `-Cue We -Language en` 回放。触发 2 次，均归属左侧轨迹 2。首次确认在识别词起点后约 6.08 秒，第二次转写仍有否定词错误。该试次验证一段作者公开演示样本的分离与英语触发。下一项仍按实际条件验收两位真人的普通话重叠发指令。 唤醒回执（本机 `runs/20261124_p4_momuse_official_video3_001/wake-we.json`）
+同一混音再以 `-Cue We -Language en` 回放。触发 2 次，均归属左侧轨迹 2。首次确认在识别词起点后约 6.08 秒，第二次转写仍有否定词错误。该试次验证一段作者公开演示样本的分离与英语触发。下一项仍按实际条件验收两位真人的普通话重叠发指令。 [唤醒回执](../runs/20261124_p4_momuse_official_video3_001/wake-we.json)
 
 ## 2026-11-24 P4 普通话双人重叠朗读
 
-回放 `20261124_p4_mandarin_overlap_001` 使用 ActiveExtract §2.1.1 的前 30 秒 `Mixture`，源 MP4 SHA256 为 `65bc4b2877bfde02e8ad837071cf8ea006da5fa2f3d397a38e60a6e444f977a0`。先以 `-TargetX 0.25 -Language zh` 固定画面左侧。750 帧均选中左侧轨迹 1，输出 30 秒单声道 16 kHz WAV。转写能辨认左侧朗读的大意，存在串音和错字。 [作者视频](https://activeextract.github.io/video/FullyOverlapp.mp4) · 提取回执（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/receipt.json`） · 提取音频（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/target.wav`）
+回放 `20261124_p4_mandarin_overlap_001` 使用 ActiveExtract §2.1.1 的前 30 秒 `Mixture`，源 MP4 SHA256 为 `65bc4b2877bfde02e8ad837071cf8ea006da5fa2f3d397a38e60a6e444f977a0`。先以 `-TargetX 0.25 -Language zh` 固定画面左侧。750 帧均选中左侧轨迹 1，输出 30 秒单声道 16 kHz WAV。转写能辨认左侧朗读的大意，存在串音和错字。 [作者视频](https://activeextract.github.io/video/FullyOverlapp.mp4) · [提取回执](../runs/20261124_p4_mandarin_overlap_001/fixed-left/receipt.json) · [提取音频](../runs/20261124_p4_mandarin_overlap_001/fixed-left/target.wav)
 
-已导出同一画面的原始混音与左侧提取音轨对照。左侧版完整解码成功，画面流 SHA256 与混音片段一致，两路均从 0 秒开始。 左侧提取视频（本机 `runs/20261124_p4_mandarin_overlap_001/fixed-left/target-video.mp4`） · 原始混音片段（本机 `runs/20261124_p4_mandarin_overlap_001/mixture-0-30s.mp4`）
+已导出同一画面的原始混音与左侧提取音轨对照。左侧版完整解码成功，画面流 SHA256 与混音片段一致，两路均从 0 秒开始。 [左侧提取视频](../runs/20261124_p4_mandarin_overlap_001/fixed-left/target-video.mp4) · [原始混音片段](../runs/20261124_p4_mandarin_overlap_001/mixture-0-30s.mp4)
 
-随后同一混音以 `-Cue 李光头 -Language zh` 回放。正常入口和诊断复跑均跟踪两人，触发次数为 0。诊断中左侧转写出现「离光头」「跌光头」「李光徒」等，两个候选轨都未输出准确的触发词。原始素材为公开朗读录制。待真人现场执行原验收，真机接口读回按现场授权。 唤醒回执（本机 `runs/20261124_p4_mandarin_overlap_001/wake-li-guang-tou.json`） · 逐轨迹转写（本机 `runs/20261124_p4_mandarin_overlap_001/wake-track-transcripts.json`）
+随后同一混音以 `-Cue 李光头 -Language zh` 回放。正常入口和诊断复跑均跟踪两人，触发次数为 0。诊断中左侧转写出现「离光头」「跌光头」「李光徒」等，两个候选轨都未输出准确的触发词。原始素材为公开朗读录制。待真人现场执行原验收，真机接口读回按现场授权。 [唤醒回执](../runs/20261124_p4_mandarin_overlap_001/wake-li-guang-tou.json) · [逐轨迹转写](../runs/20261124_p4_mandarin_overlap_001/wake-track-transcripts.json)
 
 ## 2026-11-24 P4 五人重叠语音单词触发
 
-Windows 回放 `20261124_p4_oxford_five_speaker_001` 使用牛津大学 VGG 的 20 秒五人分屏混音。每趟用 `-Cue` 指定一个源视频里的英文词。两趟均跟踪到五人。`Almost` 由右数第二位说出，未触发，复跑的五条候选轨转写均未出现该词。根据候选轨结果另选 `Okay` 复跑，触发一次并正确归属到最左侧的轨迹 3。从识别词起点到首次确认约 17.1 秒，正文与作者参考轨存在明显差异。实际回执送入 Tk 预览验证生成最左侧绿框及对应文字。 [作者样本](https://www.robots.ox.ac.uk/~vgg/demo/theconversation/demos/mvlrs/37/demo.html) · Almost 回执（本机 `runs/20261124_p4_oxford_five_speaker_001/headless.json`） · 逐轨迹转写（本机 `runs/20261124_p4_oxford_five_speaker_001/track-transcripts.json`） · Okay 回执（本机 `runs/20261124_p4_oxford_five_speaker_001/okay.json`） · 预览核验（本机 `runs/20261124_p4_oxford_five_speaker_001/okay-preview-validation.json`）
+Windows 回放 `20261124_p4_oxford_five_speaker_001` 使用牛津大学 VGG 的 20 秒五人分屏混音。每趟用 `-Cue` 指定一个源视频里的英文词。两趟均跟踪到五人。`Almost` 由右数第二位说出，未触发，复跑的五条候选轨转写均未出现该词。根据候选轨结果另选 `Okay` 复跑，触发一次并正确归属到最左侧的轨迹 3。从识别词起点到首次确认约 17.1 秒，正文与作者参考轨存在明显差异。实际回执送入 Tk 预览验证生成最左侧绿框及对应文字。 [作者样本](https://www.robots.ox.ac.uk/~vgg/demo/theconversation/demos/mvlrs/37/demo.html) · [Almost 回执](../runs/20261124_p4_oxford_five_speaker_001/headless.json) · [逐轨迹转写](../runs/20261124_p4_oxford_five_speaker_001/track-transcripts.json) · [Okay 回执](../runs/20261124_p4_oxford_five_speaker_001/okay.json) · [预览核验](../runs/20261124_p4_oxford_five_speaker_001/okay-preview-validation.json)
 
 此轮只改回放启动参数。五人重叠条件下触发、文字和延迟均尚不稳定。下一项仍按现场条件验证真人双人中文重叠，板端读回需现场授权。
 
@@ -189,490 +525,76 @@ Windows 回放 `20261124_p4_oxford_five_speaker_001` 使用牛津大学 VGG 的 
 
 `tools/run_active_listening_live.ps1` 打开实时预览。两人初始均用灰框，按下「开始」后分别跟踪并提取两人的语音。识别到「元仔」和指令正文时，绿框与最新指令一起更新。另一人随后发出指令时可以原地切换。「元仔」为本次设置，可用 `-Cue` 改。每条轨迹沿用 MoMuSE 论文的 1 秒初始化、2.7 秒上下文、0.2 秒步进和 0.7 记忆更新阈值，跨窗口复用已提取数据。点「停止」释放设备并生成文字和时间回执。 [操作入口](ACTIVE_LISTENING.md#windows-现场监听)
 
-验证 `20261123_p4_active_listening_live_001`。电脑摄像头与内置麦克风同开读出 25 帧 1280×720 和 21,104 个 16 kHz 样本。作者双人同期混音通过现场程序的回放入口完成轨迹 1→2 归属切换，两个触发分别在其开头约 5.8 秒和 4.3 秒后首次确认，个别正文用词有识别偏差。中文合成语音验证了左发指令、右发指令和纯聊天三种情况。原离线 `-Demo` 的目标 WAV 与用户上一趟逐字节相同。 双设备读回（本机 `runs/20261123_p4_active_listening_live_001/device-smoke.json`） · 双人回放（本机 `runs/20261123_p4_active_listening_live_001/replay-final.json`） · 中文单项（本机 `runs/20261123_p4_active_listening_live_001/mandarin-gpu.json`） · 离线入口回归（本机 `runs/20261123_p4_active_listening_live_001/offline-regression/receipt.json`）
+验证 `20261123_p4_active_listening_live_001`。电脑摄像头与内置麦克风同开读出 25 帧 1280×720 和 21,104 个 16 kHz 样本。作者双人同期混音通过现场程序的回放入口完成轨迹 1→2 归属切换，两个触发分别在其开头约 5.8 秒和 4.3 秒后首次确认，个别正文用词有识别偏差。中文合成语音验证了左发指令、右发指令和纯聊天三种情况。原离线 `-Demo` 的目标 WAV 与用户上一趟逐字节相同。 [双设备读回](../runs/20261123_p4_active_listening_live_001/device-smoke.json) · [双人回放](../runs/20261123_p4_active_listening_live_001/replay-final.json) · [中文单项](../runs/20261123_p4_active_listening_live_001/mandarin-gpu.json) · [离线入口回归](../runs/20261123_p4_active_listening_live_001/offline-regression/receipt.json)
 
-同一英文回放经实际 Tk 窗口核对绿框和文字同时从人物 1 切到人物 2。CUDA 环境 36 项主动倾听专项测试通过。基础环境的 140 项 unittest 中 137 项通过，3 项新增 MoMuSE 测试因该环境的 PyTorch DLL 加载失败而跳过，已在 CUDA 环境通过。直接在 CUDA 环境运行全项目发现其中缺少其他模块测试所需的 pytest。Windows 现场窗口已打开并等待用户点「开始」。现场代码保存在本机共享索引，源文件和归档副本逐项 SHA-256 一致。 窗口回放（本机 `runs/20261123_p4_active_listening_live_001/ui-verified.json`） · 窗口启动（本机 `runs/20261123_p4_active_listening_live_001/launch.json`） · 专项测试（本机 `runs/20261123_p4_active_listening_live_001/torch-gpu-tests.txt`） · 基础回归（本机 `runs/20261123_p4_active_listening_live_001/tests.txt`） · 归档核验（本机 `runs/20261123_p4_active_listening_live_001/code-provenance.json`）
+同一英文回放经实际 Tk 窗口核对绿框和文字同时从人物 1 切到人物 2。CUDA 环境 36 项主动倾听专项测试通过。基础环境的 140 项 unittest 中 137 项通过，3 项新增 MoMuSE 测试因该环境的 PyTorch DLL 加载失败而跳过，已在 CUDA 环境通过。直接在 CUDA 环境运行全项目发现其中缺少其他模块测试所需的 pytest。Windows 现场窗口已打开并等待用户点「开始」。现场代码保存在本机共享索引，源文件和归档副本逐项 SHA-256 一致。 [窗口回放](../runs/20261123_p4_active_listening_live_001/ui-verified.json) · [窗口启动](../runs/20261123_p4_active_listening_live_001/launch.json) · [专项测试](../runs/20261123_p4_active_listening_live_001/torch-gpu-tests.txt) · [基础回归](../runs/20261123_p4_active_listening_live_001/tests.txt) · [归档核验](../runs/20261123_p4_active_listening_live_001/code-provenance.json)
 
 下一项由两人对本机摄像头和麦克风现场试说「元仔，取外卖」与「元仔，回工位」，两人原地交换发指令者，按当次显示和停止回执核对归属、转写及等待。元仔板端的主动倾听与语音召回联调待现场授权和设备契约读回。
 
 ## 2026-11-23 P4 Windows 主动倾听本机程序
 
-自动选人、MoMuSE 目标提取与本地 Whisper 转写已从 `tools/run_active_listening.ps1` 接通。输入带混音的同期多人视频，保存目标 WAV、逐轨迹分段与原时间戳。MoMuSE 权重和论文参数沿用。上游未给出的视觉阈值和 Whisper 接入由本机实现并记录。基线 `20261123_p4_active_listening_002` 含 8 个目标用例和 1 个无人脸用例，`20261123_p4_active_listening_003` 复验换人预备、常规演示与无人脸分支，最终 116 项本机回归通过。 [本机入口](ACTIVE_LISTENING.md) · 九个用例评分（本机 `runs/20261123_p4_active_listening_002/20261123_p4_active_listening_002-score.json`） · 当前源码核验（本机 `runs/20261123_p4_active_listening_003/code-provenance.json`） · 回归（本机 `runs/20261123_p4_active_listening_003/tests.txt`）
+自动选人、MoMuSE 目标提取与本地 Whisper 转写已从 `tools/run_active_listening.ps1` 接通。输入带混音的同期多人视频，保存目标 WAV、逐轨迹分段与原时间戳。MoMuSE 权重和论文参数沿用。上游未给出的视觉阈值和 Whisper 接入由本机实现并记录。基线 `20261123_p4_active_listening_002` 含 8 个目标用例和 1 个无人脸用例，`20261123_p4_active_listening_003` 复验换人预备、常规演示与无人脸分支，最终 116 项本机回归通过。 [本机入口](ACTIVE_LISTENING.md) · [九个用例评分](../runs/20261123_p4_active_listening_002/20261123_p4_active_listening_002-score.json) · [当前源码核验](../runs/20261123_p4_active_listening_003/code-provenance.json) · [回归](../runs/20261123_p4_active_listening_003/tests.txt)
 
-同一混音交换人物位置后取得不同目标，短时重新见到跟踪人时保留同一记忆，两人都被遮挡时继续提取原目标。针对 2.16 秒提前换人的串音，用已连续看到的新目标前 25 帧独立建立首窗，新目标段由 −3.82 dB 提高到 10.28 dB。2.16、6.96 秒的切换时刻和之前的输出逐样本一致，两位目标各自转写。现为 Windows 离线文件入口。TS-Encoder 原始权重和配置仍待取得。 提前换人（本机 `runs/20261123_p4_active_listening_003/center-left-loss/receipt.json`） · 后段换人（本机 `runs/20261123_p4_active_listening_003/center-left-switch/receipt.json`）
+同一混音交换人物位置后取得不同目标，短时重新见到跟踪人时保留同一记忆，两人都被遮挡时继续提取原目标。针对 2.16 秒提前换人的串音，用已连续看到的新目标前 25 帧独立建立首窗，新目标段由 −3.82 dB 提高到 10.28 dB。2.16、6.96 秒的切换时刻和之前的输出逐样本一致，两位目标各自转写。现为 Windows 离线文件入口。TS-Encoder 原始权重和配置仍待取得。 [提前换人](../runs/20261123_p4_active_listening_003/center-left-loss/receipt.json) · [后段换人](../runs/20261123_p4_active_listening_003/center-left-switch/receipt.json)
 
 用户明确最终部署在元仔上。先用现成演示或同一台设备录下的中文多人视频验证选人和转写。SDK 已提供板端 PulseAudio 原始麦克风录制契约（48 kHz、8 通道，包括回采和麦克），现有示教语音召回读取原厂 ASR 文本。真机下一项是按现场授权核对原始麦克风流、现有相机的帧率和时钟，以及板端推理支持。用这组读回决定实时输入适配和推理部署，再从元仔做只识别的多人试验。当前未验证板端主动倾听。 [原厂录音契约](../references/factory/sdk/接口说明.md#2215-tcp音频录制) · [现有语音召回入口](../src/lumina/t1_teaching_voice.py)
 
-用户在本机 PowerShell 运行 `-Demo`，回执 `20261123_194921_293671_p4_active_listening` 为 `completed`。14.24 秒双人视频耗时 17.16 秒，从开头选中画面中心的 1 号人物，两段英文转写均归同一轨迹，目标 WAV 和转写文件已生成。 本次演示回执（本机 `runs/20261123_194921_293671_p4_active_listening/receipt.json`）
+用户在本机 PowerShell 运行 `-Demo`，回执 `20261123_194921_293671_p4_active_listening` 为 `completed`。14.24 秒双人视频耗时 17.16 秒，从开头选中画面中心的 1 号人物，两段英文转写均归同一轨迹，目标 WAV 和转写文件已生成。 [本次演示回执](../runs/20261123_194921_293671_p4_active_listening/receipt.json)
 
-用该趟的原画面、逐帧选择框和实际输出 WAV 导出了 28.48 秒对比视频。前 14.24 秒为原始混音，后 14.24 秒为提取结果。已检查两段画面和音轨对应关系。 可播放对比（本机 `runs/20261123_194921_293671_p4_active_listening/demo-comparison.mp4`）
+用该趟的原画面、逐帧选择框和实际输出 WAV 导出了 28.48 秒对比视频。前 14.24 秒为原始混音，后 14.24 秒为提取结果。已检查两段画面和音轨对应关系。 [可播放对比](../runs/20261123_194921_293671_p4_active_listening/demo-comparison.mp4)
 
-在同一演示输入使用 `-TargetX 0.17` 重新运行，确认锁定画面左侧 2 号人物并输出两段英文转写。与作者参考音频对照，提取结果对左侧人物的 SI-SNR 为 9.64 dB，对另一人物为 −27.06 dB。 左边人物对比视频（本机 `runs/20261123_p4_active_listening_demo_left/left-person-comparison.mp4`） · 本次回执（本机 `runs/20261123_p4_active_listening_demo_left/receipt.json`）
+在同一演示输入使用 `-TargetX 0.17` 重新运行，确认锁定画面左侧 2 号人物并输出两段英文转写。与作者参考音频对照，提取结果对左侧人物的 SI-SNR 为 9.64 dB，对另一人物为 −27.06 dB。 [左边人物对比视频](../runs/20261123_p4_active_listening_demo_left/left-person-comparison.mp4) · [本次回执](../runs/20261123_p4_active_listening_demo_left/receipt.json)
 
 用户提出两人都在画面内时，应随发指令的人切换。当前演示可按画面位置选人，并在已选目标持续不可见时切换。原厂 `AsrResult` 有时间戳、识别文本和事件编号，无说话人轨迹。下一项为同期音频窗口和人脸轨迹增加指令归属，用同团队 TalkNet 的视听说话活动检测定位候选人，重叠时核对哪条提取音轨包含本次触发词或有效指令。保留 MoMuSE 及按轨迹转写，术语和实现以实际验收为准。 [原厂语音结果定义](../references/factory/sdk/aimdk_msgs/agent/msg/AsrResult.msg) · [TalkNet](https://arxiv.org/abs/2107.06592) · [关键词引导提取](https://arxiv.org/abs/2602.07977)
 
 ## 2026-11-23 P4 主动倾听与 MoMuSE 本机回放
 
-沿用同团队公开的 MoMuSE 模型和权重，对照论文 §3.3、§4.1–4.2 在本机实现 1 秒初始化、2.7 秒滑窗、0.2 秒步进及说话人表征记忆。两段作者双人混音分别指定两个人脸轨迹，每个目标各回放完整画面以及保留首秒画面两种输入。四路视觉中断后，相对同段混音的 SI-SNR 增益为 10.19–17.83 dB。RTX 4060 Laptop GPU 实测每次回放的步进耗时中位数为 67.7–76.7 ms。 [技术路线和运行入口](ACTIVE_LISTENING.md) · 本机回执 001（本机 `runs/20261123_p4_momuse_local_001/receipt.json`） · 本机回执 002（本机 `runs/20261123_p4_momuse_local_002/receipt.json`）
+沿用同团队公开的 MoMuSE 模型和权重，对照论文 §3.3、§4.1–4.2 在本机实现 1 秒初始化、2.7 秒滑窗、0.2 秒步进及说话人表征记忆。两段作者双人混音分别指定两个人脸轨迹，每个目标各回放完整画面以及保留首秒画面两种输入。四路视觉中断后，相对同段混音的 SI-SNR 增益为 10.19–17.83 dB。RTX 4060 Laptop GPU 实测每次回放的步进耗时中位数为 67.7–76.7 ms。 [技术路线和运行入口](ACTIVE_LISTENING.md) · [本机回执 001](../runs/20261123_p4_momuse_local_001/receipt.json) · [本机回执 002](../runs/20261123_p4_momuse_local_002/receipt.json)
 
 本机输入为同步混音与已选定的脸部轨迹，输出为目标音频。尚未接入工作台实时双路输入、自动选人与切换或语音识别。下一项可用同刻录下的本机多人音视频验证目标跟踪和选人输入，再按 P4 现有入口联调识别。TS-Encoder 演讲结果的正式公开权重、配置和对应实验尚待确认。
 
-**2026-11-19 私有 GitHub 项目交接。** 用户确认按 Lumina 现有忽略规则共享源码、无密钥配置、文档和可共享参考资料。本机运行目录、实验数据和历史发布压缩包沿项目约定留在本地。项目介绍 Word 由用户单独发送。已核对远程 main 与首次项目快照一致，共 391 个文件。以后同步时继续按同一范围。 [GitHub 项目快照](https://github.com/1lumiao/lumina-t1-pro-project/commit/4d0db93395e0e79cd3b0c86cce3b4396bf9cdc69)
+## 2026-11-26 VLN 课件元仔案例衔接版
 
-**2026-11-19 自主学习与下一阶段 Agent。** 用户确认当前集中做下楼丢垃圾、取外卖视频中的一次示教、自主学习和任务记忆。下一阶段希望直接给大模型一个任务目标，由模型自行拆解、调用已有导航、观察和示教学到的能力，并根据现场结果继续执行。已经有示教任务保存和地标导航的验证，完整 Agent 作为后续目标。 [参考视频核对](../runs/20261109_p3_agent_preview_001/evidence.md)
+第 7 页用机载画面交代启元 T1 Pro「元仔」的过门右转任务，第 16 页接着算第二次门前停靠的坐标。第 70–76 页用同一任务页眉串起门口几何、示教视角与实机执行。第 53–54 页明确 Isaac Sim 使用轮式模型执行送袋回合。按用户截图删去原第 98 页「启元 T1 上的系统分工」，实机章从机载观测与导航接口讲起，新第 102–112 页用「元仔的取外卖返程」页眉串起现场、路线和交接。重排页码后共 120 页，本机导出核对 38 页，文本无越界，课件包检查通过。后续试讲从第 7、16、70 和 98 页核对各案例的引入。 [课件](<../ppt/第3讲 视觉语言导航（元仔案例衔接版）.pptx>) · [提示词](<../ppt/第3讲 VLN课件重制提示词.txt>) · [过门右转记录](../runs/board_20261112_121122_teaching_b2b1577a/execution-evidence.json) · [返程轨迹](../runs/20261122_p1_doorway_follow_001/return-door-tracks.png)
 
-**2026-11-19 P1 工作台动态障碍已接到原厂禁行图接口。** 板端版本 `ba77f6f663faa574` 已安装到两板并通过控制入口检查。大脑板两份 T1 原厂导航配置的全局和局部代价图均已加入 Keepout Filter，原件已备份。工作台重开后通过原有地图会话实时发布已确认占用，确认恢复空地时撤下对应限制。实际板端只读订阅收到了 `map` 坐标的禁行图和过滤器信息，值为 0/100。元仔趴下时原厂导航代价图尚未订阅，规划绕行与动态撤销效果待原厂导航启动后核验。411 项离线测试通过，运动指令为零。 [发布回执](../runs/20261119_p1_factory_keepout_001/dynamic-deploy.json) · [板端消息回读](../runs/20261119_p1_factory_keepout_001/deployed-keepout-wire.json) · [离线回归](../runs/20261119_p1_factory_keepout_001/live-keepout-tests.txt)
+## 2026-11-26 VLN 课件 Isaac 仿真衔接版
 
-**2026-11-19 P5 已加地点指令地图入口检查。** `control accept` 对能够匹配已保存地标的简单地点指令返回地图版本和地标，直接控制入口拦截误发的短动作。多个地标匹配时返回候选。正式地图任务仍由原厂全局导航执行。原「到门口去」已结束并确认停稳。 [本机匹配证据](../runs/20261119_p5_map_route_entry_001/saved-landmark-routing.json) · [项目回归](../runs/20261119_p5_map_route_entry_001/tests.txt)
+第 53 页承接前面的 nDTW 路线评测，用原指令和编号轨迹图对应前台接袋、打印机观察、会议室门口的条件分支和室内交付点。第 54 页用 023 双视角回放解释持袋、过坡、到点与接收支架承重这几项执行结果，注明门开和蓝盒在位为回放输入，并引出下一节闭环策略。已导出核对两页图文，文本无越界，课件包通过检查。全套 121 页中仅这两页的内容部件改变，轨迹和动图沿用 023 原素材。后续试讲以衔接版的第 52–55 页为仿真与模型章的过渡。 [课件](<../ppt/第3讲 视觉语言导航（Isaac 仿真衔接版）.pptx>) · [提示词](<../ppt/第3讲 VLN课件重制提示词.txt>) · [023 试验结果](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-023/receipt.json)
 
-**2026-11-19 P1 地标「测试」真机到位并停稳。** 元仔重启后继续原任务 `20261119_163129_teaching_ce4d1e56`。首次尝试时 `GetCurrentMap` 尚未就绪，未派发。只读核对本次开机已恢复地图 3，随后用同一任务编号继续，通过原厂规划和导航执行。运行 `20261119_165316_teaching_5399a747` 的终态为 `arrived`，停止确认有效，实测位置误差 25.2 cm、朝向误差 9.8°。 [真机到位回执](../runs/chat-task_20261119_163129_teaching_ce4d1e56/20261119_165316_teaching_5399a747-receipt.json)
+## 2026-11-26 VLN 课件 Isaac 仿真更新版
 
-**2026-11-19 P1 修复文字导航等待定位的计时。** 「移动到测试位置」任务 `20261119_163129_teaching_ce4d1e56` 的两次启动在发车前取到 1006 ms、1034 ms 的旧 TF。原工作台在几乎同一时刻显示地图 3 正常跟踪，帧龄分别为 52.4 ms、37.4 ms。文字入口以前在首次 SSH 和定位流准备前就启动 5 秒计时，收到首个等待回执即可能报超时。现从首包返回起计时，并在同一数据流等待新鲜同图位姿。独立地图脚本的 `--help` 现只显示用法，原工作台窗口保持开启。旧任务两次均未派发，本轮修复离线验证。 [定位对照](../runs/20261119_p1_chat_map_pose_wait_001/localization-comparison.json) · [项目回归](../runs/20261119_p1_chat_map_pose_wait_001/tests.txt)
+按用户指定，将第 53–54 页换成 Isaac Sim 023 版。第 53 页用实际轨迹说明从前台经打印机、横廊到新会议室的路线。第 54 页内嵌双视角动图，节选通过坡道、停稳和支架承重后松手的过程。该仿真采用预编排路线，门开和蓝盒在位为给定条件。课件共 121 页，仅更新这两页。已在本机演示软件导出并检查两页排版，课件包检查通过，内嵌动图核对为 197 帧循环动画。后续试讲可用完整录像回看前台接袋和打印机段。 [课件](<../ppt/第3讲 视觉语言导航（Isaac 仿真更新版）.pptx>) · [提示词](<../ppt/第3讲 VLN课件重制提示词.txt>) · [023 仿真结果](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-023/receipt.json) · [完整双视角录像](../runs/20261124_p1_p2_p3_p5_pyrua_room_002/isaac72/relayout-open-023/wall-clock-source.mp4)
 
-**2026-11-19 P5 执行决策包新版已部署。** 用户开机并授权发布。大脑板和运控板均已安装 `fcefb4657d7712dc`，正式 `control-check` 均返回 `ready`，运动指令为零。旧转身从图像回执到动作派发 95.658 秒，包含对话决策及工具查询，原记录没有分开计时。Windows 的 `control accept` 现直接给出有效指令、修订、回执和正式工具契约。示教 `dialogue next --ticket` 合并确认与取包，`reply --response-json --wait` 合并提交与查询下一次回执。板端运行复用已载入的任务，历史参考图复用经 SHA-256 核对的本机副本。403 项离线回归和 PowerShell 实际回传通过。实际动作时延待新运行实测。 [双板部署回执](../runs/20261119_p5_runtime_decision_deploy_001/deploy.json) · [离线回归](../runs/20261119_p5_runtime_decision_packet_001/tests-complete.txt)
+## 2026-11-26 VLN 课件原理与算例修订版
 
-**2026-11-19 P5 今后新示教的二维地图任务按任务停靠点运行。** 新任务的地图路线为版本 2，每段连续行走只生成下一个任务地点的坐标和朝向。普通转弯保留为示教证据。通畅时用一次原厂导航，不为行走段单独请求 Codex 决策。显式必经点占用时停下并报告，观察或操作作为独立阶段核对。离线完整执行回归中，先派发到桌边，确认动作结果后再派发到门口，行走期间没有对话请求。已有任务无需迁移。该功能已随 `fcefb4657d7712dc` 发布，待新示教真机验收。 [离线回放](../runs/20261119_p5_semantic_map_stops_001/dialogue-replay.txt)
+调整 33 页。第 16 页补机身位移旋转后得到的地图增量，第 48–51 页用同一路线对照 SR、SPL 和 nDTW 并演示配对，第 68 页依指令与通行约束筛选动作。第 69–70 页改用可编辑图，分别讲到门前才可以停止、穿行目标要设在门后。第 72 页用俯视图对应停靠位姿公式，第 74–76 页补过门与右转的阶段判据。位置与朝向误差沿用原有实测数据并补代入。媒体、母版和页序沿用课堂表述版。在 PowerPoint 逐页导出 121 页，文本无越界，相关公式与算例已核对。 [新版课件](<../ppt/第3讲 视觉语言导航（原理与算例修订版）.pptx>) · [制作提示词](<../ppt/第3讲 VLN课件重制提示词.txt>)
 
-**2026-11-19 P1 地标「测试」的前两次发车检查。** 用户要求完整完成导航，并以到达保存位置和朝向且确认停稳作为结束条件。地图 3 版本 `d8252686e6e74863af95f1ccc2a49a33` 中的「测试」唯一且无需复核，存档和原厂导航栅格目标均位于已知空地，原厂定位文件通过本机校验。前两次启动均在文字入口的定位检查处结束，重启后的正式到位结果见本页最新记录。
+## 2026-11-24 VLN 课件课堂表述修订版
 
-**2026-11-19 P5 执行要求与离线转身验收。** 项目 AGENTS 写入按用户明确的目标、做法、参数及验收条件执行，变更需用户明确同意。原地左转 90° 离线使用现有控制与里程计计算，测试均只派发一次 `move_base`，角度严格为 `π/2`，沿用已实测过的 `0.25 rad/s`。合成反馈到达时为 90.24°、误差 +0.24°，4 秒复看窗口提前停时为 57.30°。元仔关机，本轮没有真机运动。见 [离线回执](../runs/20261119_p1_navigation_landmarks_001/offline-turn-90.json)。
+从 LaTeX 公式版逐页审阅 121 页，修改 59 页的标题、正文、图注和流程框。第 74 页用连续画面讲靠近后门洞边界变得难辨，第 75–76 页分开解释停靠、过门和通行空间。第 102、108–115 页改用导航机制、轨迹现象和交接条件讲部署与返程。校正第 16、111 页中的行内位姿公式文字转义。母版、媒体及章节顺序保持原样，第 53–54 页只改写说明。已在 PowerPoint 导出 121 页，文本无越界。 [修订课件](<../ppt/第3讲 视觉语言导航（课堂表述修订版）.pptx>) · [制作提示词](<../ppt/第3讲 VLN课件重制提示词.txt>)
 
-**2026-11-19 P1 地图导航页可以添加和删除地标。** 用户要求在当前导航页完成地标编辑。右侧新增两个按钮，添加沿用紫色目标的坐标和停靠朝向，删除需选中并确认。使用现有地图版本事务保存地标和关联，定位后台刷新期间也能编辑；导航运行期间提示稍后操作。元仔关机时可从电脑上传图片。独立 Tk 地图验证了选点提示、保存名称、图片、位置和朝向，重开数据库后逐字节读回图片，并验证了取消删除、确认删除及历史版保留。新版地图导航窗口已打开。398 项项目回归通过。本轮没有修改原厂规划或发起运动。见 [地图工作台](T1_MAP_WORKBENCH.md#添加和删除地标) 和 [项目回归](../runs/20261119_p1_navigation_landmarks_001/tests-complete.txt)。
+## 2026-11-24 VLN 课件 LaTeX 公式版
 
-**2026-11-19 P5 转身复测在 57.57° 停稳。** 本机对话授权的 `20261119_134123_teaching_6473d324` 选用 0.16 rad/s，低于 SDK 标注的角速度幅值范围 `|ω| > 0.2 rad/s`，在 13 秒复看点归零，动作发出到停止回执约 13.95 秒，注册到会话终态约 43.59 秒。后续观察 `20261119_134247_teaching_69b83e75` 结束时运动帧为零。用户要求先了解转身参数，并质疑分段。下一次现场验收按单次转身目标检查结束时的里程计角度，避免复用本次低速参数。 [复测回执](../runs/dialogue_20261119_134123_teaching_6473d324/control-events.jsonl) · [后续只读回执](../runs/dialogue_20261119_134247_teaching_69b83e75/terminal.json)
+扫描 121 页后重排涉及公式的 24 页，公式、代入值和图中计算以原生数学对象保存。第 25 页为曲率分式，第 51 页修复 nDTW 指数项的多余空槽，第 68 页修正最大化算子，第 71 页校核齐次向量括号。PowerPoint 逐页导出，核对空框、裸命令和文字边界。沿用教学顺序版本的母版、图片和回放。 [课件](<../ppt/第3讲 视觉语言导航（LaTeX 公式版）.pptx>) · [提示词](<../ppt/第3讲 VLN课件重制提示词.txt>)
 
-**2026-11-19 P5 真机 90° 转身有超调和位移。** 工作台票据 `20261119_132610_teaching_83202d3e` 核对当前 RGB-D 和局部栅格后，通过原厂速度接口在 `BIPED_CUSTOM_UPPER` 下发原地左转目标。动作回执报告 96.33°、位移 0.253 m。结束回执对比转前里程计为左转 104.83°、偏移 0.336 m，末次运控反馈为静止。工具达到门槛并结束，精确原地 90° 待验证。见 [同编号回执](../runs/dialogue_20261119_132610_teaching_83202d3e/control-events.jsonl)。
+## 2026-11-24 VLN 课件课堂顺序修订版
 
-**2026-11-19 P5 全身 14 关节反馈已部署并通过真机只读验证。** 大脑板和运控板均发布 `a9044ccbbee114ef`，运控板识别并使用 Iceoryx 最新帧模块。正式控制会话 `20261119_132230_teaching_1cb6fe96` 静止采样 20 秒，137 份回执均含 SDK 的 14 个关节及有限的位置、速度和力矩读数。关节源到读取中位 5.66 ms、最大 38.10 ms，回执采样时源年龄最大 194.47 ms。原厂反馈时间戳无倒退，运动帧为 0，已确认停稳。末次模式为 `BIPED_CUSTOM_UPPER`。下一项是用户新授权的动作验收。见 [双板发布](../runs/20261119_p5_whole_body_feedback_001/deploy.json) 和 [真机只读回执](../runs/20261119_p5_whole_body_feedback_001/readonly-feedback.json)。
+按试讲反馈调整案例引入顺序。第 39 页用同一厨房路线讲两种基准动作，第 53–54 页放成一组讲元仔的 MuJoCo 重建。第 69 页讲完双门算例后，第 70–76 页集中讲开口定位、位姿、机载画面和阶段回执。取外卖返程集中在第 103–113 页，桌边目标和位置、朝向误差使用同一趟回执。第 93、101 页更正 NaVILA 的演示平台为加速进化 Booster T1，比较实际运动接口。PowerPoint 已导出核对 121 页，母版、6 张表、2 段动图和无讲者备注已核验。后续根据试讲反馈定位具体过渡。 [课件](<../ppt/第3讲 视觉语言导航（课堂顺序修订版）.pptx>) · [提示词](<../ppt/第3讲 VLN课件重制提示词.txt>) · [NaVILA 作者页](https://navila-bot.github.io/) · [返程执行记录](../runs/dialogue_20261122_184412_teaching_89d6d4f5/board-readback/execution-evidence.json)
 
-**2026-11-19 P5 全身关节反馈，本地已验证。** 直控回执的 `joint_feedback.joints` 保留原厂帧中所有具名关节的位置、速度和力矩，工作台显示实际关节数。上肢动作限位核对失败时，仍保留时间有效的全身读数和原厂错误；非有限读数记为空值。离线回归覆盖启元 T1 SDK 的 14 个关节及腿部和足部读数。项目 397 项测试通过，更新候选 `a9044ccbbee114ef` 取代 `608e679f6ac7faed`。按现场授权部署后，静止采样核对 14 个正式关节名称和持续反馈时间。见 [发布候选](../runs/20261119_p5_whole_body_feedback_001/release.json) 和 [回归](../runs/20261119_p5_whole_body_feedback_001/tests.txt)。
+## 2026-11-24 VLN 课件启元案例贯通版
 
-**2026-11-19 P5 上肢反馈低延迟接入，本地已验证。** 原厂 ROS 关节帧不可用时，控制路径优先选运控板已有的只读 AimRT `LatestJointFeedback` 模块。模块保留一帧最新状态后以最多 50 Hz 输出，避免给每条高频状态生成回显。原厂关节源时间、接收时间和关节限位校验继续生效，回执记录所选 Iceoryx 后端。板上缺该模块时仍可用旧 Echo，部署回执会显示 `echo`。发布候选 `608e679f6ac7faed`，47 个文件。本地新回归注入旧 Echo 454 ms 的迟到帧，旧实现失败，切换到模拟最新帧后通过。项目 `tests` 共 396 项通过。待现场授权后部署到两板，并在零运动指令下验证运控板模块可加载、持续反馈及时间戳。见 [接续](HANDOFF_CONTROL.md)、[候选发布](../runs/20261119_p5_joint_feedback_latest_001/release.json) 和 [回归](../runs/20261119_p5_joint_feedback_latest_001/tests.txt)。
+完成 121 页课件和配套提示词。第 16 页用过门右转记录换算机身到地图的目标位姿，第 38 页对齐 R2R、VLN-CE 与元仔的动作接口，第 47–48 页将同一示教重建为仿真并核对阶段关卡，第 60 页将真机连续帧对应到两次停靠请求，第 94–95 页比较四项研究输出和实机分层接口，第 103、107、109–112 页用同一桌边目标、原厂回执和过门轨迹区分目标绑定、跟踪中止与交接完成。证据来自归档，不涉及新增真机执行。在 PowerPoint 打开并导出 121 页，文本均在边界内；保留原母版、6 张表和 2 段内嵌动图。后续按试讲反馈调整。 [课件](<../ppt/第3讲 视觉语言导航（启元案例贯通版）.pptx>) · [制作提示词](<../ppt/第3讲 VLN课件重制提示词.txt>) · [右转记录](../runs/board_20261112_121122_teaching_b2b1577a/result.json) · [仿真协议](../runs/20261112_p5_elevator_model_benchmark_001/protocol.json) · [返程回执](../runs/dialogue_20261122_184412_teaching_89d6d4f5/board-readback/execution-evidence.json)
 
-**2026-11-19 P5 直控采用单轮决策格式。** 原抬手票据接收后 88.16 秒才启动工具，另约 19.66 秒建立会话并接收首条工具指令。动作随后因关节源时间戳过期中止，停稳已确认。工作台新票据给出短指令快照，Codex 首次调用 `control accept` 即读取当次修订，一遍检查原厂工具、参数及必要前提，按现有派发 JSON 字段提交。执行中只更新工作台，新规则未重发真机命令，真机端到端耗时待复测。见 [直控决策](TEACHING_WORKBENCH.md#直控决策与回执) 和 [原票据时延](../runs/20261119_p5_decision_contract_001/prior-upper-latency.json)。
+## 2026-11-23 VLN 课件学术图文完整版
 
-**2026-11-19 P5 真机抬臂回执。** 工作台票据 `20261119_125449_teaching_a4fe5023` 修订 1 已进入运控板原厂上肢流程。执行期间 ROS 未收到关节反馈，Iceoryx 关节源时间戳过期，终态为失败。回执确认停稳，末次模式为 `BIPED_CUSTOM_UPPER`，未确认抬高 90°、保持 5 秒或回到起姿。再次验收前先按现场授权只读核对执行期间的原厂关节时间戳和当前模式。见 [真机回执](../runs/dialogue_20261119_125449_teaching_a4fe5023/control-events.jsonl)。
+根据试讲反馈完成 110 页课件。三个并行模块分别核对导航基础、仿真评测及模型研究的原始图与文献，实机章节使用元仔既有机载录像、地图与到位证据。第 28 页展示 R2R 回合，第 32 页包含两种仿真对照动图，第 70 页展示 DUET 原论文图 4，第 97–98 页是元仔机载回放和过门对照。保留原课件母版，逐页在 PowerPoint 导出核对，6 张表用于实验数据。当前为试讲稿，后续按授课反馈修订。 [完整版](<../ppt/第3讲 视觉语言导航（学术图文完整版）.pptx>) · [更新后的提示词](<../ppt/第3讲 VLN课件重制提示词.txt>)
 
-同编号离线诊断验证，停稳确认阶段的 Iceoryx 样本到达读取器时距源时间 454.34 ms，先前静止检查也录到 465.47 ms，均超过现有 350 ms 校验窗口。停稳确认使用的有效样本为 267.81 ms。用回执字段重建样本送入实际校验器，454.34 ms 被拒绝，末次有效样本的 282.90 ms 在模拟追加 80 ms 后触发源时间戳过期。旧现场资料记录过高频 Echo JSON 积压，现有回执缺逐帧采集数据，尚不能定位本次延迟发生在原厂发布、Iceoryx 传输还是 Echo 输出。相关本地测试 22 项通过。见 [校验源码](../src/lumina/t1_factory_tools.py#L245)、[静止检查](../runs/20261119_p5_direct_entry_001/readonly-feedback-final.json) 和 [历史反馈联调](../references/yuanzai/docs/CHAIR_PUSH.md#本轮反馈联调与待测优化)。
+## 2026-11-23 VLN 课件试讲版
 
-**2026-11-19 P5 工作台投递修复与转身接口核对。** 截图对应 `20261119_125449_teaching_a4fe5023`，原因为工作台启动环境的 PATH 找不到 Codex。现在优先按正在显示的 Codex 窗口进程路径查找配套 CLI。Windows 的 pythonw 在只有 System32 的 PATH 下仍准确找到官方 CLI 并运行 `queue --help`，另用回归验证会将票据交给冻结的对话。本轮仅做软件修复，未重投原抬手票据、连接机器人或发动作。随后只读查验看到票据已由桌面对话接收，当时尚无执行会话。394 项本地回归通过。见 [无 PATH 检查](../runs/20261119_p5_codex_cli_lookup_001/windows-no-path.json)。
+已按《第3讲 导航大模型》母版制作 41 页学术课件。正文覆盖导航基础、R2R 与 VLN-CE 仿真、VLM 决策、代表性方法和元仔部署。第 15 页为仿真对照回放，第 35 页为机载门口回放，第 36 页为三趟实测轨迹。两段回放为内嵌动图，文件已在 PowerPoint 重新打开并逐页导出核对。后续按试讲反馈调整。原试讲稿《第3讲 视觉语言导航（基础仿真研究与实机部署）.pptx》（已被后续修订版替换） · [制作提示词](<../ppt/第3讲 VLN课件重制提示词.txt>)
 
-回看实机导出的消息 IDL，`BIPED_LOCOMOTION_ROTATE_LOCAL = 204` 留在注释里并标注“双足原地旋转(删除)”，文档仍列旧枚举。此前转身在本机板端工具的参数核对阶段终止，未向原厂控制器发出该模式请求。见 [实机接口摘录](../runs/20261119_p5_codex_cli_lookup_001/installed-mcaction-204.txt)。
+---
 
-**2026-11-19 P5 直控慢路径调整。** “转个身”票据 `20261119_124158_teaching_7326233e` 点击后 0.46 秒入队、10.01 秒被确认，约 7.42 秒建立固定执行会话，从观察回传到派发转身有 95.65 秒对话决策和操作间隔。固件在派发后约 0.34 秒拒绝 SDK 的原地旋转模式，全程运动下发为零。回退到原厂地图转向也未派发，等待当前定位帧时在旧 5 秒窗口退出。见 [时间分段](../runs/20261119_p5_control_latency_001/turn-latency.json)。
+## 历史状态归档
 
-Windows 现提供 `control accept` 合并接收与查状态，`control dispatch --parameters-json … --wait …` 合并提交与等待。新的工作台提示要求定型动作直接复用已知原厂工具、执行期间只更新工作台、仅报告结果或阻塞。地图等待继续在原 SSH 流中收齐已开始的帧。该改动只涉及电脑端，板端仍使用 `65dd577605306815`。393 项本地回归通过。旧票据上的只读对照中，合并确认和查状态从约 782 ms 降至 386 ms。新入口真机端到端耗时待验证，旧转身未重发。见 [回归](../runs/20261119_p5_control_latency_001/tests-final.txt) 与 [本机对照](../runs/20261119_p5_control_latency_001/local-command-timing.json)。
-
-**2026-11-19 P5 单一真机控制入口已部署。** 「Codex 控制」现在只有「发送给元仔（真机）」，没有模拟或选板菜单。新提交固定为真机，请求由原工具自动选板，一趟保持同一执行会话。旧模拟票据保持原运行类型。启动中点停止可阻止首个动作派发。Windows 已打开新版工作台。全量 390 项回归通过。见 [工作台](../runs/20261119_p5_direct_entry_001/workbench.json) 和 [回归](../runs/20261119_p5_direct_entry_001/tests-final.txt)。
-
-用户授权无运动发布和检查。大脑板、运控板均已安装并检查 `65dd577605306815`，两端固定控制会话已只读回传，运动下发计数均为 0。运控板首包诊断约 16 秒，延长首次连接等待后，正式入口取得状态、里程计并确认只读会话停稳。大脑板先前在趴下模式采样，缺少有效里程计，未确认该会话停稳。运控板 Iceoryx 关节时间戳仍未通过原有新鲜度校验，上肢未准备好。实际动作仍待现场另行授权并验收。见 [双板部署](../runs/20261119_p5_direct_entry_001/deploy.json)、[大脑板只读](../runs/20261119_p5_direct_entry_001/readonly-feedback.json) 和 [运控板只读](../runs/20261119_p5_direct_entry_001/readonly-feedback-final.json)。
-
-**2026-11-19 P5 固定直接控制通过本机模拟。** 工作台「Codex 控制」默认模拟，使用按钮点击时打开的当前对话。新模拟运行 `20261119_121855_teaching_f425df29` 由真实 Tk 按钮提交到桌面队列，本对话在正在运行的轮次内核对票据并确认接收。随后本对话经 `tools/chat_t1.py control` 派发两条结构化模拟播报。工作台在第一条执行中修改，先拿到旧动作模拟停稳，再推进修订 2；第二条执行中点停止，得到 `cancelled` 和 `stop_confirmed=true`。后续首轮测试票据自动成为当前对话的新一轮，确认新控制按钮的桌面自动续轮。该票据对应已中断的模拟，只确认接收和查终态。见 [自动续轮回执](../runs/20261119_p5_control_chain_001/automatic-next-turn-initial.json)。绑定票据、工具接收、执行、取消请求和停稳均有独立证据。见 [同编号过程](../runs/dialogue_20261119_121855_teaching_f425df29/control-events.jsonl) 和 [工作台终态](../runs/20261119_p5_control_chain_001/workbench-terminal.json)。
-
-固定工具补测覆盖同键幂等、动作核验后完成、动作反馈故障、停稳未确认、转发进程中断以及关闭终态会话，无重发。首次真实工作台联调遇到 Windows 读文件与原子替换竞争，加入短暂重试后复验通过。全量 384 项通过。板端候选 `1ba6f11eff4ce26c`（46 文件）增加常驻执行会话和关节反馈源校验，仍待现场核验。下一步在明确授权后发布到拟使用的板，先保持无运动核对原厂模式、里程计、ROS／Iceoryx 关节原始时间戳和接收时间，并核对双板互斥、同一 ROS 节点跨动作复用；之后按新授权验收动作与停稳。充电期间本轮未连接、未部署、未发动作、未重放上一轮。见 [异常模拟](../runs/20261119_p5_control_chain_001/simulated-outcomes.json)、[回归](../runs/20261119_p5_control_chain_001/tests-final.txt) 和 [本机发布清单](../runs/20261119_p5_control_chain_001/local-source-manifest.json)。
-
-**2026-11-19 P1 门口更新与噪点修复已部署，充电后待通行复验。** 用户指出地图 3 / `566c3c` 的门口有实际开口，却被旧黑点阻住，并报告大量噪点。对比原图和保存图，噪点主要由后加占用积累。已修复原图空地上的新增占用被误标为结构后无法清除的问题，并将原厂门类别 30 接入可移动物体证据。用户重新对准门口后采到同图、匹配时间戳的连续观测，并取得门已打开的机载照片。按用户圈定区域和至少三次连续空地证据，复核门口 12 格的可变门区分类，12 格保存读回均为空地。第一版实际窗口清除了 235 个旧占用格，用户反馈效果仍差后，增加新增占用至少 3 格八连通支持，并清理旧增量图中的孤立新增点。最终清理 387 格孤立增量，修订前后实际占用到空地的变化为 484 格。旧图完整备份在运行目录，可恢复。
-
-最终板端发布 `1a04d3c19b356bc6`，46 个文件读回核对，板端 CLI 成功。379 项当前全量回归通过，见 [本轮测试](../runs/20261119_p1_doorway_update_001/current-tests.txt)。用户已让元仔趴下充电并保持开机，后续重开的工作台采用充电查看模式，已连接元仔并暂停自动地图写入。当前验收为保存图修订与读回、真实观察回放和程序发布，充电后继续核对门口实际规划与通行。见 [修订回执及门口读回](../runs/20261119_p1_doorway_update_001/map-correction.json)、[最终发布](../runs/20261119_p1_doorway_update_001/deployment-final.json)、[更新前备份](../runs/20261119_p1_doorway_update_001/maps-before-final.sqlite3)、[修订后的保存图](../runs/20261119_p1_doorway_update_001/after-correction.png)、[门口画面](../runs/20261119_p1_doorway_update_001/door-camera.jpg) 和 [充电状态窗口](../runs/20261119_p1_doorway_update_001/charging-workbench-verification.json)。
-
-**2026-11-19 P5 现场纠正：尚未形成稳定的“工作台 → 当前 Codex → 原厂动作 → 实时回执”完整控制链路。** 用户要求直接复用现成工具，不接受每次动作临时查接口、写脚本。此前按钮投递和学习闭环通过，不等于随说随动已验收。最新目标、代码入口、真实失败与下一步见 [控制交接](HANDOFF_CONTROL.md)。本轮左转仅约 16° 后取消并确认停稳，未完成 90°；单臂任务先因大脑板无新鲜关节反馈而未发动作，转到运控板后又因关节源时间戳异常中断，未确认“90°/保持 5 秒/放下”成功。最新只读回执已确认 WBC、机身静止、关节在起姿附近，见 [收尾回执](../runs/20261119_p5_right_arm_001/recovery.json)。当前没有待续发动作；不自动重放这些临时脚本。正式控制入口、常驻动作会话及反馈故障修复尚未实现，先做软件与模拟验收，真机动作另按现场授权。
-
-**2026-11-18 P4/P5 工作台按钮已自动投递到点击时打开的 Codex 对话，并增加任务详情。** 「结束并学习」「重学」「预览」「运行测试」在 Windows 冻结点击时的当前窗口，以只读 UI 信息和本机对话索引核对目标编号，通过官方 `codex queue` 发送；不使用固定旧编号，不另起推理模型。实际点击软件验证按钮，消息进入当前「元仔」对话队列，本对话按票据写回 `received`，工作台实见「对话触发已确认」「对话已确认接收」及真实对话编号。验证运行 `20261118_203840_teaching_3df69611`，票据 `b5afe3dfbd2d48239a98bf2f7f18eb97`，接收对话 `01a1ed83-eccc-7003-b106-f0ee35db4ec1`。见 [接收回执](../runs/20261118_p5_workbench_trigger_001/received.json)。
-
-本轮回复结束后，官方队列中的第一条软件验证消息已自动成为本对话的新用户轮次，并唤起 Codex 继续处理；无需用户重新输入。已记录 [自动接续回执](../runs/20261118_p5_workbench_trigger_001/automatic-next-turn.json)。这是忙碌排队后接续的实际验证，仍无机器人连接或运动。
-
-实际工作台按钮产生的票据 `b5afe3dfbd2d48239a98bf2f7f18eb97` 随后也已自动成为新的用户轮次，本对话执行指定 acknowledge 命令，返回目标对话一致的 `received`。按钮 → 当前对话队列 → 自动开始模型轮次 → 接收回执闭环已实测，见 [按钮自动轮次回执](../runs/20261118_p5_workbench_trigger_001/button-next-turn-received.json)。仅软件验证，无机器人连接或运动。
-
-新增「任务与回执」页及首页任务卡，区分所选版本与板端实际版本、消息入队与对话确认、取消与停稳。显示运行编号、地图、阶段、最近决策、点击时界面模型、实际接收对话、数据目录和回传时间。复用既有本机转发进程、SSH 和地图定位流，不新增后台板端轮询。正式投递使用 CLI 队列，保留用户草稿与剪贴板；早期键盘输入试验未通过内容校验，已撤出实现并清掉测试草稿。当前仅支持可唯一识别的已建立本机 Codex 对话；空白新对话、同名聊天、多个窗口及非 Codex 模式会明确报错，不能标成触发成功。忙碌中的消息按官方队列顺序处理，队列回执不等于任务执行成功。
-
-本轮为 Windows 软件和真实桌面对话联调，无机器人连接、部署或运动。Windows 工作台已重开加载新版，板端沿用 `c29a571b93376962`。新增依赖 `comtypes` 只装在电脑。最终 376 项全量回归通过，结果见 [回归](../runs/20261118_p5_workbench_trigger_001/tests-final.txt)。下一项现场新示教后直接点学习，核对自动投递、解析保存及回执，随后另按运动授权验证运行测试。此前需回聊天再手动说一次的说明为旧流程。
-
-**2026-11-18 P4/P5 示教学习、重学及执行中的全部模型入口已接到当前 Codex 对话，新版已部署。** 用户要求覆盖整个项目用到大模型的环节。主工作台「结束并学习」「重新学习」「预览」「运行测试」、本机视频导入及板端正式 CLI 统一使用 `DialogueModel`，不再读取外部模型密钥。阶段/目标核对与可选目标框选共用同一对话，默认仍关闭额外独立核对。旧对比、框选与电梯仿真脚本的模型入口也改为当前对话；历史 API 适配器仅保留用于历史接口测试，正式入口不再实例化。新发布 `c29a571b93376962` 的 45 个文件均读回核对，板端 `--help` 成功，无机器人运动。工作台在任务等待时保留编号、显示阶段与取消请求并读取终态；新界面在下次重开时生效，正在充电期间未重启现有地图窗口。见 [发布回执](../runs/20261118_all_models_codex_001/deployment.json)。
-
-当前对话真实接收了隔离的合成测试视频观测包，提交分析后获 `learned`，任务包已保存于隔离测试记忆，未写入正式机器人任务库。这仅证明视频解析与回传保存链路；真实示教理解、同图执行与操作能力仍按现场验收。368 项全量回归通过，覆盖默认学习、持久召回、阶段与目标检查、框选列表、地图/视觉模拟执行及取消；最终 34 项相关补测通过（含学习纠错图片缓存）。见 [本轮观测](../runs/20261118_all_models_codex_001/learning-first.json)、[本轮对话答案](../runs/20261118_all_models_codex_001/learning-chat-reply.json)、[学习终态](../runs/20261118_all_models_codex_001/learning-terminal.json) 和 [全量回归](../runs/20261118_all_models_codex_001/tests.txt)。该段对应前一版手动接续入口；上方最新按钮投递已取代手动重复请求。下一步由现场选择地图并开始新示教，结束后在对话完成真实学习；本轮已按用户要求让元仔保持趴下充电，不做运动验收。
-
-**上一轮示教已清理。** `20261118_192001_teaching_a24e7652` 在大脑板及运控板结束采集后，均移至各自 `data/teaching/discarded/<编号>/run`，可恢复；对应待用标记和工作台旧选择已归档，两个记忆库中该编号均无已学条目。已有地图和其他历史任务保留。见 [清理回执](../runs/20261118_all_models_codex_001/discarded-teaching.json)。
-
-**2026-11-18 P1 剩余卡顿的分段链路证据。** 同时测电脑到运控板和运控板到大脑板。电脑一段 12 次丢 1 次，往返 11–311 ms、平均 141 ms。元仔两板内部 12 次全回，平均 0.455 ms、最大 0.665 ms。当前证据把剩余丢包与延迟集中到电脑至元仔的无线段。下述 Windows 等帧恢复与压缩已加载，最终窗口仍保持连接，最后回传为原厂有效定位。无线段的持续低延迟尚未恢复。见 [分段测量](../runs/20261118_p1_pose_stream_recovery_002/link-segments.json)。
-
-最终压缩版窗口为进程 `38524`，运行 `20261118_190208_p1_map_workbench_d91f7f4b`。55 秒观察记录 75 个有效定位样本、4 个定位预热样本，连接日志只有首次成功。三次延迟帧被隔离，采样中位间隔 0.523 秒，最长空窗仍为 10.184 秒。恢复后重新取得有效位姿。另在板端对原厂 `GetCurrentMap` 直接计时，中位约 4 ms、最大约 1.6 秒。本轮完成了避免短时等待反复重建与压缩传输，现场持续流畅度仍受回传抖动影响。见 [最终实际窗口](../runs/20261118_p1_pose_stream_recovery_002/workbench-final-live.json) 和 [原厂查询计时](../runs/20261118_p1_pose_stream_recovery_002/map-service-timing.json)。
-
-**2026-11-18 P1 地图实时回传卡顿已定位到链路与等帧恢复。** 用户反馈频繁掉定位。直接在大脑板采样 18 秒，11 条原厂 SLAM 状态全部为 `kLoc:kTracking`，两段 TF 各约 895 个样本，中位源间隔约 20 ms，最大约 70 ms。旧工作台同期开有数秒回传空窗，超过 5 秒就关闭订阅并重建。现改为保留当前请求和半帧缓冲继续接收，达到 20 秒才重建。传输耗时超过显示新鲜度的帧会等待下一帧，采样新增耗时与帧大小记录。Windows 工作台 SSH 已实测协商双向 `zlib@openssh.com`，约 55.5 KB 一帧的元数据对应 SSH 实收中位 3.5 KB，18 次回传里仍出现一次约 6 秒等待。已重开实际地图页加载修复，第一次窗口观察收到 134 个有效样本，采样中位间隔 0.465 秒、最长 3.16 秒，连接日志没有断流。365 项全量回归及最终 61 项地图/SSH 检查通过。最终压缩版窗口编号和连续采样见本轮回执。板端发布仍为 `f38b17f24b78244f`，本轮调整在 Windows。后续结合采样耗时继续核对无线抖动。见 [原厂直接采样](../runs/20261118_p1_pose_stream_recovery_002/board-readonly.json)、[实际地图页](../runs/20261118_p1_pose_stream_recovery_002/workbench-live.json)、[压缩实测](../runs/20261118_p1_pose_stream_recovery_002/compressed-link-live.json)、[最终窗口](../runs/20261118_p1_pose_stream_recovery_002/workbench-final-start.json) 和 [检查](../runs/20261118_p1_pose_stream_recovery_002/stream-tests-final.txt)。
-
-**2026-11-18 P5 Codex 对话改用常驻 SSH 与示教图缓存。** Windows 的 `dialogue start/next/reply/stop` 按同一运行编号复用一条 SSH/SFTP。连接故障后续接已有运行，避免重发启动或动作。相同 SHA-256 的示教图从板端成功下载一次，后续从本机校验的缓存取图。新现场 RGB-D 继续按轮传输。取同一观测包前合并重复的运行存活查询，仍保留状态、图像内容及决策编号校验。用仿真证明跨命令进程仍为同一转发进程，模拟断线只为读取回执重连。按真机已测的附件大小构造合成数据，三张重复图命中的一轮下载从 1,684,026 B 降到 454,370 B。365 项回归通过。本轮只改 Windows，已读回的板端 45 个文件仍与 `f38b17f24b78244f` 一致。实际跨轮耗时待现场验收。见 [连接与字节验证](../runs/20261118_p5_dialogue_transport_001/transport-verification.json) 与 [回归](../runs/20261118_p5_dialogue_transport_001/tests.txt)。
-
-**2026-11-18 P1 地图导航重连与局域网排查。** 本轮按用户要求补全工作台重连。补齐中断的板端发布 `f38b17f24b78244f`，45 个文件全部校验。已安装发布改为板端单次批量核验，缺件或残缺才走补传。工作台自动重试间隔为 2 至 30 秒，无位姿流时也探活，恢复后使用原导航编号。最新版在真机同网首次连接并读回地图 3 耗时 12.4 秒；只关闭该测试自己的 Windows SSH 传输后，16.9 秒自动恢复到同一开机、同一地图，并重新收到有效位姿。此前 168 个定位样本里最长间隔 26.794 秒，伴随 SSH 通道超时。电脑回到 `192.168.5.*` 网段后，对运控板 10 次探测仍丢 3 次，回复延迟 44–332 ms。360 项回归通过。本轮无运动命令。后续关注同一局域网内的丢包和定位连续性。见 [发布读回](../runs/20261118_p1_map_reconnect_001/deploy.json)、[现场重连](../runs/20261118_p1_map_reconnect_001/live-reconnect-final.json)、[网络记录](../runs/20261118_p1_map_reconnect_001/network-observation.json) 和 [回归](../runs/20261118_p1_map_reconnect_001/tests-final.txt)。
-
-**2026-11-18 P5 整趟示教任务的决策已接入本机 Codex，并通过无运动真机联调。** 现有板端执行器沿用任务包、同图导航、RGB-D 采集、原厂技能和状态校验。执行时把本轮环境和上一动作回执交给对话，等本轮编号对应的决策再推进。Windows 模拟验证了多轮导航、视觉技能、重复回复和取消。358 项测试通过。用户开机授权后，新发布 `f38b17f24b78244f` 的 45 个文件已全部在大脑板读回核对。SFTP 上传出现超时和断线，续传缺项后通过已固定指纹的 SSH 批量复核整包。真机原地预览「进里屋查看情况」运行 `20261118_181331_teaching_a8edfd44`，收到当次 RGB、深度、局部栅格与图像同帧位姿。当前 Codex 查看现场后提交 `wait`，板端终态为 `pending_execution_check`，记录板端模型调用 0、运动指令未发送。现场多轮行走及操作待明确运动授权后验收。下一步以同图短路线核对移动回执、新帧、定位异常后的停稳以及 Codex 第二次决策。见 [发布读回](../runs/20261118_p5_codex_dialogue_live_001/verified-deployment.json)、[现场预览回执](../runs/20261118_p5_codex_dialogue_live_001/preview-terminal.json)、[两轮模拟](../runs/20261118_p5_codex_dialogue_sim_001/result.json) 和 [回归](../runs/20261118_p5_codex_dialogue_sim_001/tests.txt)。
-
-**2026-11-18 P1/P5 地图导航页加入 Codex 任务实时看板。** 连接元仔后，任务卡会跟随本机对话任务，通过已有 SSH 通道只读查询板端运行。同时显示任务编号、执行编号、阶段与停稳结果。地图沿用原厂蓝色位置箭头，紫色目标取已派发的目标；更换目标期间保留原目标，等 Codex 收到停稳回执后提交新目标。工作台查询不会触发取消或重发。支持直接回放原厂导航回执。已在真实 Windows 工作台离线核对到位的蓝点移动、停稳结果、目标和位置接近时的区分，以及定位异常时隐藏缺失的故障位姿。355 项回归通过。板端 44 文件仍匹配候选 `d570e027efe756cd`。本轮未连真机。下一次现场授权后在「地图导航」连接元仔，从对话发起地图目标，核对同屏位置、改目标和停稳。见 [工作台离线验收](../runs/20261118_p1_p5_task_monitor_001/workbench-replay.json)、[回归](../runs/20261118_p1_p5_task_monitor_001/tests.txt)。
-
-**2026-11-18 P5 用户再次确认由本机 Codex 对话控制。** 当前对话直接调用 `yuanzai-chat` 和 `tools/chat_t1.py task`，本机记录暂无待处理的真机任务。15 次历史回执调用通过，依次验证门口任务暂停停稳与停止、同一任务改用另一已归档坐标并核对到位，以及定位异常后停稳并等待恢复。改目标保留任务编号，板端执行编号按次记录。34 项控制相关测试通过。本轮为本机离线验证，下一步现场授权后核对二维地标并验收真实回执与到位画面。地图 3 的地标表仍为空，改去电梯口需现场核对其地图坐标。见 [同一对话的回放](../runs/20261118_p5_codex_control_002/replay.json) 和 [测试](../runs/20261118_p5_codex_control_002/tests.txt)。
-
-**2026-11-18 P5 本机 GPT/Codex 对话已接入元仔任务。** 用户明确使用 GPT 聊天，已安装 `yuanzai-chat` 技能。从本次 Codex 工作目录的模型输入确认可发现技能。聊天将发起、进度、修改、暂停、继续、停止及接管映射到原任务入口。任务开始自动生成编号，同一对话继续用该编号，重开可用 `task active` 找回仍需处理的真机任务。历史回放从旧门口目标发起，走到「导航中 → 暂停并确认停稳 → 接管」；16:10 定位异常回放显示已停稳并等待恢复。12 次调用和 351 项测试通过。本轮无真机连接、部署或运动，板端候选 `d570e027efe756cd` 清单复核一致。实时链路待现场授权后从 GPT 对话提交核对过的地图目标，验证回传与到位观察。见 [聊天回放](../runs/20261118_p5_codex_chat_001/conversation-replay.json)、[技能发现](../runs/20261118_p5_codex_chat_001/codex-skill-verification.json) 和 [回归](../runs/20261118_p5_codex_chat_001/tests.txt)。
-
-**2026-11-18 P1/P5 对话任务入口通过离线回放，蓝色定位点待原地复核。** 本机 Codex 可经 `tools/chat_t1.py task` 按任务编号启动、查看、暂停、继续、修改目的地或朝向、停止和接管。导航复用同图点选入口、原厂全局规划与按运行编号取消。修改时先取得旧目标的停稳回执，随后才提交更新的目标。到位后可调用现有 RGB-D 观察。22 次离线入口调用用不同历史运行的真实回执演练流程，样本到位误差 0.054 m、0.099 rad，缺少对应到位 RGB-D。16:10 真实回执可显示「定位异常 · 已停稳 · 等待恢复」，只有起步位姿，暂无跳变根因。模拟恢复需操作员核对、同一开机和地图的三个连续新样本，同时晚于已知停稳时间。用户确认机身几乎静止时蓝点也会偶发跳动。板端新增分段 TF、定位、里程计和停稳证据，工作台记录蓝点坐标、像素与绘图几何，离线区分输入位姿跳变和画布重排。350 项回归通过，候选 `d570e027efe756cd`，未连板、未部署。下一次现场授权后先保持机身静止，对照工作台 `blue-point.jsonl` 和原厂定位采样，再核对门口地标、对话实时回传及接续。地图 3 / 566c3c 当前无已标注地标，离线使用历史回执坐标。见 [入口与验收](T1_MAP_WORKBENCH.md#对话任务与蓝点复核)、[回放](../runs/20261118_p1_p5_chat_task_001/historical-replay.json)、[16:10 证据核对](../runs/20261118_p1_p5_chat_task_001/localization-16-10.json)、[蓝点回归样本](../runs/20261118_p1_p5_chat_task_001/synthetic-blue-point.json)、[回归](../runs/20261118_p1_p5_chat_task_001/tests.txt) 和 [候选清单](../runs/20261118_p1_p5_chat_task_001/local-source-manifest.json)。
-
-**2026-11-16 P1/P5 已离线接通地图示教自主选位。** 地图示教保留每步目的地、朝向说明与实测参考停靠点。执行时从同一原厂二维底图和全局、局部 GetCostmap 快照筛选站位。按 0.25 m 足迹检查，默认搜索范围为离参考点 0.60 m。候选须处在参考点同侧的已知空地，换位时按示教方向更新到达朝向，原厂预规划通过才执行，发车前检查占用变化并在有变化时重新选点。到位对比新选站位及本次目标回执。地图 3 / 566c3c 用原门口起终点离线复算，注入 0.35 m 模拟占用后改选偏移 0.431 m 的站位，朝向调整 0.120 rad。全部占用时零规划调用。原厂规划回执由现有栅格规划器和模拟接口复现。345 项回归通过，包括停靠点在发车前刚被占用、跨墙保护和发车为零。候选 1480d30134da4951，本轮未连板、未部署。下一次在原路线核对板端两个原厂代价地图快照、真实规划回执和实际到位。见 [离线复算](../runs/20261116_p5_adaptive_map_stops_001/map3-stop-replay.json)、[回归](../runs/20261116_p5_adaptive_map_stops_001/tests.txt) 和 [候选清单](../runs/20261116_p5_adaptive_map_stops_001/local-source-manifest.json)。
-
-**2026-11-16 P1/P5 地图示教任务已去掉导航段对 RGB-D 的依赖。** 旧版虽使用原厂地图目标，却会在每步规划前等待 RGB-D，并用图像时间戳取位姿。新版启动、换点和到位核对直接读取原厂同图 TF、机身状态和本次目标回执。模型与图像采集仅在实际需要视觉的后续步骤启动。地图任务使用绑定版本中的米制位置与弧度朝向，拒绝切到场景导航。正常任务入口在禁用相机、RGB-D 和模型的模拟测试中完成三个航点，对齐停稳后新位姿；旧位姿和与回执同时间的位姿均不推进。341 项回归通过，候选板端 3f884c1199be7f37。本轮未连机器人，尚待上电验收。见 [回归](../runs/20261116_p5_map_only_execution_001/tests.txt) 与 [候选清单](../runs/20261116_p5_map_only_execution_001/local-source-manifest.json)。
-
-**2026-11-16 P1/P5 已完成基于已有地图示教和本机 Codex 决策离线回放。** 用户确定先建图、再在所选地图上示教，走出原图覆盖时自动扩图。Windows 地图导航新增「在此地图示教」。核对蓝箭头并启用自动更新后，采集任务固定地图 ID、版本、原厂文件哈希和开机身份。板端记录连续同图位置与朝向，工作台沿用已确认的空地与占用更新，在示教页打开时也继续合并和保存连通的新区域。学习输入和任务包含地图快照、增量、地标、机载画面和关联位姿。导航目标来自实测同图位姿，执行时用原厂规划和 25 厘米足迹。已在真实本机地图 3 / 566c3c 验证按钮与载荷，使用合成采集序列验证跨界保存、学习、召回包、定位断档拒绝。本机 Codex 完成三轮真实 RGB-D 历史回放，并读取地图 3 的 6794 个保存更新格，完成两轮原厂到达回执回放。后者用停稳后 TF 核对 0.054 m、0.099 rad，归档无同帧 RGB-D。339 项回归通过。候选板端 bc8721b67a57f234，本轮没有连接、部署或运动。下一次上电先验收同图示教期间的扩图保存，再确认新区域原厂重定位与可导航范围。本机 Codex 实时观察、技能调用和执行回传仍待现场接通。见 [Windows 入口](../runs/20261116_p5_codex_loop_001/tk-map-teaching.json)、[地图回放](../runs/20261116_p5_codex_loop_001/map-replay/result.json)、[RGB-D 回放](../runs/20261116_p5_codex_loop_001/codex-replay/result.json) 和 [回归](../runs/20261116_p5_codex_loop_001/tests.txt)。
-
-**2026-11-16 P1 原厂全局与局部导航足迹已按 25 厘米部署。** 用户实测中心到最外侧 21.5 厘米，将导航足迹实际半径定为 25 厘米。地图 3 / 566c3c 上，原厂两张代价地图读回 `robot_radius=0.25 m`、`footprint_padding=0`，发布足迹的顶点半径实测 0.2500000 m。原厂膨胀值保持全局 0.35 m、局部 0.25 m。元仔趴卧充电，原厂运动导航显示缺里程计。确认机身静止且导航未执行后通过原厂参数服务更新，同一原始起终点的只规划请求返回 86 个路径点、4.36 m，终点位置误差 0。未发运动指令。最终板端发布 `a29cfd938c2d2e7c` 的 43 个文件逐项读回，329 项回归通过。下次开机后连接工作台，点选导航会在派发前自动应用并确认足迹。待现场复测同一门口，量门把手处的实际通过余量。见 [板端读回与原厂路径](../runs/20261116_p1_radius_025_001/verified-deployment-radius.json) 和 [回归](../runs/20261116_p1_radius_025_001/tests.txt)。
-
-**2026-11-16 P1 已完成碰撞原路线的离线净空筛选。** 用户要求继续修同一个门口与同一终点。读回原厂全局规划 `robot_radius=0.20 m`、发布的局部足迹外接半径约 0.215 m 和 DWB `BaseObstacle`。`/keepout_zones` 本次有原厂发布者且无订阅者。局部/全局 footprint 输入各有原厂代价地图订阅。14:55 接触前的机身中心轨迹距两帧原厂局部占用点集合的最近中心距约 0.28 m，未同步逐帧量到门把手本体。用地图 3 原厂栅格和同趟原厂障碍点做保守离线并集，原项目规划器以 0.30 m 试算半径仍能穿过同一门口到同一目标，门口截面 x 从 0.215 m 对照的 -0.125 m 移到 -0.275 m。0.30 m 为离线筛选值。机器人停在原处的只读画面朝向办公室工位，判断不了门把手。下一项取得当时门开度的最窄净宽和元仔收臂通行时的实际外廓，据此配置并读回原厂规划和局部跟随净空，再实测同一路线。本轮只读、离线回放，无运动或导航参数变更。见 [原厂读取](../runs/20261116_p1_door_clearance_001/factory-clearance-readback.json)、[原厂路径与轨迹](../runs/20261116_p1_door_clearance_001/doorway-replay.png) 和 [同门试算](../runs/20261116_p1_door_clearance_001/same-door-screening.json)。
-
-**2026-11-16 P1 已撤回三色障碍版，地图导航页已接回保存和清除。** 用户澄清要解决元仔走过后障碍观测写入保存图的完整性。回退 `185c0d66e3ee6489`，本地板端发布清单逐项匹配 `559267eab94cadbb`，同图板端读回 42 文件和旧版橙色实时栅格协议。现场保存库的最后写入为 11:34，下午导航未写入。定位原因是示教主工作台地图页原先跳过 `update_layout`，也没有现场确认开关。现将「确认位姿并更新地图」接入同一保存流程。同图连续可信观测确认新增占用后绘黑，并在连续看到空地后将已确认可清除的旧障碍绘白。这两种变化均可重开读回，未知格、人员遮挡和保护墙沿用既有保护。真实归档未被修改，325 项离线回归通过。Windows 已开窗口是在修复前启动，需重开后使用；实地扫过和清除待验收。见 [回退读回](../runs/20261116_p1_map_persistence_001/rollback-readback.json) 和 [回归](../runs/20261116_p1_map_persistence_001/tests.txt)。
-
-**2026-11-16 P1 门把手接触事件。** 用户报告 14:54 发起的最后一趟点选导航撞到门把手。板端记录 14:55:13 局部路径被实体障碍挡住，14:55:15 重规划并接受新路径，14:55:21 收到取消且随后确认停稳。回执与日志未记录门把手是否进入局部栅格及实际接触时刻。该路线暂停运动复验，先核对门把手高度的感知覆盖和机身净空；本轮只做日志核对和地图保存的离线回放。见 [接触事件记录](../runs/20261116_p1_map_persistence_001/door-handle-contact.json)。
-
-**2026-11-16 P1 已区分实时实体占用和避障代价，长程定位仍待复验。** 用户报告元仔面屏提示障碍时仍移动，并给出主图稀疏橙点截图。14:35 原厂日志两次以内部代价 253 判路径无效，随后重新规划，接受 53 点新路径并继续跟随。终态由项目检测到原厂重定位或跟踪超时而取消，原厂确认停稳。旧画面只显示局部栅格值 100，隐藏值 99 的高代价边界和 1–98 的膨胀代价。新版按原厂新鲜栅格分层显示，运行回执保存最近约 12 秒的地图/里程计/机身 TF 时间戳、位姿、SLAM 状态及障碍格计数，失败帧立即取证。板端发布 `185c0d66e3ee6489` 读回 42 文件，实读同帧 81 格实体占用、487 格高代价边界、112 格膨胀代价。Windows Tk 三层离线渲染与 325 项回归通过，当前已开窗口需重开并连接以使用新版。未验证实际障碍净空，长程定位根因尚未修复。见 [原厂重规划记录](../runs/20261116_p1_site_navigation_006/factory-nav-events.json)、[取消回执](../runs/20261116_143454_teaching_2f37cb9a/navigation-result.json)、[板端读回](../runs/20261116_p1_site_navigation_006/layer-deployment.json) 和 [回归](../runs/20261116_p1_site_navigation_006/tests.txt)。
-
-**2026-11-16 P1 长程执行遇到 TF 过期，原厂已取消并停稳。** 地图 3 / 566c3c 的目标距起点直线 4.82 m。原厂受理后执行，14:27:42 写出终态，运行中地图到机身 TF 的源时间落后 1039 ms，超过现行 1000 ms。原厂回执 `Navigation canceled`，停稳已确认。行走期间 14:27:30 至 14:27:40 原厂 SLAM 记录匹配点不足和多次全局匹配失败；目前缺少动作期间 TF 两段分别的时间戳，不能确认是哪一段先变旧。停后只读采样约 10 秒，`map→odom` 和 `odom→base_link` 中位更新间隔均约 20 ms，179 个合成 TF 样本时间差最大 299 ms，均低于 1 秒。下一项沿相同路线记录 TF 分段时间戳和原厂视觉匹配，定位失效路段及面向后核对原厂地图特征覆盖。见 [长程回执](../runs/20261116_142718_teaching_360cb201/navigation-result.json)、[行走期间日志](../runs/20261116_p1_site_navigation_005/long-run-timing.json) 和 [停后 TF 采样](../runs/20261116_p1_site_navigation_005/tf-timing.json)。
-
-**2026-11-16 P1 地图 3 点选、到点朝向和停稳已真机通过一趟。** 14:22 用户反馈导航效果可以。同次开机，地图 3 / 566c3c 的点选目标经原厂受理和执行，终态 `Goal reached`，停稳后同图 TF 实测位置误差 0.091 m、朝向误差 0.207 rad（11.8°）。同开机前一趟在执行中发现原厂定位与导航 TF 不一致，收到原厂取消回执且确认停稳。已验证故障取消，界面主动按「停止导航」、绕墙走门洞和动态避障仍待分别实测。见 [到位回执](../runs/20261116_142248_teaching_70184646/navigation-result.json) 和 [取消回执](../runs/20261116_142208_teaching_2c91d04e/navigation-result.json)。
-
-**2026-11-16 P1 同图重载已通过，SLAM 仍在初始化。** 本次开机在里程计就绪后，14:09 原厂 StartLocalization 拒绝。原厂 SLAM 日志报告 `ros2_slam_service` 缺少 `sensor_manager_path`，随后重新初始化 VSLAM。板端用原厂入口重载同一地图 3 / 566c3c，取得本次开机的地图加载回执。只读观察 6 秒收到 302 帧 /odom，原厂导航已待命，SLAM 仍为 kLoc:kInitializing，原厂报告一次全局匹配失败，蓝箭头及实际位姿尚未确认。示教主工作台已补「地图导航 → 加载并定位」，连接后可直接重载所选版本。发布 `559267eab94cadbb` 的 42 文件逐项读回校验通过，既有开机恢复服务已指向该版。对本次明确拒绝，等到原厂 SLAM 恢复并提供新状态后重试同图一次。324 项回归通过，自动重试待下一次实际开机验收。当前先在建图时易识别的机位和朝向核对蓝箭头，再继续点选导航。本轮未下发运动。见 [开机失败日志](../runs/20261116_p1_site_navigation_004/boot-restore-failure.json)、[重载与 SLAM 状态](../runs/20261116_p1_site_navigation_004/live-slam-after-reload.json) 和 [部署及定位读回](../runs/20261116_p1_site_navigation_004/verified-recovery-deployment.json)。
-
-**2026-11-16 P1 发车前 TF 修复已部署，开机定位等待原厂里程计。** 用户确认开机并授权部署。大脑板新开机 `6adcb362-3c4c-4e4a-a89f-584b455360c0` 上发布 `446beb04b51e8a7a`，42 文件逐项读回哈希一致，板端地图状态入口和 `site-navigate --help` 通过。原厂双目与点云检查就绪，开机地图恢复仍为 `waiting_for_odom`。Windows 地图导航页已经连接，现场显示「等待原厂里程计」。此时尚未确认本次开机已加载地图 3，未下发运动。下一步由现场经原厂 App 原地站稳，等待同图蓝箭头并核对位置与朝向，再按授权验证原厂目标受理、到位和取消。见 [发布验证回执](../runs/20261116_p1_site_navigation_003/verified-deployment.json)。
-
-**2026-11-16 P1 两次真机全局规划通过，发车前等待新鲜 TF 的修复已离线通过。** 地图 3 / 566c3c 上的两次点选均走到 `submitting`，原厂规划与机身状态预检已通过。最终检查所取地图到机身 TF 过期，两条回执的 `start_attempted` 均为 false。Windows 同期记录两次导航请求超时，原定位数据流和导航请求曾在同一工作线程串行等待。新版在 GetCurrentMap 回执后持续接收原厂 ROS 回调，最多等待 5 秒获取新鲜同图、同时间戳 TF，保持 1 秒新鲜度、起始定位解一致性、可通行格和机身状态约束。TF 错误区分过期与时间超前并附时间差。Windows 复用同一 SSH 会话的不同通道并发处理地图流和导航回执，停止请求可在启动回执未返回时发出。321 项项目回归通过，本机已重开新版地图页。用户已关机充电，本轮未连接或发布。42 文件候选 `446beb04b51e8a7a` 待开机后同步。下一次先确认蓝箭头、该目标的最终 TF 校验、原厂目标受理回执，再核对实际行走、朝向和停止。见 [第一次回执](../runs/20261116_121708_teaching_80b3f016/navigation-result.json)、[第二次回执](../runs/20261116_121752_teaching_9e23b687/navigation-result.json)、[连接记录](../runs/20261116_121413_p1_map_workbench_79b24646/link.jsonl)、[回归](../runs/20261116_p1_site_navigation_003/tests.txt) 和 [候选清单](../runs/20261116_p1_site_navigation_003/local-source-manifest.json)。
-
-**2026-11-16 P1 首次点选真机失败，已离线修复发车前崩溃。** 用户在地图 3 上点击「开始导航」后报告断联、定位丢失和原地不动。12:08 的本机回执记录板端进程退出且无终态。重新查看当时打开的工作台可见原厂跟踪和蓝箭头，当前本机证据未确认 SSH 曾断开。用板端任务正常入口离线复现，原代码在规划之后检查机身反馈时因缺少 `STATE` 导入抛出 `NameError`，此处位于下发目标之前。补齐导入，板端回执保存定位、规划、机身检查和提交阶段，导航请求超时且 SSH 仍活动时保留地图数据流。318 项回归通过，包括正常机身状态进入执行、机身仍在移动时拦截及导航查询超时保留定位通道。Windows 已重开修复版的地图导航页。42 文件候选 `a982cd0ab5f067b0` 待现场连接时发布并重新核对蓝箭头，再验收到点、转弯和取消。见 [首次真机回执](../runs/20261116_120856_teaching_6a88c068/navigation-result.json)、[修复回归](../runs/20261116_p1_site_navigation_002/tests.txt) 和 [候选清单](../runs/20261116_p1_site_navigation_002/local-source-manifest.json)。
-
-**2026-11-16 P1 示教主工作台的地图点选导航已离线通过。** 「地图导航」页使用地图 3 / 566c3c 的现有画布、保存图层、实时障碍和蓝箭头。按下选点，拖动设置到达朝向。点击「开始导航」后，板端核对地图 ID、版本对应的原厂文件哈希、当前开机和同图定位。定位使用原厂 Tracking 与同时间戳的地图和里程计 TF，有新鲜 /loc_pose 时一并核对。目的地须落在原厂导航栅格空地，并由原厂返回可达的全局路径。导航仍由 /navi/command 执行，停稳后按新鲜同图位姿核对位置和朝向，沿用 0.35 m、0.25 rad 到位容差。「停止导航」按本次编号发出请求，界面等待原厂取消和停稳确认；断线可按原编号查看。Windows 使用真实本机归档验证选点拖动，315 项项目回归通过，42 文件候选为 `be3c62afea5f199c`。本轮为离线实现，真机连接、发布、全局规划及运动均待现场验收。下一项在现场授权后依次核对蓝箭头、原厂可通行空地到点、转弯朝向、中途取消和停稳，再开始接 VLN、VLA 和本机 Codex 决策闭环。见 [入口说明](T1_MAP_WORKBENCH.md#示教主工作台点选导航)、[Windows 验证](../runs/20261116_p1_site_navigation_001/tk-offline.json)、[回归](../runs/20261116_p1_site_navigation_001/tests.txt) 和 [发布清单](../runs/20261116_p1_site_navigation_001/local-source-manifest.json)。
-
-**2026-11-16 下一阶段交接。** 用户决定先在示教主工作台接入现有场地地图，让用户点选二维位置和到达朝向，再验收机器人实际走到位。复用 `tools/t1_map_workbench.py` 的画布坐标转换与图层、`src/lumina/t1_map_workspace.py` 的版本管理及 `MapNavigation.navigate` 的原厂全局导航。现有 `MapNavigation.localized_pose` 仍硬依赖 `/loc_pose`，地图 3 曾在该话题零帧时依靠原厂同时间戳 TF 和 SLAM Tracking 正常出位姿，新入口应复用同图校验。导航验收后再串入用户要求的本机 Codex 决策闭环，VLN 和 VLA 共用停靠位姿工具。过往 `tools/chat_t1.py` 和 `src/lumina/t1_chat_control.py` 可供观察、相对移动和取消复用，地图点选入口、持续本机决策闭环及整趟任务均待实施和验收。本次只记录安排。
-
-**2026-11-16 P1 照片中的走廊已保存，工作台已修正流超时重连。** 用户截图位置 x=3.79 m、y=-3.15 m、朝向 -85.4°，原先周边 1 m 内无保存格。回图后的真机观测与 11:12 核对的 map/odom 解相差约 0.54 m、7.72°，会触发旧版暂停所有写入。新版在跟踪连贯但相对出发对齐偏移时继续补与已有地图及机身观测连通的新地面，已有格保持原值，原图受保护墙阻断扩展。0.54 m 累积偏移和保护墙在离线回归通过。真机在走廊附近重新核对位姿后，保存的地图中照片坐标由未知变为空地，与原图自由区连通，周围 1 m 内有 918 个已补空地格，原图占用转空地为 0。此次走廊核对后的真机样本未再次超过启动对齐门槛，长距离累积偏移分支仍待真机单次完整复走。见 [真机保存核对](../runs/20261116_p1_corridor_001/corridor-db-verification.json)。
-
-用户报告两次断联，板端有 11:26:24 和 11:26:35 两次新的 SSH 认证，开机编号未变，现有旧版日志不足以确定触发事件。工作台过去会把地图流读超时也视为全连接失败。新版在 SSH 仍活动时优先重开地图数据流，恢复同图连续位姿且保持同一定位解后才恢复写入。底层会话断开或流重建失败时重新建立 SSH，并记录分类和具体原因。310 项回归通过。单独的真机只读连接注入一次超时，工作台沿用原 SSH 重建数据流，12.33 秒收到新定位。11:31:20 已主动重开新版工作台，板端沿用 `7a57f027057d8789`。下一项完整复走同一走廊，并在再次掉线时用本机 link.jsonl 对照板端日志。扩展区原厂 SLAM 特征续建和冷启动定位仍待验证。见 [板端 SSH 日志](../runs/20261116_p1_corridor_001/link-journal.json)、[真机恢复验证](../runs/20261116_p1_corridor_001/link-recovery-test.json) 和 [回归](../runs/20261116_p1_corridor_001/link-tests.txt)。
-
-**2026-11-16 P1 已发布地图写入修正，越界和指定障碍待真机复测。** 首次发布 `d4372d47fdd3ebeb` 后，用户现场确认工作台在位姿尚未对准时自动写入，把部分墙格覆盖为空。停止了当时的工作台，按用户要求先完成新版流程。原厂底图 PNG 与地图 3 / 566c3c 的 19 个文件仍可核验；旧写入链路的 3,810 个覆盖格原样保存在 SQLite，现用工作台从原厂底图和已核对的更新读取。新版 `7a57f027057d8789` 已部署，41 文件读回校验，板端实收 4 个连续跟踪样本及语义栅格，含 304 格结构和 47 格可移动物件。工作台默认暂停写入。现场核对蓝箭头后点「确认位姿并更新地图」，后续自动接受与已有自由区相连的新覆盖并清除确认已移走的临时占用。跟踪丢失、定位解改变或重连后暂停。已识别的墙和未经确认是可移动物件的原厂占用均受保护。308 项离线测试通过，覆盖未核对定位时拒绝写入、跟踪丢失、保墙、清除和跨旧边界扩展。下一项由现场核对位姿后，走过旧边界及一处已移开的椅子，核对新覆盖和指定旧格；原厂视觉定位特征续建仍待验证。本次开机日志还显示 10:15 原厂 StartLocalization 单次拒绝，随后已加载地图 3，整次冷启动自动定位仍未通过。见 [最终发布](../runs/20261116_p1_live_map_001/verified-deployment.json)、[开机日志](../runs/20261116_p1_live_map_001/boot-service.json) 和 [回归](../runs/20261116_p1_live_map_001/verified-tests.txt)。
-
-**2026-11-13 P1 自动接续和持久地图复核，真机整套验收待充电。** 板端仍是 a6997bf8-4031-4565-a902-39ca92c79382，SSH 可达且定时器已配置，当前开机地图 3 回执可读。原厂电池管理系统新收数据为 9%，低于用户指定的 10% 继续门槛。本轮未重启、走动或发布。离线修复工作台在开机加载回执迟到时继续等待，位姿流遇到新 boot_id 后重新匹配本机地图，打开地图即可读回已保存的格子。板端将语义栅格按自己的采集时刻配准，核对该时刻与最新跟踪使用的地图变换一致，防止在定位跳变后写入旧位姿对应的格子。离线通过工作台正常更新入口复现物件新增、旧位置清空和重新打开显示，307 项测试通过。最新改动待电量恢复后部署。其后原地冷启动，核对自动连接和蓝箭头，再走过移位的椅子，确认实时叠加与本机持久地图均有变化。见 [电量](../runs/20261113_p1_boot_acceptance_003/battery.json)、[板端现状](../runs/20261113_p1_boot_acceptance_003/current.json) 和 [回归](../runs/20261113_p1_boot_acceptance_003/tests.txt)。
-
-**2026-11-13 P1 已部署工作台自动接续和既有地图实时更新。** 20:38 原厂地图 3 全局匹配获得 45、77、53 个内点，用户现场确认此后的蓝箭头正确。同一开机新版持续定位流另有 6 个样本通过，并收到 56 个原厂实体障碍格。Windows 地图工作台已重开实见自动连接、同图等待和原厂实时障碍窗。主图在同图位姿通过时自动叠加新鲜原厂障碍。原厂 PercepCostmap 定义提供带语义的空地、占用及未知，板端用独立进程兼容两套接口。工作台在同帧 TF 可用时把已观测格配准到 566c3c，排除人和遮挡范围，重复确认后将变化按原厂归档身份自动保存在本机 SQLite。最终发布 d4625f691e47177c 的 41 个文件经板端读回，定时器和依赖校验通过，趴卧时实见板端语义订阅进程及等待同帧 TF。305 项测试通过，覆盖移动物件、未知格、人员、旋转配准和重开读取。趴卧时原厂语义栅格无帧，尚未完成真机走动写入、清除旧占用、首次建图过滤行人及新版冷启动验收。下一次保持原地开机，站稳后打开工作台核对蓝箭头，再由用户遥控经过移位的桌椅，核对主图实时层、已保存占用及人经过的实时避障反馈。证据见 [匹配日志](../runs/20261113_p1_boot_reliability_004/tracking-transition.json)、[实时位姿与障碍](../runs/20261113_p1_boot_reliability_004/workbench-stream.json)、[最终部署](../runs/20261113_p1_boot_reliability_004/automatic-layout-deployment.json) 和 [测试记录](../runs/20261113_p1_boot_reliability_004/final-tests.txt)。
-
-**2026-11-13 P1 20:33 定位复查仍未通过，现场电量不足。** 同次开机的地图 3 加载回执匹配 566c3c 的 19 文件，原厂栅格 305×349。7 秒内收 350 帧里程计、70 帧校正右目和 71 帧点云，原厂导航待命，SLAM 始终 kLoc:kInitializing。持续位姿流没有通过定位判定。原厂日志保留视觉 PnP 匹配失败和间歇 no leg odom，尚未区分视角匹配和 SLAM 内部同步。固件接口目录未发现按名称可识别的初始位姿接口，待结合 ROS 图和原厂 App 证据继续确认。未新增发布或发送运动指令。下一次现场电量充足时，从建图时有辨识度的已知机位和朝向复测同图，采集原厂匹配与位姿状态，再定位故障原因。开机恢复验收仍以实时蓝箭头与现场一致为准。见 [本次原厂输出](../runs/20261113_p1_boot_reliability_003/baseline/ros.json) 和 [原厂定位日志](../runs/20261113_p1_boot_reliability_003/diagnostics.json)。
-
-**2026-11-13 P1 可复用开机恢复已部署，地图加载通过，原厂重定位仍待验收。** 上电后大脑板 SSH 命令与 SFTP 恢复，取回 18:24 上次开机的残留日志，日志停在相机检查初段且有截断记录，无法确认会话断开的根因。20:15 本次开机 ID 为 a6997bf8-4031-4565-a902-39ca92c79382。旧服务自动恢复到 640×480 同帧右目和 69,398 点，原厂导航随后报 Initialization failed: missing odom。经用户在原厂 App 原地站稳，7 秒收 348 帧 /odom，导航回到待命。最终发布 3f855f282f0d329e，40 文件逐项读回，systemd 核对开机目标只挂后台定时器。感知就绪后用持续订阅等新鲜 odom→base_link，等待期间不锁运动和建图。已有同图定位卡在非 Tracking 时，实测原厂重复 START 会跳过。新版调用 MMStopLocalization，等 kDefault，再调用 MMStartLocalization。当前开机通过启动定时器验证等待及地图恢复，最终版服务复跑实见原厂 STOP、START 均成功并重新进入 kLoc，地图 3 / 566c3c 的 19 文件身份和 305×349 栅格匹配。后续持续观察没有样本达到定位成功，原厂仍 kLoc:kInitializing，日志记录一次全局匹配 PnP 15 对中 7 个内点失败以及间歇 no leg odom。外部同次采样 86 张校正右目均有原厂 odom 与头 IMU 时间包围，尚待确认原厂内部同步和场景匹配。最后一次变更 37 项地图测试通过，之前等待流程全量 304 项通过。由现场原地重新开关机，在工作台仅点连接，需站立时按原厂流程站稳。等实时蓝箭头且核对位置和朝向后，再做障碍试验。见 [当前开机感知](../runs/20261113_p1_boot_reliability_002/current.json)、[最终安装](../runs/20261113_p1_boot_reliability_002/installed-restart.json)、[原厂定位日志](../runs/20261113_p1_boot_reliability_002/restart-slam-log.json) 和 [观测时间核查](../runs/20261113_p1_boot_reliability_002/input-timing.json)。
-
-**2026-11-13 P1 开机恢复改为后台调度，本地验证通过，等待充电后发布。** 关机前最后一次探测，大脑板主机与账号认证完成，打开会话时连接被关闭，无法取得本次板端日志。原实现将两个 oneshot 直接挂入用户 default.target，会使启动目标等待感知和地图恢复完成。改为由用户启动目标加载 lumina-site-map.timer，再在后台依次检查同帧 RGB-D、恢复感知、等待原厂导航待命和恢复地图。迁移会移除旧版直挂链接。启动时若缺帧且机身状态未就绪，先等待新鲜静止反馈，再执行原厂感知恢复。工作台按本次 boot_id 显示正在等待的阶段和感知失败原因。304 项测试通过。机器人电量不足已由现场关机，本次未发布。SSH 断开的根因待板端日志确认。上电后先核对 SSH、logind 和用户管理器日志，恢复会话后发布并核对 timer 与服务依赖，再由现场原地重启。使用新 boot_id 依次核对连接、同帧 RGB-D、地图 3 / 566c3c、连续定位位姿及实际朝向。见 [最后连接探测](../runs/20261113_p1_boot_reliability_001/brain-first.json) 和 [全量回归](../runs/20261113_p1_boot_reliability_001/full-tests.txt)。
-
-**2026-11-13 P1 18:35 工作台等待重连，大脑板 SSH 会话通道超时。** 界面选中地图 3 的 566c3c 版，只显示归档和旧定位记录，当前无蓝箭头。Windows 到运控板的 SSH 可执行命令，运控板能访问大脑板 10.1.1.101，经过运控板的大脑板主机指纹及账号认证均通过，但新建命令与 SFTP 会话通道均超时，独立命令通道延长到 20 秒仍失败。只读探测未取得本次大脑板 boot_id、开机服务日志或定位状态。Windows 连接入口改为 10 秒文件通道打开超时并显示具体阶段，实测约 11.55 秒返回可读错误，44 项相关测试通过。现有工作台窗口重开后载入该改动。恢复条件是大脑板能重新打开 SSH 会话；若仍失败，从大脑板本地终端核对本次 ssh 服务日志，再继续 RGB-D 和地图 3 开机验收。证据见 [连接分段](../runs/20261113_p1_boot_connection_001/channels.json)、[20 秒复测](../runs/20261113_p1_boot_connection_001/retry.json) 和 [新版连接入口回执](../runs/20261113_p1_boot_connection_001/workbench-reconnect.json)。
-
-**2026-11-13 P1 开机双目和点云检查已部署，地图 3 已定位。** 现场整机重启后大脑板 boot_id 为 4a7003e0-a276-47fa-b59a-b1267dd2033e。旧恢复服务 17:41 启动，因原厂导航未进入待命状态而退出。17:41:58 另有地图 3 的本次开机加载记录，原厂栅格 305×349，SLAM 停留在 kLoc:kInitializing，采样中双目及点云均零帧。已发布 e534cfe2f591c1bc（40 个文件经板端读回校验），两个用户级服务均进入 default.target，地图恢复等待 RGB-D 就绪。当前开机单独运行相机检查，缺帧时按原厂顺序恢复 hal_camera 和 percep，获得 640×480 校正右目与同帧 75,956 点。后续原厂 SLAM 进入 kLoc:kTracking，地图 3 / 566c3c 的连续定位流有 6 个独立样本通过，最新 x −0.01 m、y 0.46 m、朝向 −40.1°，本机工作台已写入同一 boot_id 的定位证据。本轮未发移动或切图指令。下一项由用户在工作台核对蓝箭头与现场机身，再按现场安排新建测试图。新版整机重启的两项服务和定位仍待联合验收。见 [旧开机日志](../runs/20261113_p1_boot_acceptance_002/boot.json)、[安装核验](../runs/20261113_p1_boot_rgbd_001/unit-verification.json)、[相机恢复回执](../runs/20261113_p1_boot_rgbd_001/camera-result.json) 和 [当前定位](../runs/20261113_p1_boot_rgbd_001/pose-tracking.json)。
-
-**2026-11-13 P1 家具占用重访更新通过离线回放。** 同图定位和配准条件下，用实际可见栅格及行人掩码确认家具新增、移走和保持不变的位置。人及其遮挡的格子保留原值，原厂实时障碍和避障仍使用含行人的观测。新增回放测试覆盖家具从旧格移到新格、行人出现在相邻格、随后遮挡新位置以及未观察区域保留。304 项全量测试通过。现场只读采到原厂同分辨率分割图、融合障碍云和局部代价地图，9 秒内两个候选人物话题零帧。下一步用受控的人与桌椅场景核对行人标签、遮挡和障碍观测的采集时刻配准，再接首次建图与重访自动保存。原厂同图续建和扩展区重启定位仍待验收。见 [原厂观测入口](../runs/20261113_p1_boot_rgbd_001/obstacle-inputs.json) 和 [离线回归](../runs/20261113_p1_boot_rgbd_001/full-tests.txt)。
-
-**2026-11-13 P1 地图 3 开机验收等待大脑板重启。** 工作台提示本次开机未确认地图已加载。17:37 只读核对，大脑板 boot_id 仍为安装回执中的 6b6e257d-d75a-45ca-849a-3decc6782d06。Linger=yes，default.target 包含地图恢复服务，服务没有启动时间和本次开机日志。开机选图仍为 3（19 个文件），加载记录属于更早的 boot_id。本次采样未取得原厂 GetCurrentMap 返回值，/slam_state 7 秒内零帧，导航栅格为 560×453，与地图 3 归档的 305×349 不同；校正双目与点云各收到 72 帧。由现场保持原地重启整机，确认大脑板 boot_id 更新后仅点「连接元仔」。地图 3 版本 566c3c 自动显示「定位成功」且蓝箭头位置、朝向与现场一致后通过。如未达到，先取该次开机日志、原厂当前地图 ID 和 SLAM 状态。证据见 [本次开机状态](../runs/20261113_p1_boot_acceptance_001/boot.json) 和 [原厂输出](../runs/20261113_p1_boot_acceptance_001/ros.json)。
-
-**2026-11-13 P1 板端开机地图服务已安装。** 工作台重试已使 `run` 的 linger 生效，安装失败原因是固件的 `~/.config/systemd/user` 由 root 所有。新版将服务与 `default.target.wants` 链接安装到该用户的持久数据目录，保留既有配置目录安装兼容，工作台按 systemd 实际读取的开机依赖显示状态。通过工作台同一发布和安装入口部署 `34eacc01c3839604`，板端确认单元可加载、`default.target` 含该依赖、选定地图为 3。安装未执行定位，303 项离线检查通过。下一项由现场原地重启，再核对新 boot_id 的服务日志、地图 3 位姿和实际朝向。证据见 [原错误](../runs/20261113_p1_boot_enable_001/enable-boot.json)、[新版板端回执](../runs/20261113_p1_boot_enable_001/verified-release.json)和[离线测试](../runs/20261113_p1_boot_enable_001/full-tests.txt)。
-
-**2026-11-13 P1 元仔重启后未自动恢复地图 3；修正工作台重连。** 17:14 板端只读确认新 boot_id，已选地图仍为 3，但 `last-loaded.json` 属于上一轮开机。`lumina-site-map.service` 不存在，板端 `run` 的 linger 未启用；当前导航栅格与地图 3 的归档几何不同，7 秒内无 SLAM 状态，校正双目与点云各约 70 帧，原厂反馈静止。旧工作台仍标为在线时直接忽略「连接元仔」。本地改为允许重连、断线后只读查询本次开机状态，丢弃旧位姿并区分恢复未启用、正在恢复、失败与已加载。显式点「启用板端开机恢复」并确认后，尝试为板端账号启用 linger；被拒绝时给出现场管理员配置提示。303 项离线通过；此次真机只读，无发布、开机设置、切图或运动。下一步重开地图工作台载入新版，确认开机服务已启用，再保持原地重启元仔，核对同版蓝箭头和实际位置、朝向。证据：[板端开机状态](../runs/20261113_p1_boot_relocalization_001/boot.json)、[原厂输出](../runs/20261113_p1_boot_relocalization_001/ros.json)、[离线测试](../runs/20261113_p1_boot_relocalization_001/full-tests.txt)。
-
-**2026-11-13 P1 去掉已加载地图定位箭头的固定刷新等待。** 工作台原来在每次定位响应后额外等待 0.55 秒，再请求下一帧。现沿用同一个 SSH 通道和 ROS 订阅，响应后立即发起下一次读取，板端有新位姿或状态变化即返回，无更新时最多等 0.25 秒并返回 unchanged，避免重复刷新或阻塞前台操作。保留地图、TF、跟踪状态及时间戳验证。298 项离线测试通过，未连接真机或发布新版。下一项重开工作台并连接已加载的地图 3，比较连续位姿源更新间隔与界面延迟。证据见 [回归结果](../runs/20261113_p1_pose_refresh_001/full-tests.txt)。
-
-
-**2026-11-13 P1 地图 3 已加载，工作台无定位箭头的原因已复现并修正。** 用户点击加载后，本机版本 566c3c 已选定并记录为加载。板端只读确认 GetCurrentMap=3，原厂导航栅格 305×349 对应已保存几何，SLAM 为 kLoc:kTracking；7 秒内 /loc_pose 与 /odometry 均零帧，原厂 map→base_link 和 odom→base_link 有新鲜 TF。旧工作台因硬等 /loc_pose 无法显示。新增持续定位流，在同一 SSH/ROS 会话核对已选原厂文件、当前地图 ID、导航栅格、SLAM 状态、同一时间的两套 TF 与自由格，保留有新鲜 /loc_pose 时的交叉校验。现场在已加载地图上以只读方式运行新版观察代码，3 次不同时间位姿建立跟踪，随后 6 个样本连续通过。机身静止，约 x −0.87 m、y −0.29 m、偏航 −159.4°；首个响应约 13.6 s，后续请求往返 31–109 ms。用这些真机样本回放 Windows 新版，实见「定位成功」及蓝箭头。57 项地图检查、297 项全量测试通过。未切图、下发运动、重启或发布新版。重开工作台并点连接可读取已加载地图，后续仍需现场核对箭头与实际朝向及重启定位。证据见 [真机定位流](../runs/20261113_p1_map_localization_001/persistent-pose.json) 和 [工作台回放](../runs/20261113_p1_map_localization_001/workbench-replay.json)。
-
-**2026-11-13 P1 地图 ID 3 已补备份。** 用户点击补备份后无结果，经本轮授权只读核查。预览 304×350、Y 原点 −9.75 m，原厂导航栅格 305×349、Y 原点 −9.70 m。旧实现错误要求两者相等，且原厂目录 747,565,747 字节超过旧 512 MiB 限制。按原厂目录 ID、创建时间及逐字节一致的 PNG 关联，从板端读回 19 文件，传输前后板端 SHA-256 与本机逐文件一致。已保留 bd9ae7 原图并建立当前版本 566c3c，未设置开机图、加载或发送运动。备份改为单 SFTP 会话分文件下载，显示字节进度，预览及导航几何分别保存；原厂加载几何从导航 YAML 对应 PGM 读取。Windows 工作台重开本地实测默认显示该版和「原厂目录已归档」。56 项地图、296 项全量通过。见 [补备份回执](../runs/20261113_p1_native_backup_001/verified-backup.json)。下一项经现场授权点「加载并定位」检查同图定位。
-
-**2026-11-13 P1 用户实机新建并保存原厂地图 ID 3。** 本机只读核对版本 bd9ae7，304×350、5 cm/格。原厂保存 PNG 直接包含 50,862 自由格、1,633 占用格、53,905 未知格，工作台未修改；用户观察桌子区域为白色且建图时未见箭头。该版本未存原厂定位包、无本图定位证据，现场归档失败原因未保留。新增「补备份原厂定位数据」，按 ID 读取并核对创建时间、PNG、几何再写版本，保留旧图和地标；新失败详情保留。建图持续预览新增原厂实时障碍小窗，取新鲜 /local_costmap/costmap 的 100 代价格，在独立窗口显示。蓝色箭头增加原厂候选位姿和经来源核对的 TF 路径，显示无位姿、坐标系不符或过期原因。54 项地图检查、294 项全量测试与 Tk 模拟验收通过。未连接、部署或修改该实地图。下一次现场先给 ID 3 补定位归档，再核对桌旁实时障碍和建图同图位姿；桌子实时检测、位姿箭头和重启定位仍待真机验证。见 [本机图证据](../runs/20261113_p1_map_saved_feedback_001/saved-map.json) 和 [使用说明](T1_MAP_WORKBENCH.md)。
-
-**2026-11-13 P1 建图预览持续订阅与位姿箭头已本地通过。** 用户现场截图显示正在扫描的地图已出图，状态仍提示没收到栅格，且没有机器人位置。原实现每轮重新创建板端 ROS 节点、等待回调、写预览图、SFTP 下载并清理。改用已有 SSH 路径上的持久预览通道，复用原厂 /grid_map 订阅，仅在原厂发出新栅格时重新传图。状态显示上次原厂栅格距今时间。蓝色建图箭头由原厂 /loc_pose 或 /odometry 的同栅格坐标系、base_link、新鲜且属于本轮时间段的位姿驱动，位置和航向可独立于栅格刷新。当前固件实际的建图位姿及发布频率待只读采样，现场连接按授权进行。51 项地图相关、291 项全量测试和 Tk 箭头方向、独立刷新、过期清理离线通过。见 [离线证据](../runs/20261113_p1_live_mapping_001/) 和 [工作台说明](T1_MAP_WORKBENCH.md)。新版待工作台重开后正常连接发布，下一项测量连续遥控时原厂栅格与位姿的发布间隔、接收延迟和箭头位置。
-
-**2026-11-13 P1/P3 建图冷启动故障复现，原厂双目已恢复。** 用户报告每次重启会遇到此故障。14:17 用户点击「新建地图」的 START 已获原厂受理，任务进入 kMap:kMapping。现场只读确认 IMU、里程计和 ToF 有输出，原厂双目、深度点云和二维栅格零帧，HAL 开机日志有十次 CtrlPermission 超时。首次恢复脚本在约 6 秒的异步停机窗口后退出，原厂相机随后正常释放设备。经现场授权，用现有 camera-ready 完成原厂相机和感知恢复，取得同帧 640×480 RGB 与 63,238 点，后续 10 秒约 100 帧每路。复查发现原厂 14:25:36 已取消同一个建图任务，SLAM 回到 kDefault，当前没有该次地图可保存。未由 Codex 重发建图、切图或下发移动。证据见 [建图现场排查](../runs/20261113_p1_map_start_001/) 及 [初次恢复回执](../runs/20261113_p1_map_camera_recovery_001_recovery/result.json)。
-
-本地修复工作台显示原厂受理、首张栅格等待与无双目输入，后台预览期间收到的新建等操作进入队列；按现场实测 QoS 接收原厂保留的建图终态和栅格。增加明确触发的「恢复相机与感知」，复用 camera-ready 的静止检查、同帧校验与 YAMO 恢复。修复独立脚本等待 YAMO 异步停止的时长。49 项地图相关、289 项全量测试通过。工作台改版待重开并由正常连接流程发布。下一项是从工作台清理原厂已取消的旧会话，保持原厂 App 连接后新建并核对首张有效栅格，后续另做重启复测。厂家启动双目反复失败的具体根因和永久修复尚未确认。
-
-**2026-11-13 P1/P4 独立地图工作台本地实现，现场验收待进行。** 示教工作台新增「地图工作台」，也可运行 `python tools/t1_map_workbench.py`。按场地和楼层管理地图、历史版本、地标和照片。接入原厂手动建图、扫描预览、原厂目录备份、选图定位和机载右目拍照入口。开机恢复可显式安装用户级服务，板端需启用 systemd linger。栅格、原厂归档与地标事务提交，保留已加载和回退版本。现有历史地图 ID 1 的 216×196 PNG 已在 Windows 工作台离线显示。43 项地图相关检查、283 项项目测试通过。证据见 [离线测试及窗口验证](../runs/20261113_p1_map_workbench_001/)。
-
-历史固件的 MapCommand、MapCommandTask 无旧图 ID 或显式续建命令，MMStartLocalization、MapLocalizationTask 无初始位姿字段。新增只读接口核查入口。已实现独立增量回放并通过合成观测检查，涵盖图外扩展、图内未知格填充、异常定位和动态障碍隔离、地标坐标不变。自动检查间隔用于实验回放；在线融合及扩展区重启重定位尚未接通。原厂目录完整快照和可预览图分别核验，确切 SLAM 依赖、原厂备份导回和初始位姿入口待现场确认。本轮未连接、部署、切图或移动。下一步按现场授权读取当前固件 SLAM 定义、订阅和保存目录清单，并按 [地图验收流程](T1_MAP_WORKBENCH.md) 在同场地逐项验证。
-
-**2026-11-13 P5 大脑板 Clash 代理已部署，官方 API 请求到达服务端。** 启元 T1 Pro 大脑板运行 Mihomo v1.19.34 ARM64，`lumina-mihomo.service` 已启动并启用开机自启。服务监听 `127.0.0.1:17897`，配置只允许 `api.openai.com`，使用从现有 Clash 配置导入且启用证书校验的节点。节点配置仅保存在板端 `/var/lib/lumina-mihomo/config.yaml`（权限 0600）。大脑板通过机器人现有网关直达代理节点，模型流量不依赖 Windows 代理或 SSH 转发。板端无密钥探测收到 CONNECT 200 和官方 HTTP 401。最终发布 `9e379f369a857fa9` 的 38 个文件均经哈希读回，板端语法和导入通过，41 项相关离线检查通过。生产 `decide` 入口使用归档示教及 RGB-D 图像，通过板端代理发送官方 Responses 请求，9.367 秒返回 HTTP 429，错误为 `credit_balance_exhausted`。第一次调用遇到官方 JSON 输入要求，补充明确 JSON 输出指令后复测。无模型决策或机器人运动。证据见 `runs/20261113_p5_board_mihomo_001/`。恢复对应官方 API 项目额度后，用同一归档重新验证完整决策。
-
-**2026-11-13 P5 当前 ChatGPT 账号的 Codex 决策回放。** 通过本机已有 ChatGPT 登录运行 `codex exec`，选择 `gpt-6.1-sol` 和 low 推理。复用正式决策函数重新生成指令、任务正文和5张图片，与上一轮中转站归档逐字及图片哈希一致。CLI 另附简短回放说明和图片文件名，关闭 shell、网页搜索和多代理。未传 API 密钥。直接联网重连超时并停止该次尝试，改用电脑已有本机代理后成功。一次离线决策流程耗时 **28.144秒**，准备0.159秒，CLI 返回完整消息25.382秒、结束27.967秒，本地解析约0.002秒。CLI 只记录完整消息时间，没有首字时间。原厂工具参数与停靠检查通过，返回 `navigate_to_stop`，没有连接机器人、下发动作或改变运行配置。证据 `runs/20261113_p5_codex_account_latency_001/`。下一步如需接入工作台，验证长期运行的连接与多帧决策质量，再测现场采集、传输和执行耗时。
-
-**2026-11-13 P5 中转站前置信息测速。** 使用本机和上次精简版真实决策归档，复用同一份5592字符指令、23846字符任务正文及相同模型配置。纯文字、流式且请求极速，连接上传0.527秒，65.182秒返回HTTP 502。加回同一组5张图，连接上传1.412秒，111.276秒返回同样错误。纯文字、默认档且非流式复核，连接上传0.171秒，25.424秒返回同样错误。三次都收到 `Upstream access forbidden`，没有模型正文或有效推理耗时。取消了一次重复请求。证据 `runs/20261113_p5_context_latency_001/{benchmark.py,summary.json,*.result.json}`。没有连接机器人或改运行配置。中转站恢复后可用同一归档继续测纯文字及带图的实际回复时间。
-
-**2026-11-13 状态补记。官方接口直连配置已部署，推理仍待验证。** 11月12日最终发布 `a9b31aeec4029ad3`，38个文件的哈希读回、板端语法和导入验证通过，56项相关离线检查通过。用户要求去掉模型请求的SSH隧道，最终版已移除转发代码和配置。板端直接请求 `api.openai.com`，仍申请 `ultrafast`，学习和决策的应用层模型等待限时已取消。Windows工作台已重开并载入「进里屋查看情况」版本1，本轮未启动任务或下发动作。
-
-板端直连官方接口探测返回 `Network is unreachable`。撤除前的临时隧道曾到达官方接口，5.578秒返回 HTTP 429 `credit_balance_exhausted`，没有完成推理。恢复官方极速测试需要板端可达的网络和该账户可用余额。证据见 `runs/20261112_p5_official_ultrafast_001/{deployment.json,tests-direct.txt,board-connectivity-agent-inventory.json,probe-001/}`。
-
-实机只读核对发现原厂 Agent 有130个已配置技能、语义规则、任务注入及图形流程控制接口。尚无证据表明可将本项目示教视频、关节和长期记忆交给原厂 Agent 学习。未调用写入接口。相关定义和技能配置摘要见同目录 `factory-agent-interfaces.json` 和 `factory-agent-capabilities.json`。
-
-**2026-11-12 最新部署：已关闭大晓框选，精简输入并请求极速，工作台可直接测试（P5）。** 用户接受本次约32秒结果，要求先部署、由其稍后点击运行。发布 `a1c20f03a1c5d2c9`，38文件SHA256逐一读回一致，板端语法、模块导入与配置核验通过；107项相关离线检查通过。当前 `ace_grounding_enabled=false`、`stage_check_enabled=false`、`goal_check_enabled=false`，每轮主模型直接接收图像、示教与执行/场景记忆；运行使用low推理、low输出冗长度、`service_tier=ultrafast`，学习配置不变。没有ACE凭据转发、机器人动作或自动运行。
-
-关节证据改为索引表格并合并重复说明；真实归档4帧14关节逐值还原一致，不减少关节、帧、样本精度或空值。相同输入从task正文31983字符减为23846字符，instructions从6160减为5592字符，仍保留5张原图（字符数不是token数）。无框选时只记录主模型明确给出的场景身份，框保持null。新增请求分段耗时及请求/返回服务档位记录。
-
-同一归档输入电脑端真实调用：ultrafast请求32.781秒、默认请求28.859秒，均HTTP200/completed且正式决策解析通过；两次都未返回service_tier/usage。各一次样本不能证明极速生效或更快，32秒不作固定响应保证。此前用户运行 `20261112_212410_teaching_28667aad` 为ACE18.321秒、主模型91.399秒读超时且无运动，不能将改善单独归因于某个参数。完整实机时延及推门/整趟结果尚待用户测试。
-
-Windows工作台进程59792已重开，窗口397584目视确认「gpt-6-astra 直接决策 · 请求极速」、召回词「进里屋查看情况」、已选版本1、运行测试按钮可用、语音等待未勾选；没有代点运行。板端召回仍为原示教 `20261112_204014_teaching_c3dd0a66`，任务未重学。证据 `runs/20261112_p5_primary_compact_001/{deployment.json,recall.json,workbench-ready.json,tests.txt,probe-ultrafast/,probe-default/}`；报告 `reports/20261112_primary_compact_ultrafast.md`。下一步由用户点击运行测试，按保存的分段计时、决策与实际回执核对现场表现；下方ACE启用的旧部署条目已由本条替代。
-
-**2026-11-12 21:42 独立 API 测速（P5，只读归档输入）：** 用户要求测第三个 API 的响应速度。本机 Windows 直连 `https://ifeasyai.online/v1/responses`，请求 `gpt-6-astra`、reasoning=low、未指定服务档位，串行 10 次均 HTTP200/completed、回复为有效 JSON。短文本三次 40.679/22.673/7.176 秒；单张实景简短识别三次 4.411/4.757/5.579 秒。重建 `board_20261112_212410_teaching_28667aad/decision-001` 的原请求（6160字符指令、31983字符任务、5张原图）：流式两次首字 9.966/10.789 秒、完整 21.616/27.815 秒；原非流式两次完整 47.775/26.502 秒。连接加上传为 0.207–1.563 秒，主要耗时位于上传后；小样本可确认时延波动，不能单独定位上游排队、计算或转发耗时，也不能因两组输出长度不同就认定流式减少总计算时间。服务未返回 usage/档位/推理元数据。证据 `runs/20261112_p5_api_speed_independent_001/{benchmark.py,results.json,summary.json,*result.json,*events.json}`。本次未连接机器人、未执行动作、未修改模型运行配置；有效 JSON 不代表动作通过执行验收。下一项是结合后续现场运行分段计时核对板端时延；下方运行配置及部署记录仍以各自最新条目为准。
-
-**2026-11-12 最新：已同步「大晓关键词框选→GPT-6 Astra直接决策」，工作台可直接点运行测试。** 用户因模型往返太慢，最终指定从已学文本提取关键词交给大晓框选，再将框选、记忆与提示给主模型直接决策，并明确由其自行点击测试。发布 `888fc8739d9b4ba7`（38文件SHA256读回一致、板端语法/模块导入/配置核验通过），100项离线检查通过。`stage_check_enabled=false`、`goal_check_enabled=false`：没有独立阶段判断、主模型可见性选择或独立停靠语义调用；每轮一次ACE定位、一次主模型决策。开始时从已学route.landmark及无route步骤的target抽取原文地标短语，按步骤落盘grounding-keywords.json；ACE分别框选当前可辨认物体，主模型对照原图、框内同帧深度、示教及全部阶段关节摘要、当前状态、历史实景和实际回执选择动作或confirm_step。步骤完成明确记为action_decision来源，不冒称独立核验。原厂控制与本地数值参数校验保留。
-
-原运行 `20261112_210117_teaching_ca0fc2e6` 首轮阶段判断83.600秒、ACE20.186秒、决策70.001秒、停靠语义76.929秒，串行模型等待合计250.716秒；最后completed回复缺一个最外层闭合大括号，解析失败且motion_commands_sent=false。原回复不覆盖。传输新增仅补可唯一确定的末尾容器闭合符、另存normalized的兼容；不补字段/值/字符串，回归确认原pose_supported=false保持不变。诊断证据 `runs/20261112_p5_runtime_latency_001/` 与原board运行。
-
-新版Windows工作台进程60368已重开并目视确认顶部「大晓框选→gpt-6-astra决策」、召回词「进里屋查看情况」、已选版本1、运行测试按钮可用，语音等待维持未选中。独立板端recall仍对应原会话 `20261112_204014_teaching_c3dd0a66`，任务及录像未重学或改写。没有自动启动任务、运动或模型决策回放。证据 `runs/20261112_p5_no_stage_check_001/{deployment.json,recall.json,grounding-keywords.json,format-recovery-check.json,tests.txt,workbench-ready.json}`；报告 `reports/20261112_keyword_decision_pipeline.md`。下一步由用户点击运行测试，核对真实API时延、地标框及完整任务结果；本轮调用次数验证通过不等于新时延或自主推门已验收。
-
-**2026-11-12 20:58 最新：本次「进里屋查看情况」已恢复学习并载入工作台；没有任务运动。** 用户报告“学习未完成”。会话 `20261112_204014_teaching_c3dd0a66` 首次 Responses 请求在约189.9秒读超时（未收到HTTP状态），录制仍为captured，735视频帧、0丢帧，关节sidecar已成功关联。将学习请求等待180秒改为600秒，Windows SSH等待覆盖可能的第二次转向修订请求及导出（默认1500秒）；现场决策等待仍90秒。错误回执保存timeout参数和错误类别，工作台直接显示失败原因。新发布 `ddfa28e7f7c8c591`，38文件SHA256读回、板端语法/导入通过，31项相关离线检查通过。
-
-使用同一次原始记录重新请求 gpt-6-astra，HTTP200、completed，156.042秒；正式解析、任务包导出及长程记忆保存成功。召回词 **进里屋查看情况**，版本1，共7阶段（5导航、2操作），包括双臂前伸持位配合机身推门、收臂和进屋。独立板端recall与会话一致；任务包保留全部19个时序证据帧及14关节的角度/速度/力矩摘要。原始timeline、joint-sidecar和video-frames三个流的重试前后SHA256完全一致。首次失败日志在本地 `first-failure/` 和板端 `learning-first-timeout/` 单独保存，没有覆盖为成功记录。
-
-新版Windows工作台进程45980已重开并目视确认载入本任务、运行测试按钮可用，“等待说出召回词”维持未勾选；没有代点运行。证据 `runs/20261112_p5_learning_timeout_001/{deployment.json,learning-result.json,recall.json,validation.json,tests.txt}`，任务和录像 `runs/board_20261112_204014_teaching_c3dd0a66/`。学习输出保留人手辅助、接触时刻和收臂/入门重叠的不确定性；模型学出推门阶段不等于实机自主推门验收。下一项由用户回到起点、按现场授权测试这次任务，核对动作与门板变化。
-
-**2026-11-12 最新：持续上肢持位与原厂1014移动组合已实现、部署；没有实际运动。** 用户要求修改每段结束自动回撤的限制。最终发布 `bd57e4a34666c82d`（38文件SHA256读回一致），板端语法/运行模块导入及ROS独立executor接口核验通过。112项离线检查通过。主模型仍为gpt-6-astra。当前运控板只读再次确认1014同时加载 `rl_bi_loco_wbc` 与 `custom_upper`、周期均10ms，未改原厂配置。证据 `runs/20261112_p5_continuous_upper_001/{deployment.json,factory-config-readonly.json,tests.txt}`。
-
-`upper_joint`/`upper_pose` 默认 `finish=hold`，也可由模型指定 `return`；显式 `upper_release` 从实时姿态平滑回到本会话起姿并卸前馈力矩、交还WBC。未给出的关节和前馈沿用当前持位目标，不将实际跟随误差偷偷改成新目标。100Hz目标发布与ROS反馈由独立线程持续处理，模型HTTP等待和move_base不要求收臂；速度入口接受原厂1014，平衡/行走仍由厂家WBC执行。取消、原厂模式变化、倒地、过期反馈或发帧超时清除旧目标，停止本次指令流，不自动回撤或恢复旧目标。模型主动切换模式时明确放弃旧持位目标。工具回执、决策里的upper_control和upper-control.json记录持位状态及结束原因。整个任务退出会停止流；跨进程保持或自动恢复不支持，模型应明确安排收臂后结束。
-
-移除了上肢入口原有固定0.75m五方向障碍查询（接触操作本就需要接近门板，不能用该导航距离否定上肢动作）；保留原厂关节/力矩限位、实际模式、充电/跌倒检查及发帧时序检查，未改原厂避障/控制器。旧上肢回撤限制的下文记录被本条替代，但真实上肢姿态跟随、持续扶门移动与开门结果仍未验收。没有站起、推门、采集、学习或其它运动。
-
-工作台每次操作使用当前磁盘发布清单，因此后续新示教和测试使用本版；本轮没有中断用户工作台或重新启动任务。下一步用户新示教后检查自动学习，再按现场授权执行完整任务；实测需核对实际动作、门板变化和取消/接管，不把112项离线检查当作推门成功。
-
-**2026-11-12 最新：GPT-6 Astra 已部署并同步工作台，关节理解增强已发布；未录制或运动。** 用户确认机器人开机且趴下，撤回本轮「看电梯」重录/重跑，改为仅更新系统；随后说明稍后另录新任务，可能加入推门，要求理解关节变化且不新增控制限制。最终板端 `2ebdcb4ffd08b37d`（37 文件 SHA256 读回一致、板端语法/核心模块导入通过）。此前同轮 `e512cb40f9a37a17` 已在板端真实调用 ifeasyai Responses：HTTP 200、返回 gpt-6-astra、completed，合成红色图识别正确，22.614秒；模型传输此后未变。47项相关测试通过（`joint-tests.txt`）；首次执行路径与PYTHONPATH错误、一次旧测试期待隐藏move_base导致失败，均修正后重跑通过，没有放宽原厂安全机制。
-
-新示教仍记录原始角度/速度/力矩反馈（关节约20Hz目标采样），学习摘要新增全关节按时序的起止、角度极值、速度/力矩峰值；不是全量轨迹，完整原始流保留。任务包保留中间关节证据，阶段检查/决策按本阶段范围读取，操作参考图不再仅保留三张；运行状态加入实时关节速度和力矩（缺失不补零）。路径导航模式不再隐藏已有move_base，方向/速度/位移/转角/时长仍由模型选择。现有上肢接口仍按原厂MC控制6关节、每段回撤；连续扶门并机身行走尚未接通或实测，不能声称推门能力已完成。
-
-Windows旧工作台已退出，新工作台进程45652加载新传输、显示主模型与大晓定位；后续开始/结束使用每次读取磁盘的发布清单，自动选中最终发布。没有新建图、站起、采集、学习或任务运动。证据 `runs/20261112_p5_gpt6_astra_deploy_001/{deployment.json,probe-result.json,deployment-with-joints.json,joint-tests.txt}`。下一项：用户自行决定新任务并示教；完成后核对真实关节/机载记录、模型实际学习和整趟效果。不要恢复下方已取消的仿真比较或旧「看电梯」运行。
-
-**2026-11-12 当前范围更新：用户指定「看电梯」（不是「看电梯1」），门洞按1米，比较大晓、DS和另一对话配置的 gpt-6-astra 接口从示教起点完成整趟任务。** 已定位 `20261112_112835_teaching_e4d0557b` 的141.32秒示教和六阶段任务。复用官方 T1-V2 MJCF/网格（原厂ZIP可追溯，官方 GitHub 仓库已核对），本地 MuJoCo 3.2.7，按用户要求只驱动两轮，固定其它关节；滚转/俯仰受约束，不是原厂平衡算法。几何/地标简化场景、1m门洞和统一轮控已通过人工可行性路线：22段动作、8/8有序检查点、无碰撞；这不是模型结果。三模型在线闭环比较即将运行，统一任务、起点、观察和控制器，保留所有失败、视频和真实API请求响应，不发送实机动作。协议 `runs/20261112_p5_elevator_model_benchmark_001/protocol.json`，入口 `tools/benchmark_t1_elevator_sim.py`。
-
-**2026-11-12 用户要求补全几何输入后重测大晓：** 同一归档 decision-003 已实际传入 RGB、完整视野深度可视化、局部栅格图片共3张，并附原始60×60栅格全部3600个代价值、分辨率、原点、机身位姿、深度颜色编码及门洞框。保留前次两种提问不变：简短问法返回先左转10.5°再前进1.5 m（3.438 s）；结构化问法返回前进3.35 m、左移0.0078125 m、右转0.895°（4.563 s）。简短返回的“像素中心”(382,548)实际接近0..1000归一化框中心，单位混用；根据给定框和内参独立算出的相机水平角为左20.7756°，不是可直接执行的机身转角。原始浮点RGB-D文件只读SSH回收超时，未提供原始点云；已明确传入的是2×2最近测量汇聚、0..5 m灰度量化的深度可视化，不能宣称完整原始三维测量。此次无动作、无正式部署，仍未证实米制位姿准确或安全穿门。证据 `runs/20261112_p3_door_pose_full_geometry_001/{manifest.json,results.json,assessment.json,actual-input-images.png}`。
-
-**2026-11-12 GPT-6 Astra 切换已完成本地准备，等待开机部署：** 用户指定机器人板端通过 ifeasyai 的 Responses 接口使用 `gpt-6-astra` 替换 DeepSeek；随后明确机器人已关机，开机后再部署。本轮没有连接机器人或发送运动。候选 `e512cb40f9a37a17`（37 文件）已打包并逐文件 SHA256 核对，源码编译与 CLI 入口通过，102 项相关离线测试通过。示教学习、阶段检查、目标确认、停靠核验和现场决策走新接口；ACE 框定位、原厂执行、现有任务与录像保留。新传输禁用存储，区分输入图片类型并保留顺序，拒绝未完成/空响应，独立传递各服务凭据，回收 openai 请求/回复证据。用户已提供的密钥按现有 DPAPI 方式保存，不写入发布包。模型目录 HTTP 200 包含目标模型；电脑端合成红色图片调用 HTTP 200、返回模型 gpt-6-astra、status=completed、JSON color=red，约 20.734 s；这不是导航效果或板端时延验收。证据和压缩包 `runs/20261112_p5_gpt6_astra_switch_001/`（`deployment-ready.json`、`source-manifest.json`、`tests.txt`、`local-probe.json`）。下一步收到开机通知后发布、核验板端哈希/导入及不触发运动的图文调用，再重开旧 Windows 工作台加载新的凭据路由。板端仍保留此前版本。
-
-
-**2026-11-12 P3/P5 大晓穿门位姿提议实测：** 在同一归档门洞原图、预测框、相机内参、同帧深度统计和栅格条件下调用 ACE-BRAIN-6（现配置 thinking=false）。简短问法返回左转约20°、前进约1.5 m（2.156 s）；结构化问法返回直行2.5 m、穿门目标3.5 m且转角0（3.094 s），结构也未按要求返回；其像素中心[432,550]与给定框中心[244.48,262.56]不符。由框+内参独立计算的光学水平角为左20.7756°，不是机身应转角。此样本可给动作估计，但没有证明米制位置和姿态准确，也未验证安全穿门。首次三个请求含归档缺失footprint的NaN，已保留但排除结论；纠正为用户确认的0.214 m后以上两次为有效输入测试。无机器人连接、无运动、无正式程序改动。证据 `runs/20261112_p3_door_pose_probe_001/{assessment.json,corrected-results.json}`。下一步：复用原厂外参/同帧边界深度完成几何转换，再以独立测量验证，不将模型估计冒充准确控制量。
-
-**2026-11-12 后续对话定位检查：** 用户已确认将门推开并固定，随后按新帧执行右转 `20261112_152545_teaching_ccdc91d4`，实测约 42.7°，回执后 moving=false；最新前/右前中心射线高代价格约 0.20 m，尚未继续前进或完成路线。用户随后讨论精度并要求查看大晓预测框。14:27 运行的 decision-002/003 实际定位为玻璃门板；按用户纠正，使用同两张归档原图新增 ACE-BRAIN-6 门洞开口定位请求：frame-003 返回有效框 [311,290,453,804]（0–1000），frame-002 仅返回 [[519,590]] 点，格式失败，未伪造门洞框。证据 `runs/20261112_p3_doorway_opening_probe_001/`，新推理可视化为 `doorway-opening-prediction.png`。这是两张归档图上的诊断，不是当前在线通行验证，也未修改正式导航程序。
-
-**2026-11-12 15:23 最新：对话接管已部署并执行，但「看电梯1」整趟未完成，当前在门槛前停稳，等待现场扩大并固定门洞通道。** 用户后续“开始吧”已授权路线运动；最新板端 `d8fe7752a2c553ea`（36 文件），全部由 Codex 对话选择单次目标，模型调用 0 次，保留原厂导航、真实 TF、运动锁和避障。第一次尝试 `20261112_150334_teaching_d7f43d81` 用户明确报告碰门，不能把 controller_finished 视为通行成功。用户重新摆位后已重试；后续增加实际停稳后再拍照，避免过早反馈画面。15:19 只读 BMS 电量 16%。本轮原地右转实际约 18.3°，随后三段实测前进约 0.206、0.243、0.159 m；最后 `20261112_152242_teaching_ec87f13a` 为 moving=false、fallen=false，右前中心射线障碍约 0.30 m，整机通过余量未确认，未继续运动。已请用户把右侧玻璃门推开并固定，或结束充电；恢复后必须读取新鲜 RGB-D 和位姿再决定下一步。证据 `runs/20261112_p5_chat_control_001/live-attempt-status.json` 及各 `runs/chat_<run_id>/`。先前 `deployment.json` 记录初版 b00，不能当作当前发布版本；现版 SHA 在最新 remote-result.json 中。原厂角度到达容差导致小角度目标未实际执行，需以实际转角判断，尚未修改原厂容差。此前“部署失败、等待开始”状态已被本条替代。
-
-**2026-11-12 本轮最终状态：已部署并恢复任务，交给用户实机测试。** 最新板端版本 `0d93009d3443ed92`（35 文件 SHA256 读回一致、板端语法/导入/CLI 通过）。在场景导航改动之上修复学习返回 `stage.execution_instruction_note=null` 被严格字段匹配误拒的问题：只剔除额外空字段，仍核验必需条件、指令和真实帧引用，原回复留档。此前 111 项相关测试通过，格式修复后 14 项相关测试通过（含新增回归）。原录像 `20261112_133916_teaching_81f41893` 已学为召回词 **看电梯1**、版本 1、2 个导航阶段，阶段内保留有序路线节点；`navigation_mode=scene`，没有 mapped_route，原地图仅归档。首次学习 API 正常 stop/141.636 s，因额外空字段被本地拒绝；修复后使用同一已保存回复通过正式学习校验并保存任务，没有再次请求模型或做决策回放。独立板端 recall 与该会话一致，任务包及录像已回收，active-board 清除。新版 Windows 工作台已重开并目视确认载入该任务、运行测试按钮可用，“等待说出召回词”维持用户原先未勾选状态。没有发送运动或代替用户点运行。下一步仅由用户回到起点运行测试，检查实际转弯与阶段场景关联；完整真实行走仍未验收。证据 `runs/20261112_p5_scene_memory_001/{deployment.json,learning-first-error.json,learning-result.json,recall.json,learning-format-tests.txt}`，录像和任务 `runs/board_20261112_133916_teaching_81f41893/`。下方是本轮中间状态及历史记录。
-
-**2026-11-12 场景导航版已部署，等待用户实机测试**：版本 `24ef26e879aa3026`，35 个文件 SHA256 读回一致，板端语法/导入/CLI 通过。111 项相关离线测试通过（首次有 5 项因 Windows 既有 pytest 临时目录权限未运行，改用本轮独立目录后 5 项通过；无运行时检查放宽）。录制/学习不再调用新建图和保存；场景运行不加载新地图。新增 `SceneMemory`，按阶段与已确认路线节点保存初次目标身份、历史实景和对应实际位姿变化；目标失见不改绑背景，确认节点推进后更换目标。记忆加入现有阶段/决策/停靠检查调用，没有增加调用次数。目标平面位置仍明确为模型估计，未冒称标定测量。用户要求不做模型回放，未调用模型回放、未发送运动。证据 `runs/20261112_p5_scene_memory_001/`。原始新录像 `20261112_133916_teaching_81f41893` 已 captured、147.92 s、0 丢帧；旧界面实际错误为“当前建图任务不属于本次示教，未保存或取消其他任务”，正恢复该录像学习，尚未把学习标为完成。
-
-**2026-11-12 最新范围变更，覆盖下方地图相关下一步**：用户明确暂停地图功能，后续优先修复工作台和分阶段关键场景/地标导航，复用旧黑椅链路的目标参考图、连续关联和到点后重新观察。保留录像与历史地图；正常录制/学习解除新建图依赖及阶段目标记忆适配仍待实现，本次仅记录决定并查阅旧实现，没有宣称代码已切换。旧记录 `references/yuanzai/docs/FACTORY_NAVIGATION.md:89` 明确程序不自动建图，但依赖原厂已有导航地图/TF；当时 map→odom 为静态变换，不能说已完成 VSLAM 全局定位。
-
-**2026-11-12 建图冷启动已修复并恢复实机录制**：用户要求修复后，已发布 `154ff760b607294e`（34 文件读回一致、板端语法/导入/CLI 通过，224 项离线测试）。开始请求先等原厂 `/slam/mapping/start`、`/slam/localization/stop` 与 MapCommand 就绪；明确拒绝留档并允许同任务重试，未知回执仍不重发。原会话 `20261112_131530_teaching_da87f409` 经原厂日志明确失败及新鲜 kDefault 状态核对，保留原记录与 task_id 恢复 START，收到本任务 BUILD/RUNNING 回执；录制仍 recording，独立回读已有 14 条 mapping 样本，已设置正式示教开始标记。没有导航或其他运动命令。用户可在现有工作台再点开始示教刷新状态，继续这次示教，无需另建会话；终点停稳后结束并学习。地图保存/同图定位/整趟运行仍待验收。证据 `runs/20261112_p0_map_start_fix_001/`；报告 `reports/20261112_map_start_recovery.md`。以下现场失败保留为历史。
-
-**2026-11-12 最新现场失败**：新示教 `20261112_131530_teaching_da87f409` 卡在启动建图。13:16:51.651 原厂收到本次 MapCommand START，但 `/slam/localization/stop`、`/slam/mapping/start` 尚未就绪，内部返回 2002；SLAM 至 13:16:56.470 才启动完成。当前接入只启动应用，未等待其下游建图服务就绪，存在冷启动竞态。采集状态 recording、RGB/视频正常、mapping=0，teaching-map 停在 start_requested 且无 start_receipt，未进入学习或定位。用户本轮要求查失败，已只读归档，未重发建图、未停止录制或运动。证据 `runs/20261112_p0_latest_map_failure_001/failure-excerpt.txt` 及同目录快照。下一步修复开始请求前依赖就绪等待，并区分明确拒绝与未知回执，以恢复这次会话；不能直接让用户按原样反复重试。
-
-**2026-11-12 最新部署**：用户已通知开机并要求重新部署，地图导航版 `3ca218221c879c05` 已发布到大脑板。34 个文件 SHA256 读回一致，板端全文件语法、运行模块导入、原厂地图/定位/导航消息服务类型、YAML 依赖及 CLI 入口通过；对应本地 218 项测试。没有启动示教、加载地图、发送导航或其他运动。证据 `runs/20261112_p1_mapped_navigation_deploy_001/deployment.json`。下一步用户重新打开工作台，开始新的带地图示教，待采集及建图就绪后走示教路线，终点停稳后结束并学习；新图保存、定位与完整行走仍待实际验收。下方“尚未部署/等开机”为本轮部署前历史状态。
-
-**2026-11-12 最新工作覆盖下方旧状态**：每次示教新建图的完整执行链路已在本地接入，候选版本 `3ca218221c879c05`（34 个板端文件），**218 项离线测试通过，尚未部署，真机未验收**。开始录制原厂 MANUAL 建图，结束保存地图后取得同图定位与同时间戳里程计对齐；学习将连续示教轨迹编译为有序地图目标，保留转弯位置和朝向。运行加载同一地图、重新定位，通过 `/navi/command` 执行目标；以本次回执和动作后新定位确认导航进度，操作阶段继续视觉判断。工作台显示地图定位与路线数量，不伪称画面识别或悄悄回退视觉导航。重试保存/学习复用原图；已完成对齐的任务支持重启后重新定位执行，未对齐旧里程计不允许跨重启补对齐。
-
-**当前边界与下一步**：轨迹使用保存后单次 map/odom 对齐，保留累计里程计漂移，不是 SLAM 优化后的全轨迹。原厂新图保存、首次定位、到点朝向和完整任务仍待开机实测。用户要求关机后先完成代码，**本轮仅本地开发/验证，没有机器人连接、部署或运动；等用户明确通知开机再连接部署**。之后重开工作台、新录一次带地图示教，验证保存/定位/右转及整趟路线。旧“看电梯”无图录制继续保留，不能凭旧视频补成新图导航。报告 `reports/20261112_mapped_teaching_navigation.md`；证据 `runs/20261112_p1_mapped_navigation_offline_001/`；当前用法 `docs/TEACHING_WORKBENCH.md`。
-
-**板端历史状态**：已部署的仍是建图采集基础版 `b0720b90bac45d4f`（32 文件，197 项测试）。此前板端语法/导入/CLI 通过，但只读 GetMapList 返回服务未就绪，没有实际开始建图、保存或运动。失败保留于 `runs/20261112_p0_teaching_map_001/readback.json`；不得把本地完整版本或该基础发布当作真机导航成功。
-
-本次右转运行 `20261112_121122_teaching_b2b1577a`：两个 navigate_to_stop 目标 yaw 均 0；实际前进约 1.36 m 和 0.98 m，未发右转。第二次图像右侧可见通道，正面为玻璃门扇/柜体，模型仍判未过门并继续向前；随后三次后退恢复因目标/地标语义核验拒绝，最后用户取消。示教视频 28 s 尚在起点、30–33 s 接近柜前、37 s 已转入走廊；导出任务引用 F01/F05(28s)/F06(37.6s)，缺少转弯中间画面。诊断图 `runs/20261112_p5_turn_fix_001/turn-sequence.jpg`。此轮尚未修改视觉转弯实现或重学，用户转向每次示教建图方案。
-
-更新于 2026-11-12（Asia/Shanghai）。项目主线是一次示教、自主学习、长程记忆、重启语音召回和真机自主执行。最新 P5 移除模型必须重复填写内部 stage_purpose 的门槛，改由已确认阶段状态生成，已部署 `daeb42a0eb1bcf5e`（31 文件读回一致），189 项测试、板端语法/导入/CLI 通过。工作台合并正常未完成提示，独立显示实际动作拦截原因；界面改动重开后生效。此前图像/TF 回调时序和逐项语义修复保留。未自动发起新运行，完整真实行走仍待验收。新录像已学成“看电梯”版本 1（6 步），主决策继续使用 DS。
-
-## 执行位置
-- **阶段标签重复门槛已删除并部署**：运行 `20261112_120540_teaching_f21406d1` 已确认起点，模型提出前进，但遗漏 stage_purpose 导致解析器停止。该字段现在由运行时状态确定，模型缺失或旧标签不再拦截，原值仅留审计；准备动作和完成证据边界保留。工作台不再逐条刷出 completion_blockers，而将阶段未完成作为进度，实际未下发原因单独显示。189 项测试通过（完整模拟闭环覆盖缺失/错误标签）、工作台语法通过，已发布 `daeb42a0eb1bcf5e`。证据 `runs/20261112_p5_stage_state_fix_001/`，报告 `reports/20261112_stage_state_fix.md`。本轮未发送运动；下一步用户重开工作台加载显示改动并运行原任务，真机完整闭环仍未通过。
-- **导航 TF 时序已修复并部署**：运行 `20261112_115840_teaching_8d09df88` 语义通过后报 map→base_link 缺失，未运动。板端只读复现：暂停处理 11 s 后拍照时，TF 缓存落后该图 1.166 s，继续处理 250 ms 后同一时刻查询成功；原厂 TF 链正常，无需重标定。改为模型调用前处理回调、取齐同帧原点，已有数据立即返回，最多等 1 s，不冒用最新位姿。189 项测试通过，已部署 `c235c8d0ac320e0d`（31 文件）并核对导入/CLI。部署后两次模拟推理暂停仍能取得位姿，原厂局部栅格/足迹可用，前进目标构造出 26 点局部续算路径，未发送。证据 `runs/20261112_p5_tf_capture_fix_001/`，报告 `reports/20261112_tf_capture_fix.md`。用户要求减少无用检查；本轮修复取数，没有新增模型核验或控制权查询。下一步直接用原任务现场运行，观察控制器实际回执与动作后场景，不重新学习；本轮只读取数不能当作真机行走成功。
-- **起点错误拦截已修复并部署**：运行 `20261112_114700_teaching_dbb6cdac` 三次规划均未下发，随后取消。原因是“下一阶段尚未满足”的解释混入全局冲突，当前三项条件通过仍被拒；entry 也受终点说明阻塞。停靠改为逐项证据和冲突，仅检查当前动作适用条件；真实目标/地标/位姿冲突仍拒绝，完成条件未放宽。185 项测试通过；同一失败输入真实 DS 回放 ready（3.922 s），原阶段回复回放 entry=true、exit=false。已发布 `4f12e58439dce731`，31 文件 SHA256 读回、板端语法/导入/CLI/方向计算通过。证据 `runs/20261112_p5_goal_scope_fix_001/`，报告 `reports/20261112_goal_scope_fix.md`。首次回放仍产生矛盾说明，失败记录保留，修正提示后通过；不声称模型误判已彻底消除。本轮未下发运动；下一步用户在工作台重新运行同一任务，检查实际动作及动作后现场，完整真机任务仍待验收。
-- **新示教已恢复学习并保存**：针对 `20261112_112835_teaching_e4d0557b` 原学习 16,384 token 截断，将 DS 学习预算调为 65,536，保留 high 思考、21 关键帧与实时决策预算，新增终止原因/用量记录及明确错误。163 项测试通过，已部署并校验 `8a8f12f71ae4c6a5`（31 文件）。使用原工作台召回词“看电梯”重试成功，版本 1、6 步、API stop，耗时 96.094 s，实际输出 15,922 token（推理 13,548）；task.zip 回收且板端独立 recall 与保存结果完全一致。工作台恢复配置已指向新会话，active-board 清除。模型识别路线终点为末端开放办公区机械臂工作台、途经电梯厅；现场语义/行走仍待验收。用户最后按 Escape 停止电脑界面操作，未继续操作界面。证据 `runs/20261112_p0_learning_recovery_001/`，报告 `reports/20261112_learning_recovery.md`。未重新录像、未运动；下一步审核新任务再按现场授权执行。
-- **新示教录像已保存，学习被截断**：用户录制 `20261112_112835_teaching_e4d0557b` 后要求确认是否录上。只读核查板端 capture 状态为 captured，连续视频 141.32 s、640×480、约 10 fps、70,368,340 bytes，记录队列 dropped_frames=0；实际示教选取 1413 原始帧，编码容器含末帧重复共 1414 帧。已回收 MP4 到 `runs/board_20261112_112835_teaching_e4d0557b/teaching-replay.mp4`，完整逐帧解码通过，抽看起点、走廊、电梯和返回办公区画面；颜色元数据为 revision 2 / RGB。自动学习未成功：DS 返回 finish_reason=length，completion_tokens=16384（reasoning_tokens=13847），result 为 blocked，尚无学成任务。原录制保留，不需因为该截断错误重录。本次只查阅/回收，未重新学习或下发动作。证据 `runs/20261112_p0_new_teaching_check_001/`；下一步修复学习输出长度问题并基于该录制完成学习。
-- **最新已部署 `0c3eed14f5ca71d4`**：用户指出“正对走廊”等明确方向应保留，已加 `heading_mode` / `heading_reference`：face_landmark 从停靠点面向具体点，explicit 保留有现场依据的方向角。显式方向可同时用侧面地标做距离核验，不会被转向该地标；执行后的角度/距离误差按同一模式检查。160 项本地测试通过；大脑板 31 文件逐一读回校验、全部 Python 语法、运行模块/ROS/OpenCV 导入、CLI 及纯计算方向测试通过。没有下发任务、开始示教或运动。报告 `reports/20261112_heading_modes_deploy.md`，证据 `runs/20261112_p5_heading_deploy_001/`。下一步重启工作台并重新示教，在现场验证颜色、门洞接近、走廊方向和动作后阶段确认。走廊轴线目前仍由模型结合图像与栅格估计，不是新增的精确几何检测；外参未验收限制不变。
-- **最新适配已完成本地验证，等开机部署**：阶段 DS 同时给出完整可见地标，ACE 复用同帧确认，正常流程省掉单独的 DS 可见性调用。框关联原始 RGB-D 时间、内参、光轴深度分布和有效采样；通过编号或唯一完整名称关联到停靠、短时记忆及反馈。学习阶段保留颜色、左右与整体/局部身份。按用户明确的“先接近、到位后面向地标”语义，新增确定性最终朝向计算，保留位置、距离约束与原厂路径；原姿态、计算姿态和测量来源均可追溯。158 项测试、31 文件语法/依赖/导入/CLI 通过。真实回放保留距离矛盾、字段层级错误、仅提示重规划仍失败等记录；同一真实输出经新计算后朝向误差为 0，但独立场景核验仍未确认停靠位置，不能声称真机通过。相机到机身外参未验收，测量仍标为光学系，未冒充机身坐标。报告 `reports/20261112_grounded_navigation.md`，证据 `runs/20261112_p5_grounded_navigation_001/` 至 `_003/`。下一步用户开机后重启工作台发布 `dd54ebef362342de`，核对颜色并重新示教，验证接近/转弯/最终朝向和动作后阶段确认；本轮没有连接设备。
-- **固定变量重测已完成**：用户指出额外 SoM 选择使前次比较流程不一致。现两支共用同一次 DS 预选、相同原图字节和英文目标描述，逐目标只替换 ACE/GSAM；GSAM 按固定最高检测置信度及最大有效连通分量输出框，不追加 VLM 选择。4 图、7 个存在目标重复 3 轮，交替调用顺序：ACE 每轮 6/7、GSAM 每轮 5/7；单目标中位 1.063 s / 0.672 s，含相同 DS 前置开销的每图总中位 3.572 s / 2.756 s。本次支持 GPU 定位器在此配置下更快；前次含第二次 DS 的时延不能判断定位器本身快慢。共同英文查询省略了电梯“左侧”限定，使 ACE 返回中央门，故本次 6/7 与旧完整中文提示的 7/7不可直接解释为性能退化。首次因旧 Python Windows 证书解析失败，未完成 API 的批次全部保留且不计速度；使用 certifi CA 保持 TLS 校验后重跑成功。证据 `runs/20261112_p3_grounding_controlled_002/`，报告 `reports/20261112_grounding_controlled.md`。仅用户电脑 RTX 4060 Laptop 实测，板端未连接；生产文件未改。下一步在独立样本固定保留空间关系的共享描述，核对更完整的目标识别，再按现场授权核验板端性能。
-- **P3/P5 分割＋SoM 对比已完成（电脑实测）**：使用同一组 4 张纠色图、7 个存在目标与 4 个缺失目标。DS 直接框达标 2/7、中位 1.508 s；同轮 DS＋ACE 7/7、3.013 s。固定类别 GSAM＋SoM 在 RTX 4060 Laptop 上全 CUDA 为 4/7、2.033 s；按用户强调的顺序，DS 先看图预选目标/生成类别，再逐目标分割＋SoM 选择，保留小目标版本为 5/7、3.741 s（包含前置调用）。原 BUMBLE 掩码后处理为 4/7、3.551 s；两处失败分别是远处按钮无候选、盆栽已有完整候选却选到花盆局部。所有方案 4 个缺失目标均未输出框。CPU DINO＋CUDA SAM 的单次本地分割约 5 s；使用上游纯 PyTorch 注意力在 CUDA 执行约 0.7 s，原源码与权重未改。该加速仅在比较脚本内启用，未替换生产流程。真实输入、原始回复、掩码、耗时与对照图见 `runs/20261112_p3_som_comparison_001/` 至 `_003/`，总结 `reports/20261112_som_comparison.md`。同录像开发样本、助手近似参考框，不是正式泛化评测。历史板端实读为 Jetson Orin Nano；此次未连接机器人，电脑时延不能当作板端时延。下一步现场授权下只读核对 Orin 的 CUDA/推理环境和原厂资源占用，再评估板端部署；定位完整性尚不足以全面替换 ACE。
-- **最新本地颜色修复与定位辅助**：用户指出实际红色门帘被录成蓝色，审计发现右目 8UC3 被按 BGR 解释。已改 RGB，新采集保留颜色版本；已确认旧源在抽帧/阶段/主决策参考中纠正，并同步纠正送入模型的旧任务颜色词，防止图片已红、文字仍蓝。原视频/任务保留，另产出 81.92 s、205 帧修正版，工作台恢复时优先播放。另选同录像 4 张已纠色留出图，7 个存在目标按 IoU≥0.5：DS 2/7、DS+ACE 7/7；4 个缺失目标两者均拒绝，中位耗时 1.914 s 与 7.242 s。参考框为助手视觉复核的近似标注，仅支持辅助定位接入，不支持替换总决策或宣称整趟更好。生产辅助与旧来源纠正已经本地接通、异常有明确回退；150 项测试通过，30 文件语法/依赖、CLI 和凭据通道检查通过。真实归档 API 回放已识别红色地标；模型停靠仍因朝向/距离不符被原核验标为 needs_revision，没有执行。见 `reports/20261112_ace_grounding_and_color.md`、`runs/20261111_p3_grounding_holdout_001/`、`runs/20261112_p3_grounding_integration_002/`。下一步现场授权后重开工作台发布本版，核对实时与录像颜色，再验收整趟示教。
-- **最新部署 `3f3f665850197fe8`**：用户开机后沿既有已核验 SSH 路径发布，逐文件读取并核对 27 项 SHA256，与通过 138 项离线测试的源码完全一致。大脑板完成全部发布 Python 文件语法检查，运行时、短时记忆、阶段核对、导航等模块从该发布目录导入成功，`rclpy`/OpenCV 和 CLI `--help` 通过。未采集或下发机器人任务，未发送运动。发布回执、导入及入口输出见 `runs/20261111_p5_execution_memory_deploy_001/`。下一步按现场授权使用同一示教起点运行完整任务，检查真实场景识别、路线推进、停靠与效果确认。
-- 本版每轮向决策模型发送已确认步骤、当前阶段及有序路线前缀、待办、最近观测、实际调用/失败及未下发方案。`working-memory.json` 保存短时上下文，`execution-evidence.json` 保存完整三类流水，逐次决策保留所用上下文。开始调用前记录执行编号；回执丢失保留结果未知。准备动作、旧帧、跨步骤编号、错误技能和任意次数 `arrived` 均不能直接确认阶段。导航最终停靠还检查实际位置/朝向误差及所估地标距离，最新失败不能用旧成功覆盖。旧任务包缺少阶段字段时生成默认条件并走同一核验，不再绕过。
-- 语义停靠在下发前关联示教帧、当前地标、目标位姿、按任务确定的误差、距离区间及当前/下一操作的准备条件；几何核算后独立模型核对现场支持程度，未通过则记录原因并重决策。地标机身坐标目前仍为模型估计，不是新增的标定三维测量，不能据此宣称精确接触操作已完成。局部规划继续用原厂栅格、足迹和 `/follow_path`，保留任意合法目标朝向、候选及直接坐标入口。
-- 实现借鉴 GuideNav 的连续地点证据、ConditionNET 的前提/效果核验、VICTR 的按任务进度检索上下文；未安装或训练这三篇论文的网络。当前仍为 ORB 几何匹配加时序权重、已确认阶段检索和视觉模型条件核验。新增 25 项证据/几何回归，更新完整模拟学习—召回—导航—技能测试；全量 **138 passed**，仅 3 条既有 Paramiko 加密弃用警告。27 项板端发布文件的语法及相对依赖清单通过。离线证据 `runs/20261111_p5_execution_evidence_offline_001/`，说明 `reports/20261111_p5_execution_memory.md`。板端部署与导入已完成；下一步在完整任务中核对动作后新图像、真实位移和停靠误差，真实模型判别准确率、停靠估计误差和闭环完成率仍待测。
-- P0/P3/P5 已按用户新要求暂缓建图，部署 `efe427b58ef9a73b`，准备重新录制完整示教。新增独立原始 RGB 记录线程，目标原厂 640×480、10 fps、JPEG 97，结束后按真实时间间隔编码 H.264 4 Mb/s，并保留原帧、源时间索引、掉帧及实测帧率/码率；不插帧、不修改 HAL 源分辨率，也不把 RGB-D 的约 3 Hz 当连续视频。视频通过 SSH 回收时可续传。工作台新增可选导航/技能交界节点标记；学习结合原厂静止片段选清晰帧，保留原始分辨率及 RGB/深度时间偏差。新录制学成后自动成为工作台当前任务并可播放回放。
-- 历史已部署版新任务每阶段含进入条件、起止参考图和执行说明，区分 VLN 与技能。执行前独立核对当前画面、参考、几何匹配、状态及反馈，保存 `stage-check.json`、`visual-route-match.json`、`stage-history.json`。该版历史无阶段字段任务仍按旧方式执行；上面的最新部署版本已替换此分支。全部原厂工具仍可用于阶段目标及必要恢复，未加固定速度、距离或步数上限。核对器可通过独立 callable/CLI `--stage-model` 使用另一个同服务模型；当前仍用 DeepSeek，没有擅自切换 ACE。
-- 本轮完成 Windows 语法编译、板端依赖与入口导入核对；板端具备 OpenCV 4.5.4、libx264，余量约 68 GB。对上轮真实失败首帧的几何比较：转弯前 F03 为 116 个内点，转弯后 F05 为 7 个，仅作识别证据，不作为通行阈值。证据及最终发布回执见 `runs/20261111_p0_p5_stage_capture_001/`。已重新打开新版工作台，未启动采集或运动、未跑额外测试套件。当前未取得新版真实示教，实际帧率、阶段识别正确性及完整自主执行仍待用户新录制与整趟运行验收。下一步用户填写本次召回词，开始示教，在阶段交界停留并可选标记，结束并学习后检查起止图和条件，再从示教起点运行。
-- P5 用户运行 `20261111_191009_teaching_129f8b43` 已使用版本 6、发布 `d28b84d5d00eec03`，第 1 步连续六次导航返回 arrived，随后等待，最终用户取消，整趟未完成。已回收真实 RGB、候选图、模型选择、目标坐标和实测位移。决策 001 把当前门口/白色柜门画面误述为 F05 的蓝白像素墙走廊，并称右转已完成；实际当前画面更接近示教 F03，F05 明确是转弯后的另一条走廊。模型随后连续给前进目标，决策 006 的现场图已正对白色柜门。决策 002 选择 C1（前向 0.6695 m、右向 0.2630 m、相对航向 0），用保存的观测位姿重算目标与下发目标一致，原厂实测前进 0.6257 m、右移 0.2388 m，未发现这一决策的左右坐标翻转。证据支持路线位置/转弯进度识别错误，不能把本轮失败归因于未建全局二维地图，也不能宣称无预建图整趟能力已完成。参考 F03/F04/F05 已从原任务包原样提取至 `runs/board_20261111_170006_teaching_065d4847/task-preview/frames/` 供直接对照。本轮只读分析，无代码部署和运动。下一项是完善现场对示教关键帧的路线位置与朝向匹配及连续进度，候选可达性本身不提供目的地身份。
-- P5 用户运行 `20261111_185848_teaching_82eaa8c5` 在 Windows 显示“处理未完成”，板端未创建该运行目录。原因是 18:17 打开的工作台仍缓存旧 `FILES`，发布 `72d26d4765c8af65` 时遗漏新增 `t1_navigation_options.py` 和 `t1_camera_health.py`；实际启动报 `ModuleNotFoundError: No module named 'lumina.t1_navigation_options'`。已改为每次部署从磁盘读取 `configs/t1_agent_files.json`，运行前先完成程序依赖导入再创建待运行标记，窗口底部显示具体错误。已发布 `d28b84d5d00eec03` 并确认启动导入成功；核实旧运行 `not_found` 后将其本地待运行标记移入故障归档。已关闭旧工作台、重新打开新版并自动载入版本 6。此轮未下发运动、没有产生候选图；下一步用户重新点击运行，回收其实际候选图/选择/执行回执。证据见 `runs/20261111_p5_stale_workbench_fix_001/`。
-- P1/P3/P5 已部署 `9fb6326bb1223cab`：按用户确认的方案，将语义目的地与现场停靠坐标分开；依据当前原厂局部栅格和足迹生成有连通路径的候选位置，支持模型以候选编号加任意有限朝向选点，同时保留直接坐标入口。工作台显示目标、预期视野、策略及候选编号。每步保留失败目标、原厂/本地失败来源和实际到达，在新观测下换算旧失败目标的相对位置供绕行、退让、重新观察判断，不封禁旧目标、不设置固定重试次数或固定移动步长。新增候选图、原始局部栅格快照及导航历史回收。说明见 `reports/20261111_navigation_recovery_design.md`。
-- 同版接入工作台开始示教/运行前的相机自动检查与恢复：正常同帧 RGB/点云立即通过；缺失时在原厂状态静止、未跌倒条件下按 YAMO 顺序恢复 `hal_camera`、`percep`。修正自定义 ROS context 的 executor 配置，并等待 YAMO 异步停止真正退出。当前重启实机已自动恢复，取得 640×480 RGB 与 72,140 点同帧点云。未发运动。发布和维护回执见 `runs/20261111_p5_reachable_recovery_001/deployment.json`、`camera-ready-attempt3.json`。Windows/板端语法编译、4 项几何与失败历史离线检查通过；新导航整趟执行未验证。用户重新打开工作台后，直接以原录制版本 6 运行，不必重录，也不需另行执行相机重启脚本。
-- 示教回放画质已查明：当前采集每 0.33 秒存一组 RGB-D，旧回放 640×480、平均约 2.50 fps、约 89 kb/s。原厂右目 RTSP 实际探测为 H.264、640×480、标称 10 fps；V4L2 底层枚举为 2592×1944、30 fps，HAL 配置含对应模式，但不是已验证的高清 RTSP 出口。见同批次 `camera-video-modes.json`。后续可独立保留原厂连续视频，避免把低频 RGB-D 图像拼接当作完整录像；本轮未修改相机分辨率或采集频率。
-- P3/P5 已按用户提供的 ACE 凭据完成真实 API 比较，证据 `runs/20261111_p3_ace_comparison_001/`，说明 `reports/20261111_ace_navigation_comparison.md`。服务端模型标识为 `ACE-BRAIN-6`；使用玻璃门受阻运行决策 005/006/007 的原图、深度、栅格和参考图，共 5 次导航请求及 1 次单图空间定位。完整上下文及去掉原始 ROS 清单的请求均出现格式/动作不符合要求或误读障碍；一次建议前向 5.78 m、左向 0.8 m，未执行。导航请求本机耗时约 14.8–18.7 s。单图定位约 5.0 s，蓝色立柱和右侧走廊地面框基本合理，但不是通行证明。支持进一步评估辅助空间定位，不支持据此直接替换总决策模型。凭据以 Windows DPAPI 保存，多图 ACE 适配及可重复比较脚本已完成并语法编译；未切换工作台、未部署新执行版、未发运动。用户已获原始机载示教视频链接；人工搬回屋后的画面未计入比较。下一步评估地标/通道定位与实际栅格、失败反馈的结合，完整版本 6 验收仍未完成。
-- P1/P3/P5 已修复并部署 `fc331642ca832bb4`：板端启动选定任务时解析同一原录制的最新版本，启动事件回报实际版本；工作台运行前同步默认任务、标题显示版本。只读使用旧版本 5 的会话与新召回词选择任务，确认实际解析为版本 6，见 `runs/20261111_p5_navigation_feedback_fix_001/deployment.json`。转弯判断输入补充本步最后参考帧、已完成步骤、取图时的实际位姿与上一个停靠目标的当前相对剩余量，明确原厂到点与语义步骤完成的区别。路径回执新增原厂跟踪距离/速度、动作期间的日志、失败后的实际位姿及位移；本地无路径单独报告起点格受阻、足迹覆盖障碍/未知区、或没有更接近目标的可达续算点。原厂足迹、避障、速度及距离参数未改，未添加完成距离阈值。语法编译与板端版本解析、消息类型和日志可读性核对通过，依用户要求未执行测试套件或发出运动。下一步用户运行完整版本 6，检查实际路线推进及失败信息是否足够支持后续决策。
-- 运行 `20261111_175410_teaching_aa45673a` 实际仍选版本 5，在第 3 步结束于用户取消。第 2 步控制器确认到点时位置误差约 0.234 m，模型随后确认转弯结束。第 3 步第一次路径在 17:55:08 中止；补查原厂日志明确 `No valid trajectories out of 819` 和 `BaseObstacle/Trajectory Hits Obstacle`，随后本地规划返回无路径。实机 `nav2_msgs/action/FollowPath.Result` 只有 `std_msgs/Empty result`，此前单独保存动作状态码不足以报告具体原因。证据见修复批次的 `factory-interface.json`、`previous-failure-cause.json`、`factory-failure-window.json`。用户确认移动的大红色区域是其在旁保护机器人，机器人持续停在玻璃门旁后由用户搬回屋；后续工位、天花板及遮挡画面属于人工搬动后，未作为自主走偏或相机故障证据，说明保存在原运行的 `operator-annotation.json`。
-- 2026-11-11 17:51，用户报告新运行取图失败并要求重启相机。最新回执 `20261111_174908_teaching_58e095c2` 在第 1 步报「等待原厂同帧 RGB-D 超时」，未发送运动。已通过原厂 YAMO 依次重启 `hal_camera`（1524→3468）与 `percep`（1962→3738），均成功。恢复采集取得 640×480 右目 RGB 和 66,506 点原厂点云，时间戳完全相同；恢复前及采集时原厂状态均静止、未跌倒。证据见 `runs/20261111_p3_camera_recovery_001_recovery/result.json` 及 `runs/20261111_p3_camera_recovery_001/capture.json`。未自动重启任务，用户可在工作台重新点击「运行测试」。
-- P3/P5 已将原录制重学并保存为版本 6，板端发布 `dd0c2a56987352a4`，工作台默认载入 `20261111_170006_teaching_065d4847`。六步含五个导航步骤、十二项有序路线动作及等待电梯：蓝色书法立柱门洞右转进入白色走廊，玻璃隔断与蓝色箱体旁右转进入电梯厅，靠近右侧目标电梯后向右转身、正对电梯门停稳。逐步保存方向、触发地标、到点朝向、完成条件及 F01–F13 证据。DeepSeek 据单帧辨认出蓝色物体为灭火器箱，并把 F14–F16 离开终点的片段列为原任务后的额外记录。新任务来自板端真实模型响应，未手写替换路线。板端另进程召回版本与内容一致，Windows 工作台默认指向版本 6，旧版本和原回放保留。依用户要求未启动行走或追加测试套件，语法编译及任务包引用核对通过；整趟执行仍待现场验收。证据见 `runs/board_20261111_170006_teaching_065d4847/` 的 `result.json`、`route-preview.txt`、`task.zip`、`recall-check.json` 和 `route-learning-deploy.json`。下一步重开工作台，以原召回词或当前选定任务运行整趟示教，检查三个转向和完成条件的实际推进。
-- 本轮学习输入增加逐帧 RGB、前向/左向位移证据和连续转向摘要。学习启用 DeepSeek 思考模式，执行决策仍沿用快速模式；接入方式依据 [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) 和 [图像输入](https://api-docs.deepseek.com/guides/vision/)。早期快速模式重学仍遗漏转向，失败记录保留于 `20261111_164517_teaching_c8a024c7`、`board_20261111_165342_teaching_02703971`、`board_20261111_165606_teaching_db107702`、`board_20261111_165825_teaching_3c5cb373`，未提交为已学记忆。最终真实响应因多出顶层 `capability_id:null` 被旧严格格式检查拒绝；解析器现仅提取规范任务字段，原响应通过解析及航向一致性检查后由 `finalize_reply.py` 恢复并按正常流程入库，未再次调用模型，恢复事实见 `learning-recovery.json`。执行输入读取完整有序路线及所引用画面，当前步完成含该步转向和朝向，避免在中间地标提前跳步。本轮未增加运动门槛。
-- P1/P5 最新真机运行 `20261111_155917_teaching_e084e890` 使用版本 5，已在蓝色立柱旁确认第 1 步完成，并进入第 2 步右转。首次右转目标返回 `no_local_path`。第二次右转决策后的局部路径含 NumPy 布尔值，序列化 `navigation_segment` 时报 `Object of type bool_ is not JSON serializable`，该段未下发。已将规划标志转为 Python `bool`，并在此类异常下保留步号和已发送动作状态，部署 `83546ee3e9bf6dae`。依用户要求未追加测试或发运动指令。证据见 `runs/board_20261111_155917_teaching_e084e890/run-events.jsonl` 和 `serialization-fix-deploy.json`。下一次以同一召回词运行整趟示教，核对右转后的路线推进。
-- P3/P5 已发布 `83d1a851f4cb3513`。运行时在 RGB 和深度预览外，给 DeepSeek 提供九区实测点数、近处十分位和中位光轴深度，以及可取得的原厂机身坐标局部栅格和各方向首个高代价格或窗口边缘距离。新增信息不作为动作门槛。真机只读采样中原厂左目 RGB/深度均为 0 帧，右目 RGB/点云有 68 对同时间戳，继续使用已配准的右目。最终发布前的板端低姿态预览取得深度，但该帧缺少可用的局部栅格。最终发布版用原门口帧复测时，模型引用右侧中位光轴深度 1.38 m 和 0.98 m，选择先原地右转。109 项测试已通过，依用户要求停止追加测试。未发运动指令。证据见 `runs/20261111_p3_metric_depth_001/`；下一次用户直接在工作台运行同一个已学任务。
-- P1/P5 首次版本 5 真机运行 `20261111_153339_teaching_a566d7e4` 已完成第一个停靠目标的两段原厂路径跟踪，末端位置误差约 0.21 m、航向误差约 0.187 rad。第二轮画面已到蓝色立柱右转入口，但仍重复第一步，续算点从末尾单个栅格边生成了约 +45° 左向朝向。后续原厂返回一次动作中止，整趟最终停在停稳反馈超时。已改为向同一停靠目标取续算点航向，并让模型结合下一步示教参考帧判断当前步骤结束。原厂终态后的停稳沿用新收到的原厂 `is_moving` 和里程计，保留未确认的分段结果。运行五帧原图约 21–25% 像素有深度，按实际点云采样合成 2×2 预览后约 82–95% 的块有实测值，原始深度保留。已发布 `555d37e05d5ff9b9`，108 项测试通过。大脑板复测原始门口画面时 DeepSeek 确认完成第 1 步，第 2 步选择前方 0.60 m、右侧 0.50 m、右转 0.90 rad。复测未发运动指令，待用原召回词验收实际右转及整趟任务。见 `runs/20261111_p5_turn_depth_replay_001/replay.json` 和 `runs/board_20261111_153339_teaching_a566d7e4/depth-coverage.json`。
-- P3/P4/P5 已恢复走廊示教的已学版本 5，工作台重开后自动载入，支持播放由该次 204 帧原始机载画面生成的 81.92 秒回放。原录制未附第三人视频。工作台选定任务时，新填召回词用于本次启动，板端依所选会话读取版本 5。未标记为开始示教的新采集 `20261111_152045_teaching_87b5ea5e` 已停止并保留原始数据。Windows 已核对载入、视频和新召回词传递；板端发布 `207654b88fac0f74`，已核对新召回词选择同一任务包。未发运动指令。证据见 `runs/board_20261110_174447_teaching_7786b1a6/workbench-restore-check.json` 和 `teaching-replay.json`。下一步用工作台运行完整原示教任务。
-- P1/P5 工作台的「运行测试」已切换为实时局部栅格规划与原厂 `/follow_path` 跟踪。保留 DeepSeek 选出的同一目标位置和朝向，超出窗口时用更新的栅格继续规划，最后一个路径点携带目标航向。使用原厂路径跟踪状态和停稳反馈记录结果，未设置额外固定步长、速度上限或分段数。全量 108 项测试通过。大脑板已发布 `4f52207b7c13aecf`，只读实测 `/follow_path` 可见、原厂控制器发布 MC 速度、60×60 栅格可构造路径。2.0 m 目标的首段含 28 个位姿，0.8 m 且相对航向 −0.7 rad 的窗内目标含 18 个位姿，末端位置与朝向核对一致。没有下发路径动作。证据见 `runs/20261111_p1_local_grid_deploy_001/release-check.json`。下一步从原召回词运行完整示教，核对分段续算、转弯、到点朝向及停止反馈。
-- P1 用真机 19 帧 `/local_costmap/costmap` 和各帧时刻的 `map→base_link`，试算版本 5 第一停靠点（机身前方 2.0 m、相对航向 0）。算法仅用实时局部栅格，结合原厂发布的约 0.214 m 足迹半径避开障碍格和窗口边缘。19 帧目标均在窗外，19 帧均求得向前 1.27–1.28 m 的局部路径，路径中心格代价均为 0。最后一帧离原目标仍约 0.72 m。未改工作台、未读取静态底图内容、未发送行走命令。后续如采用此路线，将局部规划结果接原厂 `/follow_path`，用滚动窗口重规划完成原示教路线并验收到点朝向。证据见 `runs/20261111_p1_local_grid_plan_001/` 的 `capture.jsonl`、`result.json` 和 `local-path.png`。
-- P1/P5 真机只读核对 `/local_costmap/costmap` 为 60×60、5 cm 的 3×3 m 滚动窗口，6 秒收到 21 帧，约 3.63 Hz。原厂感知的前后 ToF 点云经过合并和过滤成为 `/pointcloud_filter`，实测约 10.13 Hz，供局部障碍层和膨胀层使用。局部栅格不订阅静态底图，当前配置仍在 `map` 坐标系。`/controller_server` 的 `/follow_path` 使用该局部代价地图，输入完整 `nav_msgs/Path`。公开 SDK 和板端图均未找到仅输入一个目标位姿、只靠实时感知自主规划的独立入口。原厂 `/navi/command` 仍经全局规划器读取 `/grid_map_origin`，其 560×453 栅格与固件 `pose_graph_grid.yaml/.pgm` 解码后逐格 SHA256 一致，共 253677 个空闲格和 3 个未知格。现场障碍由实时层补充，未读到已保存的场地地图参与这次规划。未发送运动命令。下一步若采用现成到点入口，在原示教完整执行时验证默认底图加实时障碍层能否走完路线。若要求摆脱静态底图及 `map` 坐标依赖，可评估现场局部规划配合原厂路径跟踪。证据见 `runs/20261111_p1_factory_grid_origin_001/`。
-- P1/P5 双足站稳后 `/odom` 恢复，原厂规划器已激活。使用机器人发布的 `560×453`、分辨率约 5 cm 的二维栅格，只计算了两条路径，分别返回 41 和 40 个路径点。第二次目标包含约 40° 的右转航向，路径终点保留该航向。十个相机时间戳均可查得 `map→base_link`。`GetCurrentMap` 未获得地图信息，未确认栅格来源。此轮未建图，也未发送行走命令。工作台现接入 `/navi/command`，板端发布 `0f2e991f9e2fed4b` 已核对可构造原厂目标消息，实际导航、到达及停稳反馈待验收。证据见 `runs/20261111_143430_teaching_4e5ff4f3_standing_plan_only/`。如项目继续要求无二维栅格，先以原厂 SDK 和固件配置确认有无独立的局部到点入口，再决定执行路线。
-- P3/P5 原录制 `20261110_174447_teaching_7786b1a6` 经 DeepSeek 在大脑板重新学习并按原召回词另存版本 5。版本 5 在蓝色装饰柱后明确右转、进入电梯厅后右转、面向电梯门停下并等待。重新召回确认版本号和原会话关联。归档画面预览得到前向 2.0 m、左向 0、相对航向 0 rad。证据见 `runs/board_20261111_142306_teaching_ac9d61f5/`。工作台可用原录制重学和预览停靠位姿。旧版本和原录制保留。
-- P1 本机只读确认 `/navi/command` 目标为 `PoseStamped`，`NaviTaskCtrl` 也提供二维 `x/y/theta`。原厂 T1 配置使用 `map` 和静态地图层，且配置了到点偏航容差。只读时 `robot_navigation` 可读，BT 导航器与规划器均 `inactive`，原厂导航报低功耗待机，未建立 `map→base_link`。当前已完成位姿预览，尚未验证无预建地图规划与到点；没有发送导航目标。下一步在现场允许的范围内唤醒原厂导航，只计算路径，核对唤醒后坐标链、当前地图依赖和目标朝向，再决定能否执行。证据见 `runs/20261110_220822_teaching_2abe6ed6_native_nav_readonly/`。
-- P1 经用户允许，原厂 `LOWPOWER_CANCEL` 回执成功，导航从低功耗进入初始化，后终止在 `Initialization failed: missing odom`。大脑板连续 7 秒收到 354 条运控状态，显示 `PASSIVE_DEFAULT`，`/odom` 和 `/odom_torso` 均 0 帧，规划器仍未激活。路径请求未发。恢复条件为元仔经现场原厂控制进入有新鲜里程计的稳定站立状态，之后继续只计算路径。证据见同一目录 `plan-only.txt` 与 `after-wake-odometry.txt`。本地全量 104 项测试通过，工作台初始化通过。
-- P1/P3 用户报告机器人重新开机后，大脑板 7 秒只读收到 73 帧右目 RGB、75 帧原厂点云，最近缓存中 20 对同时间戳，均为 `head_stereo_right`。RGB-D 正常，原厂相机与感知模块无需重启。同次 `/odom` 仍为 0 帧，运控报 `PASSIVE_DEFAULT`，导航仍报 `Initialization failed: missing odom`。待现场原厂控制恢复稳定站立后复查 `/odom`，有新鲜里程计再继续只计算路径。证据见 `runs/20261111_143105_teaching_429be3db_reboot_rgbd/before.txt`。
-- 用户明确示教以板端同步记录的第一视角 RGB-D、实测关节和机身状态为主，第三人视频可选。T1 大脑板调用 DeepSeek Flash，Windows 触发采集与查看。关节和状态变化供 DeepSeek 理解动作、规划和定义完成条件，示教轨迹不进入控制载荷。完成条件是一次示教经过学习、记忆和召回后，T1 根据实时 RGB-D 和当前状态自主完成同一任务。
-- 上一版单视频入口已通过 SSH 发布并逐文件核验。合成蓝门短片经大脑板调用真实 DeepSeek 拆解并持久保存，另一次调用从记忆召回，并用实机同帧 RGB-D 得到等待建议。DeepSeek 此次请求 2435 ms，决策及图像已回收到 Windows。该版无真机运动验收。证据见 `runs/20261110_p3_board_deepseek_smoke_001/`、`runs/board_20261110_162239_teaching_16a2e095/`、`runs/20261110_p1_board_deepseek_rgbd_001/`。
-- 用户明确「88」视频的路线与电梯动作是示例。已把验收改为从一次真实示教自动生成步骤及必要 VLN 指令、保存任务记忆、重启后语音召回同一版本并在真机完成所示教的任务。任务和动作由示教内容决定。00:10 和 00:13 画面标注的 21 个子任务、9 条 VLN 指令是视频示例数据。见 `docs/PROJECT_PLAN.md` 与 `runs/20261110_p0_t1_teaching_goal_001/`。
-- P0/P3 已交付本地示教工作台。原厂 RTSP 录制与第三人外拍两种入口，点击结束后抽帧、请求模型拆解细步骤，按 SDK 与历史固件资料匹配原厂候选。审核保存后可重启用文本召回，或导出任务与证据的 ZIP。任务由用户示教决定。全量 78 项通过，集成测试使用本地视频与模拟模型响应，并验证了新进程召回及任务包内容。真实 ACE 学习请求和元仔 RTSP 待用户验证。入口与数据边界见 `docs/TEACHING_WORKBENCH.md`。
-- 用户首次实采 `20261110_174447_teaching_7786b1a6`，大脑板保存 279 组 RGB-D、897 条运控、873 条里程计，运控板保存 1,210 条关节。81.9 秒示教有 81.7 秒共同覆盖，16 张关键帧均提取出关节动作段摘要。修正对时后，同一会话已由实机板端 DeepSeek 生成五步任务并保存版本 1，随后召回。证据见 `runs/board_20261110_174447_teaching_7786b1a6/`。
-- 用户完整任务首次运行 `20261110_201520_teaching_2c2dd53a`，实时 RGB-D 推理两次给出 `advance`，第 1 步在额外的 `GetCurrentInputSource` 查询超时处停止，非零速度未发。随后只读复查两板服务能返回，机器人当前为 `QUADRUPED_GET_DOWN_DEFAULT`，前向原厂避障返回有障碍。按用户要求移除运控、姿态工具的额外控制权查询，速度工具注册独立输入源后按 SDK 发帧并归零释放，原厂 MC 仲裁。待用户在示教起点以稳定行走模式重试版本 1，无需重新学习。
-- 用户重试 `20261110_202523_teaching_3f38fc26`，原厂速度已两次获得实际里程计反馈，沿前向分别走约 0.165 m 和 0.166 m。第 1 步后来因原厂避障未确认通行而停止，旧日志缺具体返回字段，整趟未完成。已移除模型工具里的固定短步和自设参数上限，改由模型指定连续运动结束条件。下一轮用同一任务版本验证长段移动、阻挡后的重新决策及门前等待。证据见该运行目录。
-- 用户重试 `20261110_204005_teaching_890be32f`，第 1 步 11 次原厂避障判为有障碍，运行取消，未发送非零速度。用户确认仍在受阻位置后只读复查，双足 WBC 静止。前向检查 0.70 m 返回无障碍，0.72 m 有波动，0.74–0.75 m 稳定返回前方障碍、置信度 3、类型 1。降速和缩短目标未改变该批 0.75 m 的请求范围。公开融合点云最近点约 0.785 m，在右前侧，尚不能将其与独立 Coreon 服务中的报警对象对应。证据见该运行目录的 `obstacle-readonly.json` 和 `obstacle-boundary-readonly.json`。
-- P5 按用户要求，`move_base` 在发送速度前和执行中均移除 Lumina 的 `ObstacleCheck`，直接使用 SDK 速度入口并按里程计完成目标。原厂 MC 配置未改，SDK 自定义速度是否有固件主动避障仍未验证。下次点「运行测试」自动上传校验新版，沿用走廊任务版本 1 从示教起点跑整趟。记录首段非零速度、里程计反馈及门前停等结果，完整真机验收待用户运行。
-- P5 真机运行 `20261110_210035_teaching_e0f37d6c` 已通过实时观测和 DeepSeek 推理。模型给出前进 2 m、0.3 m/s、侧移和转速均为整数 0。首次组装 `McLocomotionVelocity` 时，板端 ROS2 拒绝给 `angular_velocity` 赋整数，抛出未捕获的 `AssertionError`，未发布非零速度帧。见 `run-stderr.log` 和 `run-events.jsonl`。本地在 ROS 消息边界统一转为浮点，字段断言转为可落盘的错误。95 项测试通过，含模拟原厂消息的严格浮点赋值回归。待用户用原任务重试，工作台启动新运行时自动上传新版。
-- P5 运行 `20261110_210558_teaching_304642dc` 第 1 步仅有一次 DeepSeek 决策，前进速度 0.30 m/s，目标距离 2.00 m，侧移与转速均为 0。板端已发非零速度，用户报告接近墙面时人工拦停。终态为沿指令方向里程计未继续更新，未保存完整运动回执，实际位移及停车余量无法从归档恢复。见 `run-events.jsonl` 和 `result.json`。用户要求先停稳后采图。
-- P5 已接入无地图的中途复看。DeepSeek 同时给出速度、路段目标和发零速的时机 `reobserve_after_s`。达到目标或到复看时机后先归零释放，用原厂运动状态和里程计确认停稳，下一轮只采用晚于 `stopped_ns` 的同帧 RGB-D。日志记录 `stop_reason`、实际位移、`stopped_ns` 和下一帧 `capture_ns`。98 项项目测试通过。用 0.30 m/s、2 m 与模拟复看时机 0.8 s 回归，约走 0.24 m 后归零，并验证滑行时仍等待、旧帧不会进入下一次决策。此版尚未真机执行，实际停车余量与 DeepSeek 选择的停靠时机待验证。下一步在示教起点从工作台点「运行测试」，自动发布新版并沿用已学版本 1 跑完整走廊任务。
-- P5 复测 `20261110_212407_teaching_eabb8510` 首次决策 0.30 m/s、1.2 m、4 s 复看，DeepSeek 请求 2036 ms。运行在发速度前因 `/odom` 缓存超过 0.5 s 停下。同步推理期间未处理 ROS 回调，移除额外取帧后首次读位姿前也未处理回调，足以解释报错；本次归档未测话题实时发布连续性。已改为发速度前处理订阅回调并等待有效原厂状态、里程计，仍缺失则给出具体错误。100 项本地测试通过，含推理后收到新里程计及持续缺失的两条回归。现场下一次点「运行测试」自动上传修复版，沿用已学任务。
-- P5 复测 `20261110_213251_teaching_afaf4ddb` 已发速度，前两次决定均为 0.30 m/s、1 m、零转速，停稳后实测位移约 1.179 m、1.172 m。两次后续决策均用停稳后新帧，但整趟仍停在第 1 步，后续七次等待后取消。原示教 F03–F05 实测航向累计右转约 75°，已学版本把这一段写成直行。新版学习向模型提供相邻关键帧的 `heading_change_deg`，要求把明确转弯写进路线步骤。既有任务版本保留，重新学习与通过转弯待真机验收。
-- P1 用户确认地图是独立场地资料。工作台新增「备份原厂地图」，只通过 `GetCurrentMap` 和 `GetMapData` 读取，按地图 ID 和内容版本存 `data/maps/factory/`，同内容复用目录。示教与记忆不绑定地图或触发新建图。定位证据检查可区分已知自由、占用、未知格、出图和定位不可信。102 项测试通过，归档「小屋」原厂 PNG 通过独立目录验证，在线备份待实测。历史固件 `MapCommand`/`MapCommandTask` 只列 START、CANCEL、SAVE，尚无从已保存的原厂 SLAM 地图续建并保留原图的已验证入口。下一步核对原厂固件/App 的同图扩展功能，同时只读确认当前场地地图和定位覆盖。
-- 同次运行 `decision-001/current-depth.png` 的 307,200 个像素中有 64,335 个有效深度像素（20.94%）。94.80% 的有效像素落在偶数行、偶数列，2×2 像素块约 80.10% 至少有一个深度值。复算历史原厂原始点云 `runs/20261109_p3_target_trial_003/cloud.bin`，73,427 个投影落在画面内的正深度点全部距 2 像素格点不到 0.01 像素，证实采样网格来自原厂点云。当前输入为右目校正 RGB 与同时间戳、同 `head_stereo_right` 坐标系的原厂 `/percep/cloud`。点云投影到 640×480 网格，空像素画成紫色。该稀疏显示与本次速度消息异常是两个独立问题。
-- 工作台入口为 `tools/teach_t1_board.py`。同一趟运行改为板端后台执行，Windows 按运行编号自动重连或 **继续查看**。外部管理仍依赖已有私网路由或受控 VPN，T1 访问 DeepSeek 需要独立公网连接。未配置异地 VPN，未做断开实验室 Wi‑Fi 的真机验收。见 `docs/TEACHING_WORKBENCH.md`。
-- 用户确认元仔型号为 T1 Pro，历史大脑板只读盘点为 Orin Nano。用户从大脑板只读确认两项原厂服务类型，并绕开 `CommonRequest` 展开错误读到原始定义。`AgentFlowTaskCtrl` 的启动请求必填任务 JSON，`program_id` 可空且用于校验。`TaskInjection` 是任务注册注入候选，接收 `TokenCommon` 和 JSON 字符串。原厂载荷结构、持久化、视觉推理和执行效果仍待验证。下一项优先找原厂可用的 AgentFlow JSON 样例，并只读确认两项服务的提供节点和实时感知链。证据见 `runs/20261110_p0_factory_agentflow_001/definitions.txt` 和 `docs/FACTORY_INTERFACE_CONTRACT.md` 第 5 节。
-- 更正版只读查询已由用户在大脑板完成，`/task_engine` 同时提供两个入口。40 项订阅未见原始 RGB-D 或点云，能接收环境检测、跟随候选及导航和智能运动反馈，并声明有单帧相机、障碍检查、原厂导航和智能运动任务等服务客户端。原厂任务 JSON 格式以及执行时是否根据实时 RGB-D 决策仍待核实。下一项直接读 `AgentFlowTaskInfo`、`GetTaskInfo`、`SpawnIntelligentMotionTask`、`IntelligentMotionTaskState` 的原始定义。证据见 `runs/20261110_p0_factory_agentflow_001/task-engine-graph.txt` 和 `docs/FACTORY_INTERFACE_CONTRACT.md` 第 5 节。
-- 原厂优先只读核对已由 Codex 通过 SSH 完成。`IntelligentMotionTask` 只有三种运镜动作和启停，排除作通用 VLN 入口。`/navi/command` 的目标是 `PoseStamped`。原厂 `ObstacleCheck` 提供节点订阅左目 RGB-D 和点云，可作视觉导航配套候选。图编程 `GetTaskInfo` 实机返回 `null`。`AgentFlowTaskInfo` 由 `/task_engine` 以 `BEST_EFFORT/VOLATILE` 发布，匹配 QoS 后 5 秒内无事件。按用户决定，停止寻找 AgentFlow 样例。证据见 `runs/20261110_p0_factory_agentflow_002/` 至 `004/` 和 `docs/FACTORY_INTERFACE_CONTRACT.md` 第 5 节。
-- 自主按键接口核对、关节反馈及目标格式校验作为可选技能成果保留。选用需要外部三维目标的技能时，沿用原厂 `rectified_left_to_base_link`，首次只读取数时核对 `/metoak/camera/images/left` 与配套深度或点云的发布者、坐标系和配对。证据见 `reports/20261110_p0_autonomous_button.md` 与 `runs/20261106_p1_firstlink_004/`。
-- 旧 BUMBLE 复现计划原字节归档到 `docs/history/PROJECT_PLAN_BUMBLE_20261110.md`，SHA256 为 `b659f50a795c7d4dea1bc2a6e49df02eb0c668161bb6082ae739d7ad14f6517b`。以下论文数据和 P3 实验是复用证据与历史状态，170 次论文评测不作为新任务的完成条件。
-- P1 已导入旧项目保存的原厂地图「小屋」ID `1` 的 PNG 与元信息，得到独立预期地图 `data/maps/factory_map_1_20261102/expected-map.json`，并通过现有 SSH 离线预检。归档加载成功、定位仍 `kLoc:kRecovering`。归档两板确认 `/navi/command`、`/aima/algo/navi/state` 和 `GetCurrentMap` 的实际类型。新一轮在线后先运行只读地图/定位采集，入口与判据见 `reports/20261109_p1_navigation.md`。
-- 已为「小屋」地图 ID 1 新增 `data/maps/factory_map_1_20261102/visual-map.json`，可保存建筑楼层、地标照片、停靠位姿与同层连通关系。实际地标与连通项未录入，真实楼层仍待确认。通过 `tools/check_visual_map.py` 校验，可拒绝地图串用、图片缺失及无效连通端点。先只读核对原厂 `GetNaviPoints` 的定义及当前点位，再登记照片和实际连通证据。格式与下一步见 `reports/20261109_p1_navigation.md`。
-- 同步运行编号为 `20261109_p1_p3_handoff_sync_001`。A 的最后一组真机采集见 `20261107_a_final_capture_012`，B 的 CPU 真机归档回放见 `20261107_b_t1_gsam_cpu_003`。
-- `20261109_p3_web_cal_003` 的 30 条已离线计算，90 个原始文件哈希通过。多轴转动弱，五种手眼算法高度估计显著分歧，联合优化的 24/6 留出拟合相对全量拟合偏移 149.09 mm。全部矩阵仅为诊断候选，未写入执行配置。详见 `reports/20261109_p3_web_cal_003_extrinsics.md`。
-- 原厂外参读取入口已实现，使用原始右目外参和归档 R2 组合，TF 查询不是离线转换的依赖。完整候选及来源见 `runs/20261109_p3_factory_geometry_001/result.json`，说明见 `reports/20261109_p3_factory_geometry.md`。原厂参数回放 003 批次的固定棋盘位置 RMS 为 84.65 mm，属于整条链路一致性诊断，不能直接归因于外参。
-- 本轮用户确认开机同网并授权只读核对，随后明确要求重启模块获得图像。两板核验指纹后读取当前参数，原厂内外参 SHA256 与归档一致，运控板 URDF 根仍为 `base_link`，模型 SHA256 也一致。大脑板无该 URDF 路径，已从正确的运控板取得，不能据此认定模型缺失。
-- 首次相机订阅两路均 0 帧，日志有双目输入不可用。经原厂 YAMO 依次重启 `hal_camera`、`percep` 后复采成功，640×480 图像与 74,576 点同时间戳。前后状态为四足 `form=1`、`PASSIVE_DEFAULT`、静止/未跌倒。见 `runs/20261109_p3_factory_geometry_003/summary.json`，失败与恢复回执分别保留在 002 和 003_recovery。
-- 用户确认已站立、棋盘入镜后，`20261109_p3_factory_geometry_004` 只读取得 4 组同帧 RGB-D，前后状态均为 `form=2`、`BIPED_LOCOMOTION_WBC`。每组识别 88 个角点，按归档尺度投影的重投影 RMS 为 0.080–0.088 px，棋盘点云到图像拟合平面绝对距离中位数为 0.73–2.07 mm。4 组位姿窗口各有至少一项超过 7 mm/0.8° 筛选门限，均未作为固定机身参考。已保存原厂候选下的棋盘坐标，缺独立机身坐标参考。
-- 用户提供的棋盘照片可读到 `GP150-10-12×9`。后续采用标称格长 10 mm、12×9 格、11×8 内角点。保持原厂候选不变，复算同一批 30 条时棋盘位置 RMS 为 84.18 mm。对图像前后 ±100 ms 的固定里程计取时偏移扫描，最低为 84.13 mm，未发现能解释离散量的单一固定偏移。该扫描用于敏感性诊断，尚未确认对时精度，未采用拟合出来的偏移。见 `runs/20261109_p3_factory_geometry_005/result.json`。
-- 核对原厂感知实际配置与启动日志，确认障碍融合读取 `/odom`，双足形态加载 `t_extrinsics.yaml` 的 form=2 变换。两条链中的左目原点 Z 分量分别为 0.229 m 与 0.955 m，差约 0.726 m，尚未建立坐标系对应。双足融合档左右目数值相同。同一 30 条的原厂右目、双足融合档右目和借左目推导的条件链位置 RMS 分别为 84.18、72.05、87.80 mm。结果用于诊断，三个值均未写入执行配置。见 `runs/20261109_p3_factory_geometry_006/result.json`。
-- 用户确认在线后，`20261109_p3_factory_geometry_007` 只读取得两组双足原始与融合点云及里程计。`/percep/cloud` 为 `head_stereo_right`，`/percep/fused_obstacle_cloud` 为 `base_link`，`/odom` 子 frame 同名。两组云各相差约 40.65 ms。双足融合档的点云最近邻距离中位数 36.3–36.7 mm，相机标定链为 203.1–238.1 mm。融合数据经筛选并携带多种来源标记，未取得同一物理点对应。见该批 `result.json`。
-- `20261109_p3_factory_geometry_008` 核对原厂融合配置与两组二进制点云，122 个融合点中 104 个的 X/Y 落在 5 cm 网格中心，余下 18 个均为 `source_mask=0`、`memory_state=1`。字段位含义尚未确认。原厂配置中的双目最小深度为 1 m，此前棋盘约 0.14–0.15 m，近距棋盘与当前融合路径的配置范围不同。融合云适用于原厂障碍感知，逐点几何验收沿用原始同帧 RGB-D。
-- 历史粗定位诊断曾以双足融合档和同名 `base_link` 为工作假设。30 组棋盘点相对批次均值的离散量为 RMS 72.05 mm、90 分位 111.83 mm、最大 120.80 mm。该结果描述重复一致性，绝对偏差尚未实测，见 `runs/20261109_p3_factory_geometry_009/result.json`。
-- 已核对启元官方 GitHub 当前公开的《接口说明》与《快速入门》。接口正文把 `head_stereo_right` 列为图像采集 ID，但两份正文均未出现 `base_link`、`/odom`、`stereo_right_rectified` 或对应外参文件名。机内配置与运行日志是现有直接证据，公开文档检索范围及文件哈希见 `reports/20261109_p3_factory_geometry.md`。
-- 历史右目外参与双足融合对照保留为诊断证据。选定的技能需要项目提供三维目标时，按上文接入原厂校正左目。`GoToLandmark` 的地图、位姿和任务反馈仍由 P1 原厂定位和导航核对。
-- 用户重申所有模块都优先使用原厂已有能力，已写入 AGENTS.md 与 PROJECT_PLAN.md。缺少 TF 发布或名称不同不单独构成重做标定/自研的理由。
-- 用户要求作废批次 `20261109_p3_web_cal_002`，其 11 条原始记录保留，排除出站立外参拟合与验收。见该批次 `campaign-disposition.json`。
-- 旧批次 `20261109_p3_web_cal_001` 原样保留 22 条。用户确认采集中曾将机器人完全抬离地面，受影响样本无法定位，整批排除出站立外参拟合与验收。见该批次 `campaign-disposition.json`。
-- 原厂里程计的归档证据显示，被动模式下初始化门控未开放。定位联调另需独立地图 ID，原厂状态恢复与导航验收依照现场范围开展。
-- 两人交接入口：`docs/HANDOFF_20261107.md` 提供建议分工、当天交付与验收、共享接口和可转发文字。师弟 A/B 具体人选由负责人确定。
-- P3 已完成启元 T1 Agent 风格的六步离线回放。暂缓新的回放，待用户恢复该项后，再按计划接入真实冻结观测和原厂技能结果。
-- 本次静止试采曾出现两路零帧，感知日志记录双目输入不可用。经现场授权，用 `tools/recover_t1_camera.py` 调原厂 YAMO 依次恢复 `hal_camera` 和 `percep`。首份有效采集见 `20261109_p3_target_trial_003`，启动双目未配对的根因仍待原厂核查。
-- 当前现场使用现有棋盘和板载传感器。站立诊断采了 25 组，均有棋盘角点与前后原厂位姿记录，最大包围窗口 21.493 ms。时钟一致性仍待核对。自然微动最大配对转角约 0.66°，完整外参待收集更充分的姿态变化。`/odom_torso` 和动态 TF 与 `/odom` 重复，不能当作独立参考。
-
-## 本轮已完成与证据
-- P2 补查原厂运控仿真发布入口。离线查看 T1 SDK v1.0.0.0、三套 v1.1.0 Docker 工具链和 PrimeConsole 1.0.3 Linux 安装包，未找到 `mc_framework_t1`、`mc_framework_t1_c` 或 T1 原厂策略文件。工具链含 ONNX Runtime，PrimeConsole 含 T1 本体及预设动作资源。官方公开仓库与开发者论坛也未找到单独下载入口。资料来源为[启元开发者下载页](https://dev.primebot.com/download)。
-- P2 离线核对[启元官方下载页](https://dev.primebot.com/download)的 Q1/T1 运控仿真软件 v1.0.0。x86 和 ARM 压缩包均含 MuJoCo 程序及 T1 模型。x86 包的 `configuration/robot/qd1_t2d0/simulator/default_mc.yaml` 配置 ROS2 关节命令、关节状态和 IMU 接口。两包说明要求单独运行 `mc_framework_t1` 或 `mc_framework_t1_c`，包目录中未发现这两个项目或 T1 原厂行走策略文件。原厂 MC 和 ONNX 行走策略的在机证据见 `references/yuanzai/docs/JOINT_FEEDBACK_DIAGNOSIS.md` 与 `references/yuanzai/docs/FACTORY_UPPER_LOCOMOTION.md`。尚未启动仿真或连接机器人。若安排原厂运控仿真，先取得厂家提供的匹配框架及策略包，再验证站立、行走及模式切换。
-- `D:/anaconda3/python.exe -m pytest -q tests` 通过 94 项。移动在无 `ObstacleCheck` 客户端的模拟机器人上执行到 3 m，取消分支验证发零速并释放输入源。走廊测试仍可能因第二次同帧 RGB-D 取帧、运控状态、SDK 输入源仲裁或里程计反馈停下，见 `src/lumina/t1_visual_runtime.py`。本轮只改本地，未下发运动。
-- 为原厂避障阻挡补录实际检查范围、方向、原厂方向、置信度和类型，明确提示 DeepSeek 相同范围的降速或缩距无法改变相同障碍回执。未改避障配置或下发运动。
-- 移除固定步长工具、通用移动速度和时长封顶、机身高度固定时长、上肢自设角度/速度/力矩/持位上限、额外特殊模式开关、像素差阈值、15 分钟示教自动结束及播报字符硬上限。保留原厂接口定义的关节限位、模式和原厂反馈。连续运动由模型指定距离、角度或时长，持续检查原厂障碍回执，收到阻挡后反馈方向与状态。94 项本地测试通过，覆盖连续 3 m 模拟执行、原厂阻挡后的零速释放、重新决策和多技能任务。尚未真机执行新版。
-- 首录已通过板端学习和持久召回。完整真机执行仍待通过。首次阻塞日志及随后只读结果在 `runs/board_20261110_201520_teaching_2c2dd53a/result.json` 和 `owner-readonly.json`。已移除额外控制权查询并改善工作台阻塞显示，92 项本地测试通过。新版尚未发速度验证。
-- 只读实机核对首录及本地提取通过。原录制仍保留约 187.3 ms 的动作段对时不确定度。本机新版探测改用高分辨率性能计数器，现网三次读数 5.2–6.5 ms，未回填历史录制。未上传、启动采集、调用 DeepSeek 或下发运动。详见首录的 `readonly-verification.json`。
-- 修复首录跨板探测，将 SSH 通道建立与测时分开。保留 150 ms 精细对齐阈值，实测旧值用于粗关联时显式标注 `segment_only`，关节只作为有不确定度的动作段证据。板端后台启动、终态落盘及事件断点读取已通过本地测试，本地项目共 90 项通过。新对时和后台运行待真机验证，旧录制尚未重新学习。
-- P2 运控扩展已实现并通过 87 项本地测试。模式目录与 SDK T1 表逐项一致，共 41 项，按原厂 `SetMcAction` 或命名 `SetMcMotion` 分发，切换前核对当前模式和固件编号。四个 T1 相关的仅枚举项只列待核对。前后、横移与转向使用原厂速度字段，双足 WBC 高度输入记录实际 z 变化。多关节上肢使用六通道 MC 帧，按绝对角或增量、速度、持位及前馈力矩执行，回撤前后核验编码器。本地模拟覆盖模式回执、方向、施加高度与回零反馈、六关节发帧及力矩归零。新版尚未部署或真机执行。
-- 工作台新增本次特殊模式授权，保持原厂遥控优先。播报对已发现的 `/interaction/tts_status` 尝试按原厂消息定义关联本次请求的明确终态。新版固件若没有可用字段或匹配回执，仍标记为已入队。相关模拟测试见 `tests/test_t1_motion_tools.py`。
-- 实现开始/结束多流录制、SDK 关节缺帧时运控板 AimRT 只读路径、两板对时、机载深度和实测关节摘要、DeepSeek 自动学习、任务包与记忆保存、重启文本召回、原厂 ASR 监听、运行与停止按钮。本地项目测试 `pytest -q tests` 81 项通过。新增测试使用合成双板证据和模拟模型/运控覆盖从录制资料到混合任务结束，另检验截断的关节数据和不匹配参数。
-- 移除仅允许导航的入口限制。模型收到实时发现的 ROS2 话题和服务目录，并可跨步骤调用已适配的工具。工具包含原厂速度、变形、预置双臂抬起/恢复、参数化上肢及语音入队。预置动作和自定义关节需要新鲜编码器反馈，语音入队尚缺播报完成回执。未接入的接口只显示在目录中。尚未在新版真机验证。
-| 工作 | 结果 | 位置 |
-|---|---|---|
-| P1/P3 板端 DeepSeek 接入与部署 | 真机板端完成合成视频拆解保存、另进程召回、实机同帧 RGB-D 推理及 Windows 回收。实机模型建议等待，未发送运动命令。用户示教和整轮运动待验收 | runs/20261110_p3_board_deepseek_smoke_001/；runs/board_20261110_162239_teaching_16a2e095/ |
-| P0/P1 原厂 AgentFlow 真机只读核对 | 板端定义、提供节点、订阅及反馈 QoS 已核对。运镜入口与位姿导航入口已区分，原厂障碍检查接入 RGB-D。当前图编程查询返回 `null`，样例和视觉执行待验证 | runs/20261110_p0_factory_agentflow_002/；runs/20261110_p0_factory_agentflow_003/；runs/20261110_p0_factory_agentflow_004/ |
-| P0/P3 本地示教工作台 | 本地录制、抽帧、模型传输及结果校验、SDK 候选、SQLite 记忆、新进程文本召回与任务包导出已离线验证。测试使用模拟模型响应。GUI 外拍开始和结束路径已试，真实 ACE 和真机待验证 | tools/teach_t1.py；docs/TEACHING_WORKBENCH.md；runs/20261110_p0_p3_teaching_workbench_001/unittest-final.log |
-| P0/P3 主线与验收调整 | 按用户确认，明确真实示教、自动学习、长程记忆、重启语音召回和真机执行的证据要求，按所选任务验证技能 | docs/PROJECT_PLAN.md；README.md |
-| 可选自主按键接口与示教目标 | 公开接口与历史两板类型已核对，记录了原厂候选和依赖。方向键、楼层键及结果证据格式已校验。历史离线 75 项通过，其中新增 4 项。原厂完整技能语义和真机控制仍待验证 | reports/20261110_p0_autonomous_button.md；src/lumina/teaching_target.py；tests/test_teaching_target.py |
-| P0/P2 示教与自主操作流程调整 | 已把示教产物改为技能、目标和成功条件，把 P2 改为现场重新对准与自主按压验收。真机能力待验证 | docs/PROJECT_PLAN.md 第 4–6 节 |
-| P0 历史手把手示教证据核对 | 原厂公开规格和旧项目 DRP 记录已对照。关节记录可作为示教诊断证据 | references/yuanzai/docs/JOINT_FEEDBACK_DIAGNOSIS.md |
-| P0 示教学习目标核对 | 00:10/00:13 原视频帧确认一次示教、21 个子任务、9 条 VLN 和持久记忆。已更新总目标与验收要求，生成与重启召回待实现 | docs/PROJECT_PLAN.md；runs/20261110_p0_t1_teaching_goal_001/ |
-| P0 视频目标切换 | 对照指定本地视频和画面证据更新主目标、阶段及真机验收要求。旧论文计划按哈希原样归档，本轮未开展真机任务 | docs/PROJECT_PLAN.md；docs/history/PROJECT_PLAN_BUMBLE_20261110.md；runs/20261109_p3_agent_preview_001/evidence.md |
-| P1/P4 视觉地标地图格式 | 实际空档及照片、位姿和连通样例通过验证，错误地图、未知楼层/端点、缺图、越界路径和重复方向按预期拒绝 | data/maps/factory_map_1_20261102/visual-map.json；runs/20261110_p1_visual_map_001/verification.json |
-| P1 原厂地图与导航前置准备 | 原厂地图 ID 1，216×196、约 5 cm/格。旧地图图片/元信息逐文件哈希通过，Windows 离线预检通过。当前定位与路线待验收 | data/maps/factory_map_1_20261102/provenance.json；runs/20261109_p1_navigation_prepare_001/offline-plan.json |
-| P3 融合点云几何粒度核对 | 原厂配置 5 cm 网格，实测 104/122 点的 X/Y 位于网格中心。先前近距棋盘在配置的双目最小深度之外，融合云无同一物理点对应证据 | runs/20261109_p3_factory_geometry_008/result.json、analyze.py |
-| P3 双足原厂融合输出只读核对 | 两组点云实测 frame 与发布者保存，融合 `base_link` 与里程计子 frame 同名。双足融合档更贴近实际融合点，缺独立同源点对，未验收右目外参 | runs/20261109_p3_factory_geometry_007/result.json、attempt_01/、attempt_02/ |
-| P3 原厂双足障碍融合链对照 | 归档融合档与运行 form=2 日志一致，两个链的左目 Z 分量差 0.726 m。对同一 30 条离线对照，三条路径 RMS 为 84.18、72.05、87.80 mm，未确认外参物理适用性 | runs/20261109_p3_factory_geometry_006/result.json、analyze.py |
-| P3 棋盘规格与取时诊断 | 记录实体棋盘铭牌及照片哈希，标称 10 mm 复算通过。30 条在零偏移和最佳扫描点的棋盘位置 RMS 分别为 84.18 和 84.13 mm，外参待验收 | runs/20261109_p3_factory_geometry_005/result.json、analyze.py |
-| P3 双足原厂外参只读试采 | 4 组站立同帧 RGB-D，角点与相机侧深度检查通过。4 组均未通过原厂位姿窗口的项目静止筛选，候选转换未获得独立物理验证 | runs/20261109_p3_factory_geometry_004/result.json、checkerboard-corners.png |
-| P3 原厂参数现场核对与相机恢复 | 当前内外参、运控板 URDF 与归档哈希一致。零帧后按用户授权通过原厂 YAMO 恢复，复采 640×480/74,576 点/时间差 0 ns。四足被动静止，站立外参仍待验收 | runs/20261109_p3_factory_geometry_002/；runs/20261109_p3_factory_geometry_003/summary.json、right-upright.png；runs/20261109_p3_factory_geometry_003_recovery/result.json |
-| P3 原厂右目外参接入 | 原厂原始右目参数与归档 R2 组合，保存候选和逐帧回放。30 条/90 个原始文件哈希通过，固定棋盘 odom 位置 RMS 84.65 mm，物理适用性未验收。71 项离线测试通过，本轮未联网机器人 | src/lumina/t1_factory_calibration.py、tools/prepare_t1_factory_extrinsics.py；runs/20261109_p3_factory_geometry_001/result.json、unittest.log |
-| P3 003 批次外参计算 | 30 条真机归档离线求解，90 个原始文件哈希通过。单帧角点 RMS 0.086–0.225 px，但多方法高度分歧、留出拟合平移变化 149.09 mm。外参验收未通过，原始批次保留 | runs/20261109_p3_web_cal_003_fit_001/result.json、math-verification.json；reports/20261109_p3_web_cal_003_extrinsics.md |
-| BUMBLE源码固定 | commit 4ff5ac0d8475b233179ad71bda82cddbb568f5af，tree 993c54e69b71e79fbcc5252c06e6aac5d435d52b；54文件匹配Git blob与SHA256 | third_party/bumble、references/bumble/source-lock.json |
-| 原厂资料固定 | SDK原包哈希、103个所需文档/消息/示例/URDF文本；固件版本仍为null | references/factory/manifest.json |
-| 论文归档 | 用户原文件逐字节复制并记录SHA256 | references/paper/ |
-| 旧模块审阅 | 初始28文件保持完整；补齐11个静态导入依赖，各有来源哈希 | references/yuanzai/dependencies/manifest.json |
-| 8技能映射 | 原厂优先路径、上游对应类、旧模块、缺口与验收证据 | docs/SKILL_INTERFACE_MAP.md、configs/skills.json |
-| 接口契约 | 区分公开SDK与旧项目固件扩展；首次只读采集项目明确 | docs/FACTORY_INTERFACE_CONTRACT.md |
-| 正式试验计划 | BUMBLE70、COME70、IM30，共170个计划试次；70个物理场景待配置，无伪造结果 | configs/experiment_plan.json |
-| 定位记录检查 | 已实现离线JSON一致性检查，不导入ROS，不产生运动 | src/lumina/platform/localization.py |
-| 软件验证 | P0批次10项合成记录测试通过；资料哈希、八技能类映射、方法/场景计数与跨方法配对验证通过 | runs/20261105_p0_source_audit_001/verification.json及localization-tests.json |
-| P1只读采集器 | inventory记录图和接口定义；localization在类型匹配后订阅状态、查询GetCurrentMap并导出检查记录；不发布控制命令 | src/lumina/platform/ros_capture.py、docs/READONLY_CAPTURE.md |
-| P1采集契约和打包 | 固定只读端点与类型候选；9个源文件打包，凭据与其他项目资源不进入包；SHA256和包内逐文件哈希核验 | configs/readonly_capture.json、runs/20261105_p1_readonly_001/delivery.json |
-| P1离线验证 | 总计23项通过，0失败/错误；包含合成转换、读取边界、包完整性；Python3.10语法检查通过 | runs/20261105_p1_readonly_001/tests.json |
-| Windows SSH部署/回收 | plan、configure、capture、fetch四个入口；包校验、主机指纹、逐文件读回、真实退出码、失败回执及只回收不重跑 | tools/ssh_readonly.py、docs/WINDOWS_SSH.md |
-| 私有凭据读取 | 当前Windows用户可读取两个板卡的DPAPI配置，密码未输出或上传；没有发起认证 | runs/20261105_p1_ssh_001/credential-check.json |
-| SSH批次离线验证 | 整体37项测试通过，0失败/错误/跳过；模拟SSH/SFTP，无网络；Python3.10语法检查通过 | runs/20261105_p1_ssh_001/tests.json |
-| P3 冻结观测与决策 | 配准 RGB-D、按时校验的 optical→base 变换、SoM、原版两阶段提示词及八项技能参数校验；推物单独回放方向选择 | src/lumina/observation.py、src/lumina/bumble_prompts.py、docs/P3_REPLAY.md |
-| P3 离线验证 | 8 条技能路径通过，8 个非法输入按预期拒绝，1 个缺回复案例停在待回复；全量 40 项测试通过，P3 新增 3 项测试在 Python 3.10.19 通过 | runs/20261106_p3_replay_001/summary.json、unittest.log、replay-python310.log |
-| GSAM 环境核查 | RTX 4060 Laptop GPU；默认 Python 导入 PyTorch 时 CUDA DLL 加载失败。现有 `torch_gpu` 和 `lerobot` 的 CUDA 张量检查通过，均缺 GroundingDINO 与 SAM-HQ；项目的上游快照无权重，当前未设置 SAM_CKPT_PATH | runs/20261106_p3_replay_001/gsam-environment.json |
-| P3 GSAM 源码与环境 | Grounded-SAM 提交 126abe633ffe333e16e4a0a4e946bc1003caf757 及两个源码树已核验。项目 `.venv/gsam` 导入模型模块、运行 BUMBLE 图像变换和掩码合并、通过 CUDA 张量检查和 pip check。当前 DINO CUDA 扩展缺失，开发运行方案为 CPU DINO + CUDA HQ-SAM | configs/gsam.json、configs/gsam-requirements.txt、runs/20261106_p3_gsam_002/gsam-runtime.json |
-| P3 GSAM 回放入口 | 可从无实例掩码的冻结 RGB-D 生成分割，保留空检测时的原版场景备用查询和电梯按钮查询，保存掩码、查询与资产哈希。全量 43 项测试通过，独立环境 6 项回放测试通过，使用模拟分割进行决策链集成验证 | src/lumina/gsam.py、tools/replay_bumble.py、runs/20261106_p3_gsam_002/unittest-final.log、replay-installed.log |
-| P3 模型资产 | 五个配置与分词文件已按固定发布版本核验，BERT 分词离线通过。Swin-B、ViT-B 和 BERT 权重已固定发布方 SHA256，续传暂存约 80 MB。最新预检确认仅缺三份完整权重，待下载和校验后加载 | tools/fetch_gsam_assets.ps1、runs/20261106_p3_gsam_002/asset-progress.json、model-metadata.json、preflight-final/result.json |
-| P3 权重续传和开发样本 | 三份断点累计 794,393,100 / 1,757,842,828 字节，末次镜像请求均返回 HTTP 429。DINO 官方 Release 小范围响应前缀与已有断点一致，传输超时。已保存本地开发照片；照片输入通过几何预检后因权重不齐停止 | runs/20261106_p3_gsam_003/summary.json、photo-preflight/result.json |
-| P3 原厂 RGB/点云离线转换 | 用已记录的坐标变换将点云投到原厂校正 RGB，按最近表面生成光轴 Z，记录源时间与输入哈希。合成测试确认输出可由正常回放入口读取，能拒绝过期变换、错误 frame、标定尺寸不符和未校正图像。全量 45 项测试通过 | tools/freeze_t1_rgbd.py、docs/P3_REPLAY.md、runs/20261106_p3_gsam_003/factory-freeze/result.json、unittest.log |
-| P3 权重及自动续传 | Swin-B、ViT-B、BERT 三份权重共 1,757,842,828 字节，全部通过锁定 SHA256。脚本对限流和短时连接错误自动从断点续传，模拟验证了 Retry-After、部分写入和校验后启用 | tools/fetch_gsam_assets.ps1、runs/20261106_p3_gsam_004/fetch-result.json、retry-test.json |
-| P3 本机真实分割 | Windows 上 CPU GroundingDINO 与 CUDA HQ-SAM 用真实权重从开发照片生成 1 个实例掩码和 SoM 提示图。DINO 加载缺失键 0、额外键 2，保存在回执。同一掩码在无深度时拒绝记录回复，在合成 1.2 m 深度下通过参数回放。全量 45 项测试通过 | runs/20261106_p3_gsam_004/summary.json、photo-inference/result.json、unittest.log |
-| P1 首联连通性 | 用户提供的大脑板候选地址 192.168.5.57 有 ICMP 响应，TCP 22 可连且返回 SSH 标识。首次 keyscan 无响应，后续 Paramiko 握手取得 Ed25519 主机指纹，与旧地址 192.168.5.77 的本机记录不一致。等待独立核验，未登录或上传 | runs/20261106_p1_firstlink_001/connectivity.json、negotiated-host-key.json |
-| P3 历史 T1 校正 RGB | 从旧项目 2026-11-01 的归档复制一张实际校正 RGB，源与目标 SHA256 一致；GSAM 实际分割得到 4 个实例。此样本只有原 RGB 图用于推理，深度和新开机状态另采 | runs/20261106_p3_t1_historical_001/result.json、instances-overlay.png |
-| P1 运控板真机首联 | 用户本地终端和 SSH 主机指纹一致。设备报告 RK3576、Ubuntu 22.04.5、ROS2 Humble，且同板拥有 10.1.1.100 和 192.168.5.57；记录为运控板。大脑板候选 10.1.1.101 经运控板 SSH 通道可握手，尚待独立指纹核验 | runs/20261106_p1_firstlink_002/board-identity.json、brain-route-probe.json |
-| P1 ROS 图真机盘点 | 首包在自建 ROS context 中误用了全局执行器，远端退出 1；改为同 context 的显式执行器后退出 0，回收 238 个话题、632 个服务及采集元数据。全量 45 项测试通过 | runs/20261106_p1_firstlink_002/boards/motion_control/console.stderr.txt、runs/20261106_p1_firstlink_003/boards/motion_control/capture/graph.json |
-| P3 新开机后的运控板感知试采 | ROS 图中发现 /percep/stereo/right、/percep/cloud 与 TF。运行只读订阅，12 秒内 RGB 和点云回调均为 0，DDS 输出序列长度异常；缺少现场帧和当前内参，待在大脑板复采 | tools/collect_t1_rgbd.py、runs/20261106_p3_t1_live_001/capture.json、transfer.json |
-| P1 大脑板真机首联 | 运控板已有的已知主机记录与 10.1.1.101 公钥匹配。双重指纹核验后经运控板登录 Jetson Orin Nano，回收 214 个话题和 512 个服务。运控板补读 NaviState 成功，SlamState 和 GetCurrentMap 的 ROS CLI 展开嵌套 IDL 时出错。全量 45 项测试通过 | runs/20261106_p1_firstlink_003/brain-pin-local-record.json、interface-followup.json；runs/20261106_p1_firstlink_004/boards/brain/capture/graph.json、unittest.log |
-| P1 大脑板本地终端核验 | 用户提供的 jetson 本地终端输出证实 10.1.1.101 和 Ed25519 指纹均与 SSH 握手及运控板已知主机记录一致 | runs/20261106_p1_firstlink_004/brain-console-verification.json |
-| P3 大脑板原厂感知复采 | 本次启动日志给出 640×480 校正内参和 StereoPublish ON。使用感知进程实际 DDS 配置及 RELIABLE / TRANSIENT_LOCAL QoS 后仍收到 0 帧。相机驱动日志有两路连续帧，percep 日志记录双目图像不可用。现场 RGB-D 和采集时刻 TF 验收未通过 | runs/20261106_p1_firstlink_004/stereo-calibration-probe.json、perception-process-probe.json、hal-camera-probe.json；runs/20261106_p3_t1_live_004/capture.json |
-| P3 原厂 RGB-D 恢复 | 用户按原厂顺序重启 `hal_camera` 和 `percep`，两模块均 Running。大脑板复采 RGB 640×480 和 74,876 个点，两路同为 `head_stereo_right`、时间差 0 ns；原始字节和内参日志归档 | runs/20261106_p3_t1_live_005/restart-observation.json、capture.json、transfer.json |
-| P3 首个真实 T1 RGB-D 样本 | 同一光学坐标系的点云投影得到 74,589 个有效深度像素；原始方向真实 GSAM 得到 1 个掩码。TF 复查确认两个双目 frame 均未出现，厂商外参的 `stereo_right` 与校正图像的 `head_stereo_right` 仍待对应。全量 46 项测试通过 | runs/20261106_p3_t1_live_005/camera-frame-only/result.json、tf-frame-inventory.json、static-calibration-probe.json、unittest.log |
-| P3 倒置图像验证 | 现场图像倒置，旋转 180° 后生成直立 SoM 图，并将模型掩码转回原像素网格再读深度。得到 1 个实例，掩码内 10,730 个像素有深度，目标框中心无深度，保持参数拒绝条件 | runs/20261106_p3_t1_live_005/camera-upright/result.json、som.png |
-| P1/P3 A 几何交付 | 同步标定诊断、采集时刻状态数值关联及真机只读证据。标定链离线复算差约 2.896 mm 和 1.070°，采集时刻的底盘变换仍待验收 | reports/20261107_A_geometry.md、docs/A_GEOMETRY_ACCEPTANCE.md、runs/20261109_p1_p3_handoff_sync_001/stereo-chain.json |
-| P3 B 感知决策交付 | 同步 CPU GSAM、相机系深度复核和 ACE 调用适配。两阶段归档回复与原始 ACE 响应一致，本地参数回放通过。CPU 实际重跑归档 T1 图，掩码 SHA256 与 B 的结果相同 | reports/20261107_B_reasoning.md、runs/20261109_p1_p3_handoff_sync_001/verification.json |
-| P1/P3 合并验证 | 同步时 166 个文件通过 SHA256 核对，59 项本地测试通过。按用户要求撤回 FoundationPose 论文副本，保留其余 165 个交付文件（含 22 个运行的历史证据） | runs/20261109_p1_p3_handoff_sync_001/manifest.json、unittest.log |
-| P3 外参离线核验 | 原厂候选校核与独立拟合共用同一误差判据。4 个合成 CLI 用例符合预期，新增 5 项测试，全量 64 项通过。实际技能容差、三维参考点和真机外参仍待验收 | tools/check_t1_extrinsics.py、runs/20261109_p3_extrinsics_offline_001/verification.json、unittest.log |
-| P3 T1 Agent 任务回放 | 六步合成回放通过。失败反馈进入下一步选择提示，乘梯反馈与目标楼层相符后更新楼层。时间线展示 SoM、技能参数和预录反馈。全量 66 项测试通过，真机长程任务仍待验收 | tools/replay_t1_agent.py、runs/20261109_p3_agent_preview_001/replay/index.html、verification.json |
-| P3 标定现场取点 | 复用原厂 RGB/点云投影，从图像标记提取对应原始 XYZ 和点云序号。历史真机归档的显示 RGB 和深度逐像素一致，已复核单点并拒绝空点。全量 68 项测试通过，实际标靶测量与底盘外参验收待现场 | tools/sample_t1_target.py、runs/20261109_p3_target_sampling_001/verification.json |
-| P3 相机恢复与真机标靶试采 | 两个原厂进程均换 PID，复采得到 640×480 校正右目和 73,765 点，时间差 0 ns。启动日志确认本次内参，选中角点有一个原始点云对应点。状态在图像前后 −6.187/+13.713 ms 报告静止，时钟一致性和底盘测量待核。68 项回归通过 | runs/20261109_p3_target_trial_003_recovery/result.json、unittest.log；runs/20261109_p3_target_trial_003/checkerboard-point/result.json |
-| P3 双足标靶只读试采 | 640×480 右目原图正向，与 69,119 个点同时间戳。相邻状态均为双足 `form=2`、`BIPED_LOCOMOTION_WBC`、静止，时钟一致性待核。棋盘已入镜且区域有投影点，角点独立测量和右目到底盘变换待验收 | runs/20261109_p3_standing_trial_001/summary.json、right-native.png |
-| P3 双足近距标靶取点 | 右目与 68,837 点同时间戳，前后状态均为双足静止。识别 88 个棋盘内角点，22 个角点像素有唯一原始投影点，已标记并提取其中第 5 行第 6 列。机载 URDF 中四髋滚转关节原点均值为 `base_link` 原点，实物对应和独立 XYZ 待核 | runs/20261109_p3_standing_trial_002/summary.json、chessboard-detection.json、base-reference-model.json |
-| P3 站立位姿采集 | 25 帧 RGB-D 均通过棋盘检测与数值时间戳包围。最大位姿包围 21.493 ms，最大配对转角 0.66°，自然微动无法稳定约束六自由度外参 | runs/20261109_p3_standing_sync_001/summary.json、paired-diagnostics.json |
-| P3 外参网页采集 | 本机网页自动预览、筛选、保存和计数。真机预览符合保存条件，正式批次仍为 0 条。离线复跑核对保存、姿态重复拒绝、恢复计数与达到 30 条停止，已有 68 项回归通过 | tools/t1_calibration_web.py、runs/20261109_p3_web_cal_001/live-verification.json、offline-verification.json |
-| P3 网页采集提速 | 复用 SSH 和板端 ROS 订阅，传输前后校验原始帧。实机单次旧取帧 20.75 秒，持续连接三次 0.67–0.83 秒。新版网页冷启动预览 8.50 秒，下一轮端到端 0.78 秒且符合保存条件。原清单及 16 条路径核对一致，68 项回归通过 | runs/20261109_p3_web_latency_001/benchmark.json、cutover-after.json、unittest.log |
-
-复查命令：python tools/verify_project.py；定位软件测试：python -m unittest discover -s tests -v。这些结果不代表原项目已安装、技能已真机实现或定位已修复。
-
-当前推荐交付由 configs/readonly_delivery.json 指向 20261106_p1_firstlink_003 的显式执行器包。该包已在两板通过 inventory 图盘点；此前包、失败回执及清单保留在各自运行目录。
-
-两板已核验目标均保存到本机私有配置。Windows 端复用 Paramiko 2.8.1，大脑板通过 `--via-motion-control` 使用运控板的 SSH 通道。
-
-当前采集器只转换已确认的map/base_link定位语义；未知frame保留原始消息并判缺失，不用最新TF强行转换。消息/服务类型缺失或不唯一时不猜测；GetCurrentMap是唯一应用查询服务，不启动原厂程序、不建图、不切图、不修改原厂配置。固件版本未获得时仍为null。
-
-## 源码审阅发现
-- 原项目绑定ROS1/TIAGo；setup.py包筛选与代码目录不一致，尚未运行安装。
-- 部分技能执行有人工确认/暂停；电梯模型楼层解析失败后可要求人工输入。不能把原入口直接称为无人干预执行。
-- 电梯使用原腕部力反馈，不能将该阈值直接映射到T1关节effort。
-- 原库未包含原始OfflineSkillDataset/完整地标数据、完整独立离线评测脚本或专门命名的COME入口；相关资源和协议仍需补全。
-- 原厂导航/地图扩展消息不在公开SDK包内，需核对本机固件定义。
-
-## 旧项目可沿用的历史事实
-- 2026-11-02旧部署记录报告校正右目、点云配对及关节反馈可读；不是本轮新的实测。
-- 2026-10-30记录报告原厂双臂预置动作与空载短步约0.141m、收臂通过；带载推椅尚未验收。
-- 原厂导航曾完成短距离执行与反馈测试；完整椅后任务及新图导航未验收。
-- 新图已加载，最新记录定位仍kRecovering。版本18连续TF候选失败并回退，不作为默认方案。
-
-## 待解决依赖
-1. 以已保存的办公室到电梯厅任务版本 1 重试整趟实机运行，检查每步原厂速度及里程计反馈。下一次示教再验证新版精细对时。
-2. 新版多流学习、原厂语音召回与工具分发待同一次真实示教联合验收。上肢运行需验证大脑板的实时关节反馈可用性。若仅运控板能取实测反馈，补板间只读反馈链。现场核对需要的模式切换、WBC 高度反馈以及 TTS 终态消息定义和关联结果。
-3. 首个现场任务由用户示教决定。视觉导航需核对实时 RGB-D 和原厂运动反馈；选择地图到点时再核对当前地图、重定位和到达反馈。
-4. 若选用接触、夹爪、带载或乘梯任务，单独核对相关模式、工具、左右映射、坐标系和现场成功反馈。历史高精度外参与决策回放暂缓，按技能需要再恢复。
-
-## 已确定约束
-两块板的 SSH 账号已由用户提供，用户名均为 run；密码保存在本机 DPAPI 加密私有配置。两板分别完成独立指纹核验。
-
-Windows 负责开发和 SSH/SCP 管理，ROS2 采集程序在机器人端运行。当前真机授权范围为身份核验和只读采集。运动、定位恢复和原厂模块管理依照各自现场授权。
+2026-11-05 至 2026-11-22 的历史记录已完整归档至 [历史状态归档（2026-11-05 至 2026-11-22）](history/STATUS_ARCHIVE_20261105_20261122.md)。

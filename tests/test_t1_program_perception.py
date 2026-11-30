@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from lumina.t1_program_perception import ProgramPerception
+from lumina.t1_program_perception import ProgramPerception, permanent_observation_error
 from lumina.t1_teaching_program import cell_action, validate_program
 
 
@@ -31,6 +31,17 @@ def test_pickup_cannot_replace_a_missing_fact_with_arm_holding():
     ]}
     with pytest.raises(ValueError, match='bag_supported'):
         validate_program(PROGRAM, [incomplete], mapped=True)
+
+
+def test_departure_clear_is_a_pickup_specific_fact_from_the_local_grid():
+    check = {'model': 'local-passage-grid', 'facts': {'departure_clear': True},
+             'settings': {'from_frame': 'F14', 'to_frame': 'F15'}}
+    pickup = {**PICKUP, 'evidence_checks': [PICKUP['evidence_checks'][0], check]}
+    assert validate_program(PROGRAM, [pickup], mapped=True) == PROGRAM
+    from lumina.t1_program_perception import validate_evidence_checks
+
+    with pytest.raises(ValueError, match='departure_clear'):
+        validate_evidence_checks({'kind': 'operation', 'evidence_checks': [check]})
 
 
 def test_board_evidence_step_cannot_prompt_for_confirmation_first():
@@ -83,6 +94,28 @@ def write_registry(path, models):
     destination.write_text(json.dumps(models), encoding='utf-8')
 
 
+@pytest.mark.parametrize(('change', 'state'), [
+    ({'capture_ns': None, 'facts': {'bag_supported': None}}, 'no_fresh_frame'),
+    ({'capture_ns': 99}, 'outside_observation_window'),
+    ({'request_id': 'previous'}, 'unmatched_observation'),
+    ({'capture_ns': None, 'facts': {'bag_supported': True}}, None),
+])
+def test_reobserve_only_discards_unusable_evidence(tmp_path, change, state):
+    write_registry(tmp_path, {'handoff': {'port': 18201, 'timeout_s': 1}})
+    calls = []
+
+    def endpoint(port, request, timeout):
+        calls.append(request['request_id'])
+        return {**request, 'capture_ns': 150, 'facts': {'bag_supported': True}, **change}
+
+    result = observed(ProgramPerception(tmp_path, endpoint=endpoint),
+                      [{'model': 'handoff', 'facts': {'bag_supported': True}}], retry_transient=True)
+    assert len(calls) == 1
+    assert result['status'] == 'unknown' and result['evidence_ns'] is None
+    assert result['receipts'][0].get('status') == state
+    assert bool(permanent_observation_error(result)) == (state is None)
+
+
 def observed(perception, checks, **options):
     return perception.check(checks, run_id='same-run', step=3, target='接袋点',
                             after_ns=100, now_ns=lambda: 300, **{'cancelled': lambda: False, **options})
@@ -107,7 +140,7 @@ def test_distinct_settings_for_same_local_provider_keep_independent_evidence(tmp
     assert len({row['request_id'] for row in result['receipts']}) == 2
 
 
-@pytest.mark.parametrize('fault', ['truncated', 'bad_status', 'drip', 'bad_timeout', 'cancel'])
+@pytest.mark.parametrize('fault', ['truncated', 'bad_status', 'drip', 'bad_timeout', '404', 'cancel'])
 def test_one_http_failure_does_not_kill_the_run_or_delay_another_model(tmp_path, fault):
     waiting = Event()
     stopped = Event()
@@ -128,6 +161,9 @@ def test_one_http_failure_does_not_kill_the_run_or_delay_another_model(tmp_path,
                 return
             if fault == 'bad_status':
                 self.wfile.write(b'not an HTTP status\r\n')
+                return
+            if fault == '404':
+                self.send_error(404)
                 return
             self.send_response(200)
             self.send_header('Content-Length', '80')
@@ -173,7 +209,13 @@ def test_one_http_failure_does_not_kill_the_run_or_delay_another_model(tmp_path,
             assert monotonic() - started < .8
             assert result['verified'] is False
             assert result['facts'] == {'bag_supported': None, 'departure_clear': True}
-            assert result['receipts'][0]['retryable'] is (fault != 'bad_timeout')
+            permanent = fault in ('bad_timeout', '404')
+            assert result['receipts'][0]['retryable'] is not permanent
+            error = permanent_observation_error(result)
+            if permanent:
+                assert 'faulty' in error and result['receipts'][0]['error'] in error
+            else:
+                assert error is None
             assert calls == (['healthy'] if fault == 'bad_timeout' else ['faulty', 'healthy'])
             if fault == 'drip':
                 assert stopped.wait(.8)
@@ -221,6 +263,43 @@ def test_individually_fresh_observations_need_a_joint_handoff_time(tmp_path, end
     assert result['coherent'] is expected
     assert result['verified'] is expected
     assert result['evidence_ns'] == (220 if expected else None)
+
+
+@pytest.mark.parametrize(('stamps', 'timed_out', 'verified', 'evidence_ns'), [
+    ([(170, True), (192, True)], True, False, None),
+    ([(205, False), (225, True)], False, True, 225),
+    ([(221, False), (225, False)], True, False, None),
+    ([(210, True), (225, False)], True, False, None),
+    ([(225, True)], True, False, None),
+])
+def test_departure_grid_needs_latest_clear_update_after_verified_handoff(
+        tmp_path, stamps, timed_out, verified, evidence_ns):
+    from lumina.t1_program_perception import departure_grid_observation, departure_handoff_time, observation_key
+
+    write_registry(tmp_path, {'handoff-s-v1': {'port': 18201, 'timeout_s': 1}})
+    grid = {'model': 'local-passage-grid', 'facts': {'departure_clear': True},
+            'settings': {'from_frame': 'F14', 'to_frame': 'F15'}}
+    checks = [grid, PICKUP['evidence_checks'][0]]
+
+    def endpoint(_port, packet, _timeout):
+        return dict(request_id=packet['request_id'], model=packet['model'], capture_ns=200,
+                    valid_from_ns=180, valid_through_ns=200, facts=dict.fromkeys(packet['facts'], True))
+
+    def gather(receipts):
+        snapshots = [{'capture_ns': stamp, 'passage_clear': clear, 'details': {}} for stamp, clear in stamps]
+        after_ns = departure_handoff_time(receipts)
+        observation = departure_grid_observation(snapshots, after_ns, now_ns=225)
+        return {**observation, 'error': 'still blocked'} if timed_out else observation
+
+    result = observed(ProgramPerception(tmp_path, endpoint=endpoint), checks, coherent=True,
+                      local_observations={observation_key(grid): gather})
+    assert result['verified'] is verified and not result['coherent']
+    assert permanent_observation_error(result) is None
+    assert result['evidence_mode'] == 'staged_departure'
+    assert result['evidence_ns'] == evidence_ns
+    if verified:
+        assert result['receipts'][0]['capture_ns'] == 225
+        assert result['receipts'][0]['departure_after_ns'] == 200
 
 
 def test_known_reverse_fact_can_select_the_saved_branch_without_codex(tmp_path):

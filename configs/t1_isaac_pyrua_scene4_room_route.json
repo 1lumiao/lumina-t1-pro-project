@@ -1,0 +1,293 @@
+{
+  "static_mesh_root": "/Scan",
+  "scan_floor_z": 0.01,
+  "scan_floor_patch": [
+    -3.61,
+    -0.22,
+    1.43,
+    11.6
+  ],
+  "base_height_m": 0.715,
+  "front_optical_height_m": 0.42,
+  "navigation_radius_m": 0.28,
+  "observer": [
+    1.2,
+    -1.65,
+    4.65,
+    123.0,
+    59.0
+  ],
+  "navigation_bounds": [
+    -3.53,
+    -0.21,
+    1.34,
+    11.62
+  ],
+  "navigation_obstacles": [
+    [
+      -3.53,
+      0.78,
+      -2.61,
+      3.39
+    ],
+    [
+      -3.53,
+      3.89,
+      -2.64,
+      4.31
+    ],
+    [
+      -1.22,
+      3.74,
+      1.34,
+      6.26
+    ],
+    [
+      -2.57,
+      6.27,
+      1.34,
+      7.19
+    ],
+    [
+      -3.53,
+      7.92,
+      -3.08,
+      10.93
+    ],
+    [
+      -1.65,
+      8.18,
+      -0.63,
+      11.62
+    ],
+    [
+      0.67,
+      8.16,
+      1.34,
+      11.62
+    ]
+  ],
+  "stations": {
+    "issuer": [
+      0.32,
+      0.24,
+      1.95
+    ],
+    "reception": [
+      -0.49,
+      1.46,
+      1.5707963267948966
+    ],
+    "printer": [
+      -2.15,
+      3.06,
+      1.5707963267948966
+    ],
+    "meeting_door": [
+      0.06,
+      7.64,
+      1.5707963267948966
+    ],
+    "meeting_dropoff": [
+      0.01,
+      10.53,
+      1.3
+    ]
+  },
+  "arm_skill": {
+    "source": "取外卖 v4 / verified_map_stop / F08 / upper_pose",
+    "source_task_sha256": "bb857f787683d81600a03a0423c6bc49d0bef621ac1d890cc97dc183388d291b",
+    "forearm_link": "FR_KNEE_Link",
+    "joint_targets_rad": {
+      "FR_HIP_ROLL_Joint": 0.031,
+      "FR_HIP_PITCH_Joint": 2.636,
+      "FR_KNEE_Joint": 0.587
+    },
+    "asset_joint_zero_rad": {
+      "FR_HIP_PITCH_Joint": 1.5707963267948966
+    },
+    "max_velocity_rad_s": 0.49,
+    "hold_span_limit_rad": 0.035,
+    "carry_joint_targets_rad": {
+      "FR_HIP_ROLL_Joint": -0.269,
+      "FR_HIP_PITCH_Joint": 2.286,
+      "FR_KNEE_Joint": 0.587
+    }
+  },
+  "props_options": {
+    "arm_reception_offset": [
+      0.6,
+      0.47
+    ],
+    "reception_desk": [
+      -1.39,
+      1.03,
+      0.0
+    ],
+    "printer_object_xy": [
+      -1.52,
+      3.63
+    ],
+    "door_geometry": {
+      "center_xy": [
+        0.02,
+        8.39
+      ],
+      "width_m": 1.05,
+      "height_m": 1.75,
+      "floor_z": 0.267,
+      "yaw": 1.5707963267948966
+    },
+    "people": {
+      "Receptionist": [
+        -1.47,
+        2.02,
+        0.0
+      ],
+      "Recipient": [
+        -0.1,
+        11.47,
+        -1.5707963267948966
+      ]
+    },
+    "people_visuals": {
+      "Receptionist": "../people/renderpeople/rp_mei_posed_001_front.usdc",
+      "Recipient": "../people/renderpeople/rp_dennis_posed_004_front.usdc"
+    },
+    "handoff_envelope": [
+      0.26,
+      0.38
+    ]
+  },
+  "minimum_room_span_m": 9.0,
+  "parking_damping": 35.0,
+  "station_tolerances": {
+    "reception": [
+      0.21,
+      0.3
+    ],
+    "printer": [
+      0.24,
+      0.34
+    ],
+    "meeting_door": [
+      0.16,
+      0.3
+    ],
+    "meeting_dropoff": [
+      0.2,
+      0.3
+    ]
+  },
+  "navigation_guides": {
+    "printer:meeting_door": [],
+    "meeting_door:meeting_dropoff": [
+      [
+        0.1,
+        8.1
+      ],
+      [
+        0.1,
+        8.45
+      ],
+      [
+        0.1,
+        8.84
+      ],
+      [
+        0.08,
+        9.2
+      ],
+      [
+        0.05,
+        9.74
+      ]
+    ]
+  },
+  "scan_threshold_ramp": {
+    "x_limits": [
+      -0.61,
+      0.63
+    ],
+    "y_z": [
+      [
+        7.68,
+        0.01
+      ],
+      [
+        8.21,
+        0.267
+      ],
+      [
+        8.56,
+        0.267
+      ],
+      [
+        9.18,
+        0.01
+      ]
+    ]
+  },
+  "navigation_stopovers": {
+    "printer:meeting_door": [
+      {
+        "pose": [
+          -2.58,
+          5.26,
+          2.0
+        ],
+        "via": [
+          [
+            -2.22,
+            3.72
+          ],
+          [
+            -2.17,
+            4.25
+          ],
+          [
+            -2.38,
+            4.76
+          ]
+        ],
+        "tolerances": [
+          0.19,
+          0.3
+        ]
+      },
+      {
+        "pose": [
+          -2.44,
+          7.76,
+          0.0
+        ],
+        "via": [
+          [
+            -2.82,
+            5.71
+          ],
+          [
+            -3.12,
+            6.15
+          ],
+          [
+            -3.13,
+            6.57
+          ],
+          [
+            -3.12,
+            7.1
+          ],
+          [
+            -2.92,
+            7.59
+          ]
+        ],
+        "tolerances": [
+          0.17,
+          0.3
+        ]
+      }
+    ]
+  }
+}

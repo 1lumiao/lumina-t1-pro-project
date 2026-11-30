@@ -123,6 +123,7 @@ class BoardRun:
         return [event for event in events if event["event"] in
                 ("motion_feedback", "step_completed", "task_selected", "dialogue_decision_requested", "map_localized", "route_plan",
                  "decision", "action_block", "stage_check", "navigation_segment", "navigation_recovery", "navigation_progress",
+                 "program_handoff_wait",
                  "voice_armed", "voice_recalled", "camera_health")]
 
     def commit_events(self, folder):
@@ -440,7 +441,19 @@ class LiveRunBridge:
         self.stop_intent = folder / "stop-intent.json"
         self.stop_acknowledged = read(self.stop_intent).get('board_acknowledged') is True
         self.arrival_upper_prepared = False
-        self.board_upper_peer = read(self.folder / 'board-release.json').get('upper_transport') == 'board'
+        self.board_upper_peer = False
+        self.board_upper_peer = self._uses_board_upper_peer()
+
+    def _uses_board_upper_peer(self):
+        if self.board_upper_peer:
+            return True
+        release_info = read(self.folder / 'board-release.json')
+        if 'upper_transport' in release_info:
+            return release_info.get('upper_transport') == 'board'
+        if 'release' in release_info:
+            return False
+        launch_info = read(self.folder / 'request.json')
+        return launch_info.get('operation', 'run') == 'run' and launch_info.get('execute') is True
 
     def _board(self):
         with self.link_lock:
@@ -560,7 +573,13 @@ class LiveRunBridge:
             if launch["task_session"]:
                 command += ["--task-session", launch["task_session"]]
             if launch["execute"]:
+                from lumina.t1_step_improvement import improvement_sources
+
                 command += ["--execute", "--upper-peer"]
+                sources = improvement_sources(self.folder.parent.parent / 'data' / 'teaching',
+                                              launch.get('task_session'), launch['cue'])
+                if sources:
+                    command += ['--improvement-sources', json.dumps(sources)]
                 self.board_upper_peer = True
                 release_file = self.folder / 'board-release.json'
                 write_packet(release_file, {**read(release_file), 'upper_transport': 'board'})
@@ -580,6 +599,8 @@ class LiveRunBridge:
         if action == "start":
             return self._start(source, command["launch"])
         if action == "next":
+            if self._uses_board_upper_peer():
+                self.board_upper_peer = True
             if self.board_upper_peer:
                 upper_io = None
             else:
@@ -863,7 +884,7 @@ class LiveRunBridge:
                 if result['status'] == 'cancelled':
                     result['stop_confirmed'] = (result.get('brain_stop_confirmed', result.get('stop_confirmed')) is True
                                                 and result['upper_stop']['stop_confirmed'])
-            if result["status"] == "learned":
+            if result["status"] in ("learned", "testable"):
                 package_folder = ROOT / "runs" / f"board_{self.run_id}"
                 package_folder.mkdir(exist_ok=True)
                 package = source.get("task.zip", 64 * 1024 * 1024)

@@ -28,6 +28,30 @@ def step_evidence_checks(step):
     return (*step.get('evidence_checks', ()), *step.get('after_action', {}).get('evidence_checks', ()))
 
 
+def held_pose_effect(definition, following, parameters):
+    """Use the taught effect, or the exposed forearm needed by a following pickup."""
+    if parameters.get('hold_s'):
+        return None  # An image cannot verify a prescribed joint dwell.
+    if 'after_action' in definition:
+        return definition['after_action']
+    if (not following or following.get('handoff_kind') != 'pickup'
+            or definition.get('action_completion') != 'tool_receipt'
+            or len(definition['action_block']['actions']) != 1):
+        return None
+    from .t1_factory_tools import UPPER_JOINT_NAMES
+    from .t1_handoff_observation import MODEL
+
+    if not any(c['model'] == MODEL and c['facts'].get('bag_supported') is True
+               for c in following.get('evidence_checks', ())):
+        return None
+    joints = parameters['targets'] if 'targets' in parameters else [parameters['joint']]
+    sides = {UPPER_JOINT_NAMES[name].split('_')[0] for name in joints}
+    if len(sides) == 1:
+        side = 'left' if sides == {'FR'} else 'right'
+        return {'evidence_checks': [{'model': MODEL, 'facts': {f'{side}_forearm_receive_ready': True}}]}
+    return None
+
+
 def mapped_passage_points(settings, route):
     points = []
     for reference in (settings['from_frame'], settings['to_frame']):
@@ -63,6 +87,8 @@ def validate_evidence_checks(step, *, missing_handoff_facts=None):
     checks = step.get('evidence_checks')
     if step['kind'] not in ('interaction', 'operation') or not isinstance(checks, list) or not checks:
         raise ValueError('verify_evidence 需要声明当前交互或操作步骤的 evidence_checks')
+    handoff = step.get('handoff_kind') or ('pickup' if step.get('operator_handoff_confirmation') else None)
+    grid_facts = {'passage_clear', 'departure_clear'} if handoff == 'pickup' else {'passage_clear'}
     seen = {}
     for check in checks:
         if (not isinstance(check, dict) or not {'model', 'facts'} <= check.keys() <= {'model', 'facts', 'settings'}
@@ -74,15 +100,14 @@ def validate_evidence_checks(step, *, missing_handoff_facts=None):
         if check['model'] == VISUAL_REFERENCE and (
                 len(check['facts']) != 1 or any(type(value) is not bool for value in check['facts'].values())):
             raise ValueError('同一个视觉参考区域须对应一个布尔事实')
-        if check['model'] == LOCAL_PASSAGE_GRID and (
-                check['facts'].keys() != {'passage_clear'} or type(check['facts']['passage_clear']) is not bool):
-            raise ValueError('局部代价图只提供 passage_clear 布尔事实')
+        if check['model'] == LOCAL_PASSAGE_GRID and (len(check['facts']) != 1 or
+                any(name not in grid_facts or type(value) is not bool for name, value in check['facts'].items())):
+            raise ValueError('局部代价图提供 passage_clear 布尔事实，departure_clear 只用于接袋')
         for name, value in check['facts'].items():
             if (not isinstance(name, str) or not IDENTIFIER.fullmatch(name) or name in seen
                     or not (type(value) is bool or isinstance(value, str) and value.strip())):
                 raise ValueError('事实名须唯一，预期值须为布尔值或非空文本')
             seen[name] = value
-    handoff = step.get('handoff_kind') or ('pickup' if step.get('operator_handoff_confirmation') else None)
     missing = sorted(fact for fact in HANDOFF_FACTS.get(handoff, ()) if seen.get(fact) is not True)
     if missing_handoff_facts is not None:
         missing_handoff_facts.extend(missing)
@@ -95,7 +120,7 @@ def validate_evidence_checks(step, *, missing_handoff_facts=None):
 
 
 def _remaining(deadline, cancelled):
-    if cancelled():
+    if cancelled and cancelled():
         raise InterruptedError('运行已取消')
     remaining = deadline - monotonic()
     if remaining <= 0:
@@ -103,14 +128,16 @@ def _remaining(deadline, cancelled):
     return remaining
 
 
-class _ObservationStream(RawIOBase):
+class ObservationStream(RawIOBase):
     """Apply the request deadline to each underlying read, including headers."""
 
-    def __init__(self, transport, deadline, cancelled):
+    def __init__(self, transport, deadline, cancelled=None):
         super().__init__()
         self.transport = transport
         self.deadline = deadline
         self.cancelled = cancelled
+        # Keep the socket readable when HTTPConnection sees "Connection: close".
+        self.reader = transport.makefile('rb', buffering=0)
 
     def makefile(self, mode):
         return BufferedReader(self)
@@ -118,9 +145,14 @@ class _ObservationStream(RawIOBase):
     def readable(self):
         return True
 
+    def close(self):
+        self.reader.close()
+        super().close()
+
     def readinto(self, buffer):
         while True:
-            self.transport.settimeout(min(_remaining(self.deadline, self.cancelled), .05))
+            remaining = _remaining(self.deadline, self.cancelled)
+            self.transport.settimeout(min(remaining, .05) if self.cancelled else remaining)
             try:
                 return self.transport.recv_into(buffer)
             except TimeoutError:
@@ -137,7 +169,7 @@ def local_model_call(port, packet, timeout, *, cancelled=lambda: False, path='/o
         connection.sock = transport
         connection.request('POST', path, data,
                            headers={'Content-Type': 'application/json', 'Connection': 'close'})
-        with HTTPResponse(_ObservationStream(transport, deadline, cancelled)) as response:
+        with HTTPResponse(ObservationStream(transport, deadline, cancelled)) as response:
             response.begin()
             if not 200 <= response.status < 300:
                 error = f'板载模型返回 HTTP {response.status}'
@@ -162,6 +194,16 @@ def model_address(device):
     return port, timeout
 
 
+def permanent_observation_error(observation):
+    if error := observation.get('registry_error'):
+        return f'板载模型登记无效：{error}'
+    for row in observation['receipts']:
+        if (row['model'] != LOCAL_PASSAGE_GRID and row.get('retryable') is False
+                and 'capture_ns' not in row and row.get('error')):
+            return f"{row['model']}：{row['error']}"
+    return None
+
+
 def _observation(receipts, expected, coherent):
     facts = dict.fromkeys(expected)
     windows = []
@@ -173,16 +215,56 @@ def _observation(receipts, expected, coherent):
     earliest = max((start for start, _ in windows), default=None)
     latest = min((end for _, end in windows), default=None)
     shared = earliest is not None and len(windows) == len(receipts) and earliest <= latest
+    gates = [row for row in receipts if 'departure_after_ns' in row]
+    handoff_ns = departure_handoff_time([row for row in receipts if 'departure_after_ns' not in row]) if gates else None
+    staged = (handoff_ns is not None and len(gates) == 1 and not gates[0].get('error')
+              and gates[0]['departure_after_ns'] == handoff_ns
+              and gates[0].get('capture_ns', 0) > handoff_ns)
     mismatch = any(value is not None and value != expected[name] for name, value in facts.items())
     verified = bool(facts) and not mismatch and all(value is not None for value in facts.values())
-    verified = verified and (not coherent or shared)
+    verified = verified and (staged if gates else not coherent or shared)
     result = {'verified': verified,
               'status': 'verified' if verified else 'mismatch' if mismatch else 'unknown',
               'facts': facts, 'receipts': receipts, 'coherent': shared,
-              'evidence_ns': latest if shared else None}
-    if coherent and windows and len(windows) == len(receipts) and not shared:
+              'evidence_ns': gates[0]['capture_ns'] if staged else latest if shared else None}
+    if (result['status'] == 'unknown' and not any(row.get('retryable') is False for row in receipts)
+            and any(row.get('status') in ('no_fresh_frame', 'outside_observation_window', 'unmatched_observation')
+                    or row.get('retryable') or None in row.get('facts', {}).values() for row in receipts)):
+        result['awaiting_observation'] = True
+    if gates:
+        if gates[0]['departure_after_ns'] is not None:
+            result['evidence_mode'] = 'staged_departure'
+        if gates[0].get('error'):
+            result['error'] = gates[0]['error']
+    elif coherent and windows and len(windows) == len(receipts) and not shared:
         result['error'] = '决定本次交接的观测没有相交的证据时段'
     return result
+
+
+def departure_handoff_time(receipts):
+    """Latch verified support and release from a single pickup observation interval."""
+    if not receipts or not all(row.get('verified') for row in receipts):
+        return None
+    facts = {name for row in receipts for name, value in row['facts'].items() if value is True}
+    if not {'bag_supported', 'giver_released'} <= facts:
+        return None
+    if max(row['valid_from_ns'] for row in receipts) > min(row['valid_through_ns'] for row in receipts):
+        return None
+    return max(row['capture_ns'] for row in receipts)
+
+
+def departure_grid_observation(snapshots, handoff_ns, *, now_ns):
+    """Check the latest actual grid after the stationary robot received the bag."""
+    details = {'source': 'factory_local_costmap'}
+    sample = snapshots[-1] if snapshots else None
+    if sample is not None:
+        details.update(sample['details'])
+        capture = sample['capture_ns']
+        if capture is not None and capture > handoff_ns and 0 <= now_ns - capture <= 1_000_000_000:
+            clear = sample['passage_clear']
+            return {'capture_ns': capture, 'facts': {'departure_clear': clear, 'passage_clear': clear},
+                    'departure_after_ns': handoff_ns, 'details': details}
+    return {'departure_after_ns': handoff_ns, 'details': details}
 
 
 class ProgramPerception:
@@ -220,18 +302,26 @@ class ProgramPerception:
 
     @staticmethod
     def _receipt(result, row, request, expected, now_ns):
-        if not isinstance(result, dict):
+        if (not isinstance(result, dict) or not isinstance(result.get('request_id'), str)
+                or not isinstance(result.get('model'), str)):
             return {**row, 'error': '板载模型回执格式无效', 'retryable': False}
         if isinstance(result.get('details'), dict):
             row['details'] = result['details']
         capture = result.get('capture_ns')
         start = result.get('valid_from_ns', capture)
         end = result.get('valid_through_ns', capture)
-        if (result.get('request_id') != request['request_id'] or result.get('model') != request['model']
-                or any(type(stamp) is not int for stamp in (start, capture, end))
-                or not start <= capture <= end <= now_ns() or capture < request['after_ns']
+        if result.get('request_id') != request['request_id'] or result.get('model') != request['model']:
+            return {**row, 'status': 'unmatched_observation', 'error': '模型回执不属于本次观测'}
+        # The camera returns an explicit empty window when its last processed frame expired.
+        # A new observation needs a new request id; a transport retry would replay the cached reply.
+        if ('capture_ns' in result and capture is None and start is None and end is None
+                and result.get('facts') == dict.fromkeys(expected)):
+            return {**row, 'status': 'no_fresh_frame'}
+        if (any(type(stamp) is not int for stamp in (start, capture, end)) or not start <= capture <= end
                 or not isinstance(result.get('facts'), dict)):
             return {**row, 'error': '板载模型回执与本次观测不一致', 'retryable': False}
+        if end > now_ns() or capture < request['after_ns']:
+            return {**row, 'status': 'outside_observation_window', 'error': '模型画面时间不在本次观测范围'}
         facts = {}
         for key, value in expected.items():
             observed = result['facts'].get(key)
@@ -239,6 +329,19 @@ class ProgramPerception:
                 isinstance(observed, bool) or observed.strip()) else None
         return {**row, 'capture_ns': capture, 'valid_from_ns': max(start, request['after_ns']),
                 'valid_through_ns': end, 'facts': facts, 'verified': facts == expected}
+
+    def _local_receipt(self, observed, request, expected, now_ns):
+        row = {'model': request['model'], 'request_id': request['request_id']}
+        if request['model'] == LOCAL_PASSAGE_GRID and 'departure_clear' in expected:
+            row['departure_after_ns'] = observed.get('departure_after_ns')
+            if observed.get('error'):
+                row['error'] = observed['error']
+        if observed.get('status') == 'no_fresh_frame':
+            return {**row, 'status': 'no_fresh_frame', 'error': observed['error']}
+        if observed.get('capture_ns') is None:
+            return {**row, 'error': observed.get('error', '本机观测缺少有效采样时间'),
+                    'details': observed.get('details', {}), 'retryable': False}
+        return self._receipt({**row, **observed}, row, request, expected, now_ns)
 
     def check(self, checks, *, run_id, step, target, after_ns, now_ns, cancelled,
               coherent=False, retry_transient=False, local_observations=None):
@@ -264,6 +367,7 @@ class ProgramPerception:
         local_observations = local_observations or {}
         receipts = []
         retries = []
+        deferred = []
         for key, (facts, settings) in grouped.items():
             if cancelled():
                 raise InterruptedError('运行已取消')
@@ -273,13 +377,12 @@ class ProgramPerception:
             if settings is not None:
                 request['settings'] = settings
             if key in local_observations:
-                row = {'model': model, 'request_id': request['request_id']}
                 observed = local_observations[key]
-                if observed.get('capture_ns') is None:
-                    row.update(error=observed.get('error', '本机观测缺少有效采样时间'),
-                               details=observed.get('details', {}), retryable=False)
-                else:
-                    row = self._receipt({**row, **observed}, row, request, facts, now_ns)
+                if callable(observed):
+                    deferred.append((len(receipts), request, facts, observed))
+                    receipts.append(None)
+                    continue
+                row = self._local_receipt(observed, request, facts, now_ns)
             else:
                 row = self._observe(registry.get(model), request, facts, now_ns, cancelled)
             if retry_transient and row.get('retryable'):
@@ -288,6 +391,11 @@ class ProgramPerception:
         for index, request, facts in retries:
             row = self._observe(registry[request['model']], request, facts, now_ns, cancelled)
             receipts[index] = {**row, 'previous_error': receipts[index]}
+        for index, request, facts, observe_local in deferred:
+            if cancelled():
+                raise InterruptedError('运行已取消')
+            observed = observe_local([row for row in receipts if row is not None])
+            receipts[index] = self._local_receipt(observed, request, facts, now_ns)
         result = _observation(receipts, expected, coherent)
         if registry_error:
             result['registry_error'] = registry_error

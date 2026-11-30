@@ -118,7 +118,7 @@ def train(args, device, rank):
         settings = {**env.cfg, "gpus": runner.gpu_world_size, "initial": str(args.initial),
                     "resume": str(args.resume) if args.resume else None, "iterations": args.iterations,
                     "policy": list(ARCHITECTURE), "algorithm": "PPO", "learning_rate": args.learning_rate}
-        (args.output / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
+        (args.output / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     runner.learn(args.iterations)
     if runner.is_distributed:
         torch.distributed.destroy_process_group()

@@ -8,3 +8,4 @@ timm==0.9.16
 supervision==0.18.0
 pycocotools==2.0.10
 opencv-python-headless==5.0.0.93
+paramiko>=3.4

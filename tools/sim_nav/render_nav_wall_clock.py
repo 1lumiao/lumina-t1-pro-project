@@ -15,12 +15,18 @@ PHASES = {
     "system2": "等待 InternVLA-N1 选点",
     "navdp": "等待 NavDP 规划",
     "lightnav": "等待 LightNav-0 规划",
+    "model": "等待 Codex 编写程序",
     "navdp_reference": "等待 NavDP 参考图规划",
     "reference_check": "核对示教参考画面",
     "decision": "处理模型结果",
     "camera": "切换机载视角",
     "motion": "执行运动",
     "terminal": "运行结束",
+    "导航至 issuer": "返回发令点",
+    "导航至 reception": "前往前台",
+    "导航至 printer": "前往打印机",
+    "导航至 meeting_door": "前往会议室门口",
+    "导航至 meeting_dropoff": "前往会议室交付点",
 }
 OUTCOMES = {
     "reached": "进入终点范围",
@@ -32,7 +38,7 @@ OUTCOMES = {
     "teaching_reached": "已匹配最后一张示教图",
     "teaching_unverified_stop": "模型停止，参考画面未匹配",
 }
-MODEL_PHASES = ("system2", "navdp", "lightnav", "navdp_reference")
+MODEL_PHASES = ("system2", "navdp", "lightnav", "navdp_reference", "model")
 WAIT_PHASES = ("init", *MODEL_PHASES)
 
 
@@ -71,9 +77,12 @@ def render_timeline(directory, title, font_path, fps, events, frame_count_source
             image.paste(picture, (0, header))
             draw = ImageDraw.Draw(image)
             draw.text((18, 7), title, font=font, fill="#ffffff")
-            timer = f"墙钟 {elapsed:6.2f} 秒  ·  仿真 {sim:5.2f} 秒" if wall_clock else f"仿真 {elapsed:5.2f} 秒"
+            timer = (f"墙钟 {elapsed:6.2f} 秒  ·  仿真 {sim:5.2f} 秒" if wall_clock
+                     else f"仿真 {elapsed:5.2f} 秒  ·  去掉推理等待")
             draw.text((18, 41), timer, font=small, fill="#d6e1ec")
-            state = PHASES.get(phase, phase) if wall_clock else "不含推理等待"
+            state = PHASES.get(phase, phase)
+            if not wall_clock and phase in WAIT_PHASES:
+                state = "准备执行"
             if wall_clock and phase in WAIT_PHASES:
                 state += f"  {elapsed - phase_started:.2f} 秒"
             if result:

@@ -801,6 +801,18 @@ def test_follow_recovers_owned_action_by_uuid_without_a_second_send(lost, monkey
     assert nav.last_follow_detail['terminal_receipt_source'] == 'factory_action_status'
 
 
+def test_receive_follow_status_matches_numpy_uint8_uuid():
+    from lumina.t1_native_navigation import FactoryNavigation
+
+    nav = FactoryNavigation.__new__(FactoryNavigation)
+    nav.follow_goal_id = S(uuid=module.np.arange(16, dtype=module.np.uint8))
+    nav.follow_goal_status = None
+    foreign = S(goal_info=S(goal_id=S(uuid=module.np.arange(1, 17, dtype=module.np.uint8))), status=4)
+    owned = S(goal_info=S(goal_id=S(uuid=module.np.arange(16, dtype=module.np.uint8))), status=2)
+    nav.receive_follow_status(S(status_list=[foreign, owned]))
+    assert nav.follow_goal_status == 2
+
+
 def test_follow_retries_lost_cancel_reply_only_for_the_same_action_uuid(monkeypatch):
     import sys
     from concurrent.futures import Future
@@ -1136,23 +1148,87 @@ def test_passage_evidence_checks_post_action_cells_on_the_same_local_map(
     assert not requests and nav.robot.motion_frames == 0 and 'door_open' not in result
 
 
-@pytest.mark.parametrize('id_first', [False, True])
-@pytest.mark.parametrize('delay', [0.1, 13.0])
-def test_factory_load_receipt_binds_identical_base_only_after_both_arrive(tmp_path, monkeypatch, controller, id_first, delay):
-    nav, requests, _, _ = controller
-    nav.map_id = '4'
-    nav.identity = {'map_id': '4', 'native_files': {}}
-    nav.expected = {'map_path': str(tmp_path / '4'), 'width': 2, 'height': 1,
+def test_departure_sampling_keeps_real_grid_updates_and_closes_on_cancel(controller, monkeypatch):
+    from concurrent.futures import Future
+    import sys
+
+    nav, requests, _, cancellation = controller
+    nav.identity.update(native_files={}, version='saved-version')
+    base = object(), 100
+    nav.require_bound_base = nav.poll_base = lambda: base
+    nav.local_costmap_tracks_unknown = lambda: True
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=2_000_000_000))
+    clock_stamp = lambda value: S(sec=value // 1_000_000_000, nanosec=value % 1_000_000_000)
+    calls, replies = [], []
+
+    def call_async(_):
+        replies.append(Future())
+        return replies[-1]
+
+    def create_client(_type, service):
+        calls.append(service)
+        return S(call_async=call_async, service_is_ready=lambda: True)
+
+    def publish(update, *, source=100, blocked=False):
+        grid = module.np.zeros((30, 30), dtype=module.np.uint8)
+        if blocked:
+            grid[12, 12] = 254
+        metadata = S(size_x=30, size_y=30, resolution=.05, origin=stamped_pose().pose,
+                     map_load_time=clock_stamp(source), update_time=clock_stamp(update))
+        replies[-1].set_result(S(map=S(header=S(frame_id='map', stamp=clock_stamp(2_000_000_000)),
+                                       metadata=metadata, data=grid.ravel())))
+        nav.robot.spin(.11)
+
+    nav.robot.node.create_client = create_client
+    nav.robot.node.destroy_client = lambda _: calls.append('closed')
+    monkeypatch.setitem(sys.modules, 'nav2_msgs.srv', S(GetCostmap=S(Request=S)))
+    with nav.departure_passage_samples([(.35, .55), (1.1, .55)], 1_600_000_000) as poll:
+        poll()
+        publish(1_500_000_000)  # New service reply and old grid update.
+        poll()
+        publish(1_700_000_000, source=99)  # Fresh update applied to the wrong map release.
+        poll()
+        publish(1_800_000_000)
+        poll()
+        publish(1_800_000_000)  # Duplicate read of the same actual update.
+        poll()
+        publish(1_950_000_000, blocked=True)
+        samples = poll(final=True)
+        assert [(row['capture_ns'], row['passage_clear']) for row in samples] == [
+            (1_800_000_000, True), (1_950_000_000, False)]
+        poll()
+        cancellation[0] = True
+        with pytest.raises(InterruptedError):
+            poll()
+    assert replies[-1].cancelled()
+    assert calls == [module.bound_costmap_service('local'), 'closed'] and not requests
+
+
+@pytest.fixture
+def cross_map(controller, tmp_path):
+    nav, *_ = controller
+    nav.map_id = '3'
+    nav.identity = {'map_id': '3', 'native_files': {}, 'version': 'saved'}
+    nav.expected = {'map_path': str(tmp_path / '3'), 'width': 2, 'height': 1,
                     'resolution': .05, 'origin': [0., 0., 0.]}
     nav.binding = module.MapLoadBinding(tmp_path, 'boot')
-    nav.binding.record({'map_id': '3', 'native_files': {}}, 1, 10)
+    nav.binding.record({'map_id': '4', 'native_files': {}}, 1, 10)
     nav._navigation_base_cells = module.np.array([100, 0])
     grid = S(header=S(frame_id='map', stamp=S(sec=0, nanosec=0)), data=[100, 0],
              info=S(width=2, height=1, resolution=.05, origin=stamped_pose().pose))
     nav.base_sample = grid, 10
     nav.robot.latest = {module.GLOBAL_MAP: (grid, 0.), module.SLAM: (S(state_msg='kLoc:kTracking'), 0.)}
-    current = ['3']
+    current = ['4']
     nav.current_map = lambda: current[0]
+    return nav, current, grid
+
+
+@pytest.mark.parametrize('initial_slam', ['kLoc:kTracking', 'kDefault'])
+@pytest.mark.parametrize('id_first', [False, True])
+@pytest.mark.parametrize('delay', [0.1, 13.0])
+def test_factory_load_receipt_binds_identical_base_only_after_both_arrive(cross_map, monkeypatch, initial_slam, id_first, delay):
+    nav, current, grid = cross_map
+    nav.robot.latest[module.SLAM] = S(state_msg=initial_slam), 0.
     monkeypatch.setattr(module.time, 'time_ns', lambda: 15)
     factory_calls, phases = [], []
     elapsed = 0.
@@ -1164,31 +1240,291 @@ def test_factory_load_receipt_binds_identical_base_only_after_both_arrive(tmp_pa
     def request(kind, service, configure=None):
         factory_calls.append(kind)
         assert not nav.binding.accepts(nav.identity, nav.expected, grid, nav.base_sample[1])
-        if kind == 'MMStartLocalization' and id_first:
-            current[0] = '4'
+        if kind in ('SwitchCurMap', 'MMStartLocalization'):
+            assert service == '/aimdk_5Fmsgs/srv/' + kind
+            value = S()
+            configure(value)
+            assert value.map_id == '3'
+        if kind == 'SwitchCurMap':
+            assert nav.robot.latest[module.SLAM][0].state_msg == 'kDefault'
+            if id_first:
+                current[0] = '3'
+            return S(header=S())
+        if kind == 'LoadNaviMap' and not id_first:
+            receive_base()
         return S(rlt_code=1, msg='ok')
 
     def spin(duration):
         nonlocal elapsed
-        if duration == .2 and not id_first:
-            receive_base()
-        if duration == .1:
-            elapsed += duration
+        elapsed += duration
+        if factory_calls == ['MMStopLocalization']:
+            nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), elapsed
+        if 'MMStartLocalization' in factory_calls:
             phases.append(duration)
             assert nav.binding.read()['source_ns'] == 0
-            if elapsed >= delay:
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), elapsed
+            if 'LoadNaviMap' in factory_calls and elapsed >= delay:
                 if id_first:
                     receive_base()
                 else:
-                    current[0] = '4'
+                    current[0] = '3'
 
     nav.request, nav.robot.spin = request, spin
     nav.retire_corrections = lambda source: factory_calls.append(('retire', source))
     monkeypatch.setattr(module.time, 'monotonic', lambda: elapsed)
     nav.load_selected(verify_previous=True, await_binding=delay > 12.)
-    assert factory_calls == ['LoadNaviMap', ('retire', 10), 'MMStartLocalization']
+    stop = ['MMStopLocalization'] if initial_slam.startswith('kLoc:') else []
+    assert factory_calls == stop + ['SwitchCurMap', 'MMStartLocalization', 'LoadNaviMap', ('retire', 10)]
     assert phases and elapsed >= delay
-    assert nav.require_bound_base() == (grid, 20) and not requests
+    assert nav.require_bound_base() == (grid, 20) and nav.robot.motion_frames == 0
+
+
+@pytest.mark.parametrize('current_after_rejection, recovered_slam', [
+    ('3', 'kDefault'), ('4', 'kDefault'), ('3', 'kLoc:kTracking'),
+])
+def test_boot_localize_loads_once_after_start_retry(cross_map, monkeypatch, current_after_rejection, recovered_slam):
+    from lumina import t1_map_board as board
+
+    nav, current, grid = cross_map
+    monkeypatch.setattr(board, 'localization', lambda *args, **kwargs: nav)
+    monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
+    nav.native.wait_idle = lambda **kwargs: None
+    nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), 0.
+    calls = []
+    spin = nav.robot.spin
+
+    def fresh_slam(duration):
+        spin(duration)
+        mode = recovered_slam if 'MMStartLocalization' in calls else 'kDefault'
+        nav.robot.latest[module.SLAM] = S(state_msg=mode), module.time.monotonic()
+
+    def request(kind, service, configure):
+        value = S(LOAD_ALL=1)
+        configure(value)
+        calls.append(kind)
+        if kind == 'SwitchCurMap':
+            current[0] = value.map_id
+            return S(header=S())
+        if kind == 'LoadNaviMap':
+            if calls.count(kind) == 1:
+                nav.base_sample = grid, 20
+        elif kind == 'MMStartLocalization':
+            if calls.count(kind) == 1:
+                assert nav.binding.read()['source_ns'] == 0
+                current[0] = current_after_rejection
+                raise module.FactoryMapRequestRejected(kind, 'StartLocalization service failed')
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), module.time.monotonic()
+        return S(rlt_code=1, msg='ok')
+
+    monkeypatch.setattr(module.time, 'time_ns', lambda: 30 if 'LoadNaviMap' in calls else 15)
+    nav.robot.spin, nav.request = fresh_slam, request
+    retired = []
+    nav.retire_corrections = retired.append
+    receipt = board.localize(S(boot_id=lambda: 'boot'), nav.identity, {}, boot=True)
+    assert receipt == {'status': 'localizing', 'boot_id': 'boot', 'map_id': '3'}
+    retry_switch = ['SwitchCurMap'] if current_after_rejection == '4' else []
+    retry_start = ['MMStartLocalization'] if recovered_slam == 'kDefault' else []
+    assert calls == ['SwitchCurMap', 'MMStartLocalization', *retry_switch, *retry_start, 'LoadNaviMap']
+    assert retired == [10]
+    assert nav.binding.read() == {'boot_id': 'boot', 'identity': {'map_id': '3', 'native_files': {}},
+                                  'started_ns': 15, 'source_ns': 20}
+    assert nav.require_bound_base() == (grid, 20)
+
+
+def test_rejected_map_switch_preserves_previous_binding(cross_map):
+    nav, current, _ = cross_map
+    original = nav.binding.read()
+    nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), 0.
+    calls = []
+
+    def reject(kind, service, configure):
+        value = S(LOAD_ALL=1)
+        configure(value)
+        calls.append((service, value.map_id))
+        raise module.FactoryMapRequestRejected(kind, 'switch refused')
+
+    nav.request = reject
+    with pytest.raises(module.FactoryMapRequestRejected, match='switch refused') as error:
+        nav.load_selected(verify_previous=True, restart_untracked=True)
+    assert error.value.kind == 'SwitchCurMap'
+    assert calls == [('/aimdk_5Fmsgs/srv/SwitchCurMap', '3')]
+    assert current == ['4'] and nav.binding.read() == original
+
+
+@pytest.mark.parametrize('mismatch', ['none', 'boot', 'map_id', 'native_files', 'timestamp', 'cells'])
+def test_cross_map_never_commits_a_pre_start_pending_sample(cross_map, tmp_path, monkeypatch, mismatch):
+    nav, current, grid = cross_map
+    boot = 'previous-boot' if mismatch == 'boot' else 'boot'
+    old_identity = dict(nav.identity)
+    if mismatch == 'map_id':
+        old_identity['map_id'] = '4'
+    if mismatch == 'native_files':
+        old_identity['native_files'] = {'grid': 'old-hash'}
+    module.MapLoadBinding(tmp_path, boot).record(old_identity, 15)
+    old_grid = S(**{**vars(grid), 'data': [0, 100]}) if mismatch == 'cells' else grid
+    nav.base_sample = old_grid, 15 if mismatch == 'timestamp' else 20
+    nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), 0.
+    monkeypatch.setattr(module.time, 'time_ns', lambda: 30)
+    nav.retire_corrections = lambda source: None
+    calls = []
+
+    def request(kind, service, configure):
+        value = S(LOAD_ALL=1)
+        configure(value)
+        calls.append(kind)
+        if kind == 'SwitchCurMap':
+            current[0] = value.map_id
+            return S(header=S())
+        if kind == 'LoadNaviMap':
+            nav.base_sample = grid, 40
+        if kind == 'MMStartLocalization':
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), module.time.monotonic()
+        return S(rlt_code=1, msg='ok')
+
+    nav.request = request
+    nav.load_selected()
+    assert calls == ['SwitchCurMap', 'MMStartLocalization', 'LoadNaviMap']
+    assert nav.binding.read()['started_ns'] == 30
+    assert nav.require_bound_base() == (grid, 40)
+
+
+@pytest.mark.parametrize('switching, auto_start, initial_slam', [
+    (True, True, 'kLoc:kTracking'), (True, False, 'kDefault'),
+    (False, False, 'kDefault'), (False, False, 'kLoc:kInitializing'),
+])
+def test_vslam_delayed_publication_precedes_final_navigation_base(
+        cross_map, monkeypatch, switching, auto_start, initial_slam):
+    nav, current, grid = cross_map
+    if not switching:
+        current[0] = '3'
+        nav.binding.record(nav.identity, 1, 10)
+    nav.robot.latest[module.SLAM] = S(state_msg=initial_slam), 0.
+    clock = 0
+    startup = None
+    calls, publications, retired = [], [], []
+    monkeypatch.setattr(module.time, 'time_ns', lambda: clock + 100)
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock / 1e9)
+
+    def publish(writer, source_ns):
+        nav.base_sample = grid, source_ns
+        publications.append((writer, nav.base_sample[1]))
+
+    def spin(duration):
+        nonlocal clock
+        clock += round(duration * 1e9)
+        if startup is not None:
+            if clock >= startup + 843_000_000 and not any(w == 'aimrt_vslam' for w, _ in publications):
+                publish('aimrt_vslam', startup + 843_000_000 + 100)
+            if clock >= startup + 931_000_000:
+                nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), module.time.monotonic()
+
+    def request(kind, service, configure=None):
+        nonlocal clock, startup
+        calls.append(kind)
+        if kind == 'MMStopLocalization':
+            nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), module.time.monotonic()
+        elif kind == 'SwitchCurMap':
+            current[0] = '3'
+            if auto_start:
+                startup = clock
+        elif kind == 'MMStartLocalization' and startup is None:
+            startup = clock
+        elif kind == 'LoadNaviMap':
+            assert nav.robot.latest[module.SLAM][0].state_msg == 'kLoc:kInitializing'
+            assert nav.binding.read()['source_ns'] == 0
+            clock += 64_000_000
+            publish('map_server', module.time.time_ns())
+        return S(rlt_code=1, msg='ok')
+
+    nav.robot.spin, nav.request, nav.retire_corrections = spin, request, retired.append
+    nav.load_selected(restart_untracked=True)
+    spin(1.)  # Both retained writers have finished even if the loader returned early.
+    stop = ['MMStopLocalization'] if initial_slam.startswith('kLoc:') else []
+    switch = ['SwitchCurMap'] if switching else []
+    assert calls == stop + switch + ['MMStartLocalization', 'LoadNaviMap']
+    assert [writer for writer, _ in publications] == ['aimrt_vslam', 'map_server']
+    vslam, final = [stamp for _, stamp in publications]
+    record = nav.binding.read()
+    assert vslam < record['started_ns'] < final == record['source_ns']
+    assert nav.require_bound_base() == (grid, final) and retired == [vslam]
+
+    # Each Nav2 master acknowledges the grid only after applying it.
+    raster = module.Geometry(2, 1, .05, 0., 0., 0.), module.np.zeros((1, 2), dtype=module.np.uint8)
+    applied = {'global': vslam, 'local': vslam}
+    nav.robot.node.get_clock = lambda: S(now=lambda: S(nanoseconds=final))
+    nav.read_costmap = lambda scope, *, bound: (raster, final, applied[scope])
+    for scope in ('global', 'local'):
+        with pytest.raises(module.MapCostmapUnavailable, match=scope):
+            nav.read_navigation_costmaps(local=True)
+        applied[scope] = final
+    assert set(nav.read_navigation_costmaps(local=True)) == {'global', 'local'}
+    assert nav.robot.motion_frames == 0
+
+
+@pytest.mark.parametrize('visible', ['map_server', 'aimrt_vslam'])
+def test_explicit_same_map_load_repairs_old_binding_without_restarting(cross_map, monkeypatch, visible):
+    from lumina import t1_map_board as board
+
+    nav, current, grid = cross_map
+    current[0] = '3'
+    old, vslam = 1795941799827749965, 1795941800670745639
+    started = vslam + 4 * 60 * 10**9
+    final = started + 64_000_000
+    nav.binding.record(nav.identity, 1795941799763466719, old)
+    nav.base_sample = grid, old if visible == 'map_server' else vslam
+    monkeypatch.setattr(module.time, 'time_ns', lambda: started)
+    monkeypatch.setattr(board, 'localization', lambda *args, **kw: nav)
+    monkeypatch.setattr(board, 'verify_identity', lambda *args: None)
+    nav.native.wait_idle = lambda **kw: None
+    nav.retire_corrections = lambda _: None
+    calls = []
+
+    def load(kind, service, configure):
+        calls.append(kind)
+        assert kind == 'LoadNaviMap'
+        assert not nav.binding.accepts(nav.identity, nav.expected, grid, old)
+        nav.base_sample = grid, final
+        return S(rlt_code=1)
+
+    nav.request = load
+    assert board.localize(S(boot_id=lambda: 'boot'), nav.identity, {})['status'] == 'localizing'
+    nav.load_selected()  # Normal navigation may reuse the newly confirmed generation.
+    assert calls == ['LoadNaviMap'] and nav.require_bound_base() == (grid, final)
+    assert nav.binding.read()['started_ns'] == started and nav.robot.motion_frames == 0
+
+
+@pytest.mark.parametrize('missing', ['kLoc', 'map_server'])
+@pytest.mark.parametrize('cancel', [True, False])
+def test_incomplete_start_never_binds_vslam_publication(cross_map, monkeypatch, missing, cancel):
+    nav, current, grid = cross_map
+    current[0] = '3'
+    nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), 0.
+    clock, calls = 1., []
+    monkeypatch.setattr(module.time, 'time_ns', lambda: int(clock * 1e9))
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock)
+    nav.robot.cancelled = lambda: cancel and clock >= 3.
+    nav.retire_corrections = lambda _: None
+
+    def spin(duration):
+        nonlocal clock
+        clock += duration
+        if clock >= 1.843:
+            nav.base_sample = grid, 1_843_000_000
+        if missing != 'kLoc' and clock >= 1.931:
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), clock
+        elif missing == 'kLoc':
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kTracking'), 0.  # Pre-start state.
+
+    def request(kind, service, configure):
+        calls.append(kind)
+        return S(rlt_code=1)
+
+    nav.robot.spin, nav.request = spin, request
+    error = InterruptedError if cancel else (RuntimeError if missing == 'kLoc' else module.MapCostmapUnavailable)
+    with pytest.raises(error):
+        nav.load_selected(await_binding=cancel)
+    assert calls == ['MMStartLocalization'] + (['LoadNaviMap'] if missing == 'map_server' else [])
+    assert nav.binding.read()['source_ns'] == nav.robot.motion_frames == 0
 
 
 def test_board_can_retire_previous_map_without_preview_stream(controller, monkeypatch):
@@ -1460,28 +1796,31 @@ def test_prepare_loads_selected_map_then_localizes_and_reuses_it(controller,monk
         if kind=='LoadNaviMap':
             nav.robot.latest[module.GLOBAL_MAP]=(S(header=S(frame_id='map'),info=S(
                 width=10,height=20,resolution=.05,origin=stamped_pose().pose)),0.)
-        elif kind == 'MMStopLocalization':
-            nav.robot.latest[module.SLAM]=(S(state_msg='kDefault'),0.)
-        else:
+        elif kind == 'SwitchCurMap':
             active[0]=value.map_id
-            nav.robot.latest[module.SLAM]=(S(state_msg='kLoc:kTracking'),0.)
+            return S(header=S())
+        elif kind == 'MMStopLocalization':
+            nav.robot.latest[module.SLAM]=(S(state_msg='kDefault'), module.time.monotonic())
+        elif kind == 'MMStartLocalization':
+            nav.robot.latest[module.SLAM]=(S(state_msg='kLoc:kTracking'), module.time.monotonic())
         return S(rlt_code=1,msg='ok')
     nav.request=request
     assert nav.prepare()['status']=='localized'
-    assert [(c[0],c[1]) for c in calls]==[('LoadNaviMap','/navi/loadmap'),
-        ('MMStartLocalization','/aimdk_5Fmsgs/srv/MMStartLocalization')]
-    assert calls[0][2].map_path=='/factory/owned-map'
-    assert calls[1][2].map_id=='owned-map'
+    assert [(c[0],c[1]) for c in calls]==[('SwitchCurMap','/aimdk_5Fmsgs/srv/SwitchCurMap'),
+        ('MMStartLocalization','/aimdk_5Fmsgs/srv/MMStartLocalization'),
+        ('LoadNaviMap','/navi/loadmap')]
+    assert calls[2][2].map_path=='/factory/owned-map'
+    assert calls[0][2].map_id==calls[1][2].map_id=='owned-map'
     nav.prepare()
-    assert len(calls)==2
+    assert len(calls)==3
 
     nav.robot.latest[module.SLAM]=(S(state_msg='kLoc:kInitializing'),0.)
     nav.load_selected(verify_previous=True, restart_untracked=True)
-    assert [call[0] for call in calls[2:]] == ['MMStopLocalization', 'MMStartLocalization']
+    assert [call[0] for call in calls[3:]] == ['MMStopLocalization', 'MMStartLocalization', 'LoadNaviMap']
     map_reads.clear()
     started=module.time.monotonic()
     nav.load_selected(verify_previous=True, restart_untracked=True)
-    assert len(calls)==4
+    assert len(calls)==6
     assert map_reads==['owned-map']
     assert module.time.monotonic()==started
 
@@ -1516,18 +1855,20 @@ def test_load_and_localize_restarts_only_fresh_unindexable_tracking(controller, 
     calls = []
 
     def request(kind, service, configure=None):
-        value = S()
+        value = S(LOAD_ALL=1)
         if configure is not None:
             configure(value)
         calls.append((kind, getattr(value, 'map_id', None)))
         if kind == 'MMStopLocalization':
             nav.robot.latest[module.SLAM] = S(state_msg='kDefault'), module.time.monotonic()
+        if kind == 'MMStartLocalization':
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), module.time.monotonic()
         return S(rlt_code=1, msg='ok')
 
     nav.request = request
     assert board.localize(S(boot_id=lambda: 'boot'), nav.identity, {})['status'] == 'localizing'
     expected = [('MMStopLocalization', None), ('MMStartLocalization', nav.map_id)] if restart else []
-    assert calls == expected and not motion
+    assert calls == expected + [('LoadNaviMap', None)] and not motion
 
 
 def test_site_task_preparation_checks_bound_revision_and_radius(controller, monkeypatch):
@@ -1585,9 +1926,11 @@ def test_site_map_can_start_unlocalized_saved_map(controller, monkeypatch, boot,
     requests = []
 
     def request(kind, service, configure):
-        value = S()
+        value = S(LOAD_ALL=1)
         configure(value)
-        requests.append((kind, service, value.map_id))
+        requests.append((kind, service, getattr(value, 'map_id', None)))
+        if kind == 'MMStartLocalization':
+            nav.robot.latest[module.SLAM] = S(state_msg='kLoc:kInitializing'), module.time.monotonic()
         return S(rlt_code=1, msg='ok')
 
     nav.request = request
@@ -1596,7 +1939,8 @@ def test_site_map_can_start_unlocalized_saved_map(controller, monkeypatch, boot,
         native.wait_idle()
     if can_localize:
         assert board.localize(backend, nav.identity, {}, boot=boot)['status'] == 'localizing'
-        assert requests == [('MMStartLocalization', '/aimdk_5Fmsgs/srv/MMStartLocalization', nav.map_id)]
+        assert requests == [('MMStartLocalization', '/aimdk_5Fmsgs/srv/MMStartLocalization', nav.map_id),
+                            ('LoadNaviMap', '/navi/loadmap', None)]
     else:
         with pytest.raises(RuntimeError, match=description):
             board.localize(backend, nav.identity, {}, boot=boot)
@@ -1636,7 +1980,7 @@ def test_site_map_retries_explicit_boot_rejection_only_after_fresh_slam(boot, mo
         with pytest.raises(module.FactoryMapRequestRejected):
             board.localize(backend, identity, {})
         assert len(calls) == 1
-    assert all(call == {'verify_previous': True, 'restart_untracked': True} for call in calls)
+    assert all(call == {'verify_previous': True, 'restart_untracked': True, 'reload_base': True} for call in calls)
 
 
 def test_global_navigation_uses_factory_receipt_during_application_tf_gap(controller):

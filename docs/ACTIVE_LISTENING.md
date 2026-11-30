@@ -1,6 +1,6 @@
 # P4 主动倾听本机复现
 
-GitHub 保存源码与文档。下文标为本机的运行回执、录像和归档材料可由交接方按需提供。
+2026-11-24 调整顺序。真机先验证元仔原厂语音识别与任务召回。下文的多人归属方案暂缓。 [当前接续](STATUS.md#2026-11-24-p4-先接入元仔原厂语音)
 
 ## 2026-11-24 专项对话交接
 
@@ -10,7 +10,7 @@ Windows 入口 `tools/run_active_listening_live.ps1` 已用作者双人同期素
 
 部署沿用原厂 ASR 和语音召回链。已核对公开 SDK 的识别和原始音频接口，以及 Windows 端逐轨迹的 MoMuSE 记忆。真机音视频对时、声源方向和 ASR 接入待现场授权后读回。 [项目状态](STATUS.md) · [真机语音接口](#真机语音接口与读回项目) · [说话人记忆](#讲座中的-memory-bank)
 
-依据为李海洲《Listening the Chinese Way》、归档文章第 02–06 节及其中的课件。归档中的 MP4 是约 127 秒的现场演讲片段。实验使用作者另行发布的双人混音和逐人干净参考，避免从演讲录音估计分离成绩。 [大会摘要](https://2026.acmmm.org/site/keynotes.html) · 文章（本机 `references/article.html`）
+依据为李海洲《Listening the Chinese Way》、归档文章第 02–06 节及其中的课件。归档中的 MP4 是约 127 秒的现场演讲片段。实验使用作者另行发布的双人混音和逐人干净参考，避免从演讲录音估计分离成绩。 [大会摘要](https://2026.acmmm.org/site/keynotes.html) · [文章](../references/article.html)
 
 [元仔多人语音指令规则评审稿](ACTIVE_LISTENING_RULES_DRAFT.md) 列出重叠发令、先后不清、改口、任务冲突、执行中插话和设备异常时拟采取的行为。
 
@@ -24,7 +24,7 @@ Windows 入口 `tools/run_active_listening_live.ps1` 已用作者双人同期素
 
 停止后界面显示「已停止」，本趟回执为 `runs/<时间>_p4_active_listening_live/receipt.json`。用 `frames` 和 `audio_samples` 核对采集，按现场记录的左右人物编号核对 `commands` 中的 `track_id` 和 `text`。用 `reported_at_s - start_s` 估算从话语开头到程序首次确认的耗时。回执未记录画面左右位置或界面渲染时刻。
 
-同框双人英文回放已通过完整入口核对两条指令的归属切换，两个触发分别在其开头约 5.8 和 4.3 秒后首次确认。另验证了本机摄像头和麦克风同时输入，以及独立中文合成语音候选轨的触发与过滤。两位真人对同一支麦克风同时说中文待现场验证。 [启动脚本](../tools/run_active_listening_live.ps1) · [实时入口](../tools/active_listening_live.py) · 双人回放回执（本机 `runs/20261123_p4_active_listening_live_001/replay-final.json`） · 中文候选轨回执（本机 `runs/20261123_p4_active_listening_live_001/mandarin-gpu.json`） · 设备读回（本机 `runs/20261123_p4_active_listening_live_001/device-smoke.json`）
+同框双人英文回放已通过完整入口核对两条指令的归属切换，两个触发分别在其开头约 5.8 和 4.3 秒后首次确认。另验证了本机摄像头和麦克风同时输入，以及独立中文合成语音候选轨的触发与过滤。两位真人对同一支麦克风同时说中文待现场验证。 [启动脚本](../tools/run_active_listening_live.ps1) · [实时入口](../tools/active_listening_live.py) · [双人回放回执](../runs/20261123_p4_active_listening_live_001/replay-final.json) · [中文候选轨回执](../runs/20261123_p4_active_listening_live_001/mandarin-gpu.json) · [设备读回](../runs/20261123_p4_active_listening_live_001/device-smoke.json)
 
 ## 真机语音接口与读回项目
 
@@ -39,7 +39,7 @@ Windows 入口 `tools/run_active_listening_live.ps1` 已用作者双人同期素
 
 ## 讲座中的 Memory Bank
 
-公众号归档第 03 节描述的是李海洲团队用来留存说话人特征的 Memory Bank。机器人初次接触某人时从语音建立表征，后续用历史表征追踪该人的声音。归档未给出存储格式、跨会话保存期限或跨设备检索设置。 公众号归档第 03 节（本机 `references/article.html`）
+公众号归档第 03 节描述的是李海洲团队用来留存说话人特征的 Memory Bank。机器人初次接触某人时从语音建立表征，后续用历史表征追踪该人的声音。归档未给出存储格式、跨会话保存期限或跨设备检索设置。 [公众号归档第 03 节](../references/article.html)
 
 MoMuSE 论文 §3.3 给出可复现的窗口级做法。首窗为目标建立表征锚点，后续将当前和历史表征融合。当前表征的平均注意力大于 0.7 才更新锚点。本机对当前会话内的各人脸轨迹分别维护这个状态。Lumina 的 SQLite 任务记忆按召回词保存示教草案及版本。两者的数据和生命周期可从现有实现核对。 [MoMuSE §3.3](https://arxiv.org/html/2412.08247v1#S3.SS3) · [逐轨迹分离](../tools/active_listening_live.py) · [示教任务记忆](../src/lumina/teaching_memory.py)
 
@@ -79,14 +79,14 @@ MoMuSE 论文 §3.3 给出可复现的窗口级做法。首窗为目标建立表
 - 第二组此前未用于裁剪参数试验，两种初始目标的 SI-SNR 分别为 11.92 和 11.89 dB。无人脸用例只返回 `no_target_span`，无音频和文字产物。
 - 整条管线通过英文同框材料验证。独立中文转写使用微软本机 TTS 的已知文本，忽略标点有 25/26 字正确，「工位」写成「公位」。录制文件回放和实时工作台的麦克风、相机采集仍是不同入口。
 
-九个用例评分（本机 `runs/20261123_p4_active_listening_002/20261123_p4_active_listening_002-score.json`） · 换人前后逐样本对照（本机 `runs/20261123_p4_active_listening_003/20261123_p4_active_listening_003-switch-context.json`） · 提前换人回执（本机 `runs/20261123_p4_active_listening_003/center-left-loss/receipt.json`） · 后段换人回执（本机 `runs/20261123_p4_active_listening_003/center-left-switch/receipt.json`） · 双语转写回执（本机 `runs/20261123_p4_active_listening_002/asr-validation.json`） · 116 项回归（本机 `runs/20261123_p4_active_listening_003/tests.txt`）
+[九个用例评分](../runs/20261123_p4_active_listening_002/20261123_p4_active_listening_002-score.json) · [换人前后逐样本对照](../runs/20261123_p4_active_listening_003/20261123_p4_active_listening_003-switch-context.json) · [提前换人回执](../runs/20261123_p4_active_listening_003/center-left-loss/receipt.json) · [后段换人回执](../runs/20261123_p4_active_listening_003/center-left-switch/receipt.json) · [双语转写回执](../runs/20261123_p4_active_listening_002/asr-validation.json) · [116 项回归](../runs/20261123_p4_active_listening_003/tests.txt)
 
 ## 演讲中的技术路线
 
-1. **确定要听谁。** 视频可用时，选中目标人物并追踪其脸部或唇部。同步的姿态和伴随手势也可充当视觉线索。可替换的提示还有目标参考语音、文本等。文章第 06 节提到机器人用画面中心或突出的声音作初始选择，并在发现选错时调整。资料只给出这些候选线索，未给出机器人自动选人、判断错误和切换的实现参数。 [唇部同步](https://arxiv.org/abs/2106.07150) · [伴随手势](https://arxiv.org/abs/2203.16840) · 文章第 06 节（本机 `references/article.html`）
+1. **确定要听谁。** 视频可用时，选中目标人物并追踪其脸部或唇部。同步的姿态和伴随手势也可充当视觉线索。可替换的提示还有目标参考语音、文本等。文章第 06 节提到机器人用画面中心或突出的声音作初始选择，并在发现选错时调整。资料只给出这些候选线索，未给出机器人自动选人、判断错误和切换的实现参数。 [唇部同步](https://arxiv.org/abs/2106.07150) · [伴随手势](https://arxiv.org/abs/2203.16840) · [文章第 06 节](../references/article.html)
 2. **提取目标的语音。** 参考语音路线用说话人编码器表征目标，并根据该表征给混合语音的编码特征估计掩码，再解码得到目标波形。视觉路线用同刻画面引导掩码估计。MoMuSE 利用当前唇部线索估计说话人表征，建立历史锚点，后续按注意力权重融合并选择性更新锚点。 [SpEx](https://arxiv.org/abs/2004.08326) · [MoMuSE §3](https://arxiv.org/html/2412.08247v1)
-3. **引入语言知识或直接识别目标语音。** ELEGANCE 的三种语言指导都在训练中使用语言模型，推理时移除。TSE-Omni 按序预测目标语音的语义 token，同步唇动或手势可继续引导，缺失时历史预测仍参与，随后用非自回归声学阶段和编解码器重建波形。演讲的 TS-Encoder 示意图将参考语音条件注入混音的编码，再送入语音大模型。报道给出 Libri2Mix clean 的 WER 70.55%、WeSep 级联 12.53%、TS-Encoder 10.67%。这组结果来自报道，本轮未核实 TS-Encoder 对应的正式公开论文、权重或实验配置。 [ELEGANCE §III](https://arxiv.org/html/2511.06288v1) · [TSE-Omni §III](https://arxiv.org/html/2609.29238v1) · 文章第 05 节与图 20（本机 `references/article.html`）
-4. **独立的脑电条件路线。** EEG 解码给出注意目标的线索，再引导提取。归档所说的约 200 ms 属于现场脑电演示。本机回放未使用 EEG。 [NeuroHeed](https://arxiv.org/abs/2307.14303) · 文章第 04 节（本机 `references/article.html`）
+3. **引入语言知识或直接识别目标语音。** ELEGANCE 的三种语言指导都在训练中使用语言模型，推理时移除。TSE-Omni 按序预测目标语音的语义 token，同步唇动或手势可继续引导，缺失时历史预测仍参与，随后用非自回归声学阶段和编解码器重建波形。演讲的 TS-Encoder 示意图将参考语音条件注入混音的编码，再送入语音大模型。报道给出 Libri2Mix clean 的 WER 70.55%、WeSep 级联 12.53%、TS-Encoder 10.67%。这组结果来自报道，本轮未核实 TS-Encoder 对应的正式公开论文、权重或实验配置。 [ELEGANCE §III](https://arxiv.org/html/2511.06288v1) · [TSE-Omni §III](https://arxiv.org/html/2609.29238v1) · [文章第 05 节与图 20](../references/article.html)
+4. **独立的脑电条件路线。** EEG 解码给出注意目标的线索，再引导提取。归档所说的约 200 ms 属于现场脑电演示。本机回放未使用 EEG。 [NeuroHeed](https://arxiv.org/abs/2307.14303) · [文章第 04 节](../references/article.html)
 
 ## 本机实现与论文对照
 
@@ -132,4 +132,4 @@ $demo = '.cache/active-listening/momuse/demo'
 | Mix_M_M（14.88 秒） | 1 | −0.18 | 11.87 | 11.58 | 11.58 |
 | Mix_M_M（14.88 秒） | 2 | 0.01 | 11.33 | 11.91 | 11.79 |
 
-RTX 4060 Laptop GPU 上，八趟回放的常规步进耗时中位数为 67.7–76.7 ms，整个模型回放的实时因子为 0.319–0.367。计时不含视频解码、权重加载、首窗累计信号、音频写出和识别。实测为离线文件重放，未测相机、麦克风和工作台端到端延迟。 video2 回执（本机 `runs/20261123_p4_momuse_local_001/receipt.json`） · Mix_M_M 回执（本机 `runs/20261123_p4_momuse_local_002/receipt.json`）
+RTX 4060 Laptop GPU 上，八趟回放的常规步进耗时中位数为 67.7–76.7 ms，整个模型回放的实时因子为 0.319–0.367。计时不含视频解码、权重加载、首窗累计信号、音频写出和识别。实测为离线文件重放，未测相机、麦克风和工作台端到端延迟。 [video2 回执](../runs/20261123_p4_momuse_local_001/receipt.json) · [Mix_M_M 回执](../runs/20261123_p4_momuse_local_002/receipt.json)

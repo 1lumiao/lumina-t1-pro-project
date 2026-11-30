@@ -9,7 +9,7 @@ PROGRAM_TOOLS = {
     'observe': '在交接和到点动作获得 holding 与 stopped 布尔证据。其他阶段未提供这两项现场读数。vision_status 目前为 unavailable。',
     'fact': '用事实名读取本步骤的板载观测，返回布尔值、文本或 None。已知反向事实可匹配示教分支。',
     'navigate': '用本步骤当前绑定的同图路线和原厂回执推进，不填写坐标。',
-    'learned_action': '从本步骤读取有示教证据的 verified_map_stop 动作块。',
+    'learned_action': '机身停稳后执行本步骤的动作块。verified_map_stop 还需要当前站位的地图到达回执。',
     'verify_evidence': '按本步骤的 evidence_checks 用板载模型核验事实，失败时走异常处理。',
     'advance': '根据已知现场事实完成本步的已教分支。参数为推进理由。原路线和交接仍执行各自步骤。',
     'ask_user': '接袋或交付交接专用。参数为 pickup 或 delivery，以及可含 {target} 的现场提示。等待本次确认。',
@@ -24,8 +24,25 @@ MAP_ARRIVAL_CONDITION = '按原厂有序回执确认同图到达、朝向和停�
 BOARD_RECEIPTS_POLICY = 'board_receipts'
 
 
+def format_learning_gaps(gaps):
+    return '。'.join(f'第 {item["step"]} 步 · {item["reason"].rstrip("。")}' for item in gaps)
+
+
 class TeachingProgramError(ValueError):
     pass
+
+
+def validate_action_trigger(steps, index, *, mapped):
+    step = steps[index]
+    block = step.get('action_block')
+    if step['kind'] != 'operation' or not isinstance(block, dict):
+        raise ValueError('已学动作需要 operation 步骤的动作块')
+    trigger = block.get('trigger')
+    if trigger == 'verified_map_stop':
+        if not mapped or not any(prior['kind'] == 'navigation' for prior in steps[:index]):
+            raise ValueError('verified_map_stop 需要此前同图导航的停稳回执')
+    elif trigger != 'stationary':
+        raise ValueError('动作块 trigger 须为 stationary 或 verified_map_stop')
 
 
 def uses_perception_facts(source):
@@ -78,7 +95,7 @@ def _learning_gap(step, mapped, calls, normal):
     if action in ('pause', 'ask_codex'):
         return args[0]
     if action == 'ask_user':
-        return '交接缺少现场证据的自动核验，可保留递交提示。'
+        return '交接结果缺少程序可调用的自动核验。'
     if action == 'learned_action' and not (step.get('action_completion') or step.get('after_action')):
         return '已学动作缺少到位回执或动作后现场核验的完成方式。'
     if (step.get('handoff_kind') == 'pickup' or step.get('operator_handoff_confirmation')) and any(
@@ -96,6 +113,10 @@ def validate_program(program, steps, *, mapped, require_handoff_kind=False, _aft
         raise TeachingProgramError('pyrua_program 需要为每个示教步骤保存一个 cell')
     for number, (source, step) in enumerate(zip(program['cells'], steps), 1):
         try:
+            if 'recovery_prompt' in step:
+                prompt = step['recovery_prompt']
+                if not isinstance(prompt, str) or not prompt.strip():
+                    raise ValueError('recovery_prompt 须为非空文本')
             if not isinstance(source, str) or not source.strip():
                 raise ValueError('cell 须为非空 Python 语句')
             tree = ast.parse(source)
@@ -115,9 +136,12 @@ def validate_program(program, steps, *, mapped, require_handoff_kind=False, _aft
             if 'after_action' in step:
                 after = step['after_action']
                 if (not isinstance(after, dict) or 'evidence_checks' not in after
-                        or after.keys() - {'evidence_checks', 'cell'}
+                        or after.keys() - {'evidence_checks', 'cell', 'max_retries'}
                         or 'learned_action' not in calls or 'action_completion' in step):
                     raise ValueError('after_action 需要本步的已学动作块和现场核验条件')
+                retries = after.get('max_retries', 0)
+                if type(retries) is not int or not 0 <= retries <= 3:
+                    raise ValueError('after_action.max_retries 须为 0 至 3 的整数')
                 after_gaps = [] if learning_gaps is not None else None
                 validate_program({'schema_version': 1, 'cells': [after.get('cell', AFTER_ACTION_CELL)]},
                                  [{'kind': 'operation', 'action': step.get('action'),
@@ -125,9 +149,8 @@ def validate_program(program, steps, *, mapped, require_handoff_kind=False, _aft
                                  mapped=False, _after_action=True, learning_gaps=after_gaps)
             if 'navigate' in calls and (step['kind'] != 'navigation' or not mapped):
                 raise ValueError('缺少可供 PyRUA 执行的同图导航')
-            if 'learned_action' in calls and (not mapped or step['kind'] != 'operation'
-                    or not step.get('action_block') or number == 1 or steps[number - 2]['kind'] != 'navigation'):
-                raise ValueError('已学动作块需要前一步同图导航的停稳回执')
+            if 'learned_action' in calls:
+                validate_action_trigger(steps, number - 1, mapped=mapped)
             if 'ask_user' in calls and step['kind'] != 'interaction':
                 raise ValueError('当前步骤没有可以核验的现场交接')
             expected = {}
@@ -169,7 +192,7 @@ def validate_program(program, steps, *, mapped, require_handoff_kind=False, _aft
                 interaction = step['kind'] == 'interaction'
                 normal = cell_action(source, {
                     'holding': bool(handoff or (interaction and not checking)),
-                    'stopped': interaction or checking,
+                    'stopped': interaction or checking or bool(step.get('action_block')),
                     'vision_status': 'verified' if facts_read or _after_action else 'unavailable',
                 }, facts=normal_facts)
                 gap = _learning_gap(step, mapped, calls, normal)

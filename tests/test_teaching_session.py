@@ -29,18 +29,48 @@ def model_plan(evidence="F01"):
     }], "uncertainties": []}
 
 
-def test_learned_skill_block_keeps_model_parameters_and_rejects_preapproved_navigation():
+def test_recovery_prompt_in_a_proposal_without_a_program():
+    plan = model_plan()
+    session = {'notes': '', 'frames': [{'id': 'F01'}]}
+    plan['steps'][0]['recovery_prompt'] = '请移开遮挡。'
+    parsed = parse_proposal(json.dumps(plan), session, {})
+    assert parsed['steps'][0]['recovery_prompt'] == '请移开遮挡。'
+    plan['steps'][0]['recovery_prompt'] = ' '
+    with pytest.raises(ValueError, match='recovery_prompt'):
+        parse_proposal(json.dumps(plan), session, {})
+
+
+@pytest.mark.parametrize('trigger', ['verified_map_stop', 'stationary'])
+def test_learned_skill_block_keeps_model_parameters_and_rejects_preapproved_navigation(trigger):
     session = {'notes': '', 'frames': [{'id': 'F01'}], 'teaching_map': {'map': {'map_id': 'demo'}}}
     plan = model_plan()
     motion = {'action': 'upper_pose', 'reason': 'F01 中已对齐的准备姿态',
               'parameters': {'targets': {'left_elbow': {'position_rad': .42}}, 'max_velocity_rad_s': .31}}
-    block = {'trigger': 'verified_map_stop', 'evidence': ['F01'], 'actions': [motion]}
+    block = {'trigger': trigger, 'evidence': ['F01'], 'actions': [motion]}
     plan['steps'].append({**plan['steps'][0], 'kind': 'operation', 'vln_instruction': '', 'action_block': block})
     result = parse_proposal(json.dumps(plan), session, {})
     assert result['steps'][1]['action_block'] == block
     motion['action'] = 'navigate_to_stop'
     with pytest.raises(ValueError, match='停稳上肢工具'):
         parse_proposal(json.dumps(plan), session, {})
+
+
+@pytest.mark.parametrize(('prior', 'mapped'), [([], True), (['speech'], True), (['navigation'], False)])
+def test_verified_map_stop_requires_prior_navigation_in_the_same_map_task(prior, mapped):
+    from lumina.t1_teaching_program import validate_program
+
+    plan = model_plan()
+    base = plan['steps'][0]
+    plan['steps'] = [{**base, 'kind': kind, 'vln_instruction': base['vln_instruction'] if kind == 'navigation' else ''}
+                     for kind in prior]
+    plan['steps'].append({**base, 'kind': 'operation', 'vln_instruction': '', 'action_block': {
+        'trigger': 'verified_map_stop', 'evidence': ['F01'], 'actions': []}})
+    session = {'notes': '', 'frames': [{'id': 'F01'}], 'teaching_map': {'map_id': 'demo'} if mapped else None}
+    with pytest.raises(ValueError, match='verified_map_stop'):
+        parse_proposal(json.dumps(plan), session, {})
+    cells = ["robo.pause('等待')" for _ in prior] + ['robo.learned_action()']
+    with pytest.raises(ValueError, match='verified_map_stop'):
+        validate_program({'schema_version': 1, 'cells': cells}, plan['steps'], mapped=mapped)
 
 
 def test_learning_rejects_preparation_claim_without_an_operation_step(tmp_path):

@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'tools')]
 
 from lumina.t1_dialogue_model import DialogueModel, response_payload, write_packet
-from lumina.t1_teaching_program import validate_program
+from lumina.t1_teaching_program import cell_action, validate_program
 from lumina.teaching_session import learn_evidence, write_json
 from t1_agent import remember
 
 
-@pytest.mark.parametrize('provide_correction', [True, False])
-def test_dialogue_learning_requires_program_before_persisting(tmp_path, provide_correction):
+@pytest.mark.parametrize('valid_attempt', [2, 3, None])
+def test_dialogue_learning_requires_program_before_persisting(tmp_path, valid_attempt):
     run = tmp_path / 'runs' / '20261124_203000_teaching_0123abcd'
     run.mkdir(parents=True)
     session = {'session_id': run.name, 'duration_ms': 100, 'notes': '播报巡检结束',
@@ -36,24 +36,31 @@ def test_dialogue_learning_requires_program_before_persisting(tmp_path, provide_
         folder = model.root / request_id
         input_packet = json.loads((folder / 'request.json').read_bytes())
         evidence = json.loads(input_packet['task'])
+        assert '维持' in evidence['project_learning_lessons']['observation_recovery']
         requests.append(evidence)
         response = with_learning_coverage({'title': '巡检播报', 'goal': '播报巡检结束', 'uncertainties': [],
             'steps': [{'kind': 'speech', 'action': '播报', 'target': '巡检结束', 'success_condition': '播报完成',
                        'vln_instruction': '', 'capability_id': None, 'evidence': ['F01']}]}, evidence)
-        if len(requests) > 1 and provide_correction:
+        if len(requests) == valid_attempt:
             response['pyrua_program'] = expected_program
+        elif len(requests) == 2 and valid_attempt == 3:
+            response['pyrua_program'] = {'schema_version': 1, 'cells': ['robo.speak()']}
         write_packet(folder / 'reply.json', response_payload(request_id, response))
 
     model.idle = answer
-    if not provide_correction:
+    if valid_attempt is None:
         with pytest.raises(ValueError, match='pyrua_program'):
             learn_evidence(session, run, '', 'codex_dialogue', model_call=model, require_program=True)
         assert not (run / 'proposal.json').exists()
+        assert len(requests) == 3
         return
 
     draft = learn_evidence(session, run, '', 'codex_dialogue', model_call=model, require_program=True)
-    assert len(requests) == 2
+    assert len(requests) == valid_attempt
     assert 'pyrua_program' in requests[1]['correction']
+    if valid_attempt == 3:
+        assert 'robo.speak' in requests[2]['correction']
+        assert 'robo.speak()' in requests[2]['previous_response']
     assert draft['pyrua_program'] == expected_program
     assert json.loads((run / 'proposal.json').read_bytes())['pyrua_program'] == expected_program
     database = tmp_path / 'memory.sqlite3'
@@ -93,6 +100,17 @@ def test_unavailable_receipt_branch_cannot_hide_unsupported_tool():
         "else:\n    robo.pause('原示教缺少同图导航')"]}
     with pytest.raises(ValueError, match='navigate|同图导航'):
         validate_program(program, [{'kind': 'navigation'}], mapped=False)
+
+
+def test_boolean_receipt_condition_validates_and_selects_the_saved_branch():
+    source = ("r = robo.observe()\nif r.stopped and (r.holding or r.vision_status == 'verified'):\n"
+              "    robo.speak('已就绪')\nelse:\n    robo.pause('等待就绪')")
+    program = {'schema_version': 1, 'cells': [source]}
+    assert validate_program(program, [{'kind': 'speech'}], mapped=False) == program
+    assert cell_action(source, {'stopped': False}) == ('pause', ('等待就绪',))
+    assert cell_action(source, {'stopped': True, 'holding': True}) == ('speak', ('已就绪',))
+    assert cell_action(source, {'stopped': True, 'holding': False, 'vision_status': 'verified'}) == (
+        'speak', ('已就绪',))
 
 
 @pytest.mark.parametrize(('kind', 'cell', 'extra', 'missing'), [
@@ -135,7 +153,7 @@ def test_incomplete_learning_preserves_proposal_without_replacing_the_recalled_t
     Image.new('RGB', (8, 8)).save(run / 'evidence.png')
     Image.new('RGB', (8, 8)).save(run / 'F01.png')
     plan = {'title': '示教样本', 'goal': '完成本次示教', 'uncertainties': [],
-            'steps': [{'kind': kind, 'action': '完成本段', 'target': '本段示教目标',
+            'steps': [{'kind': kind, 'action': '请现场人员现在确认', 'target': '本段示教目标',
                        'success_condition': '现场结果得到回执', 'evidence': ['F01'],
                        'vln_instruction': '沿地标行走' if kind == 'navigation' else '',
                        'capability_id': None, **extra}],
@@ -152,8 +170,10 @@ def test_incomplete_learning_preserves_proposal_without_replacing_the_recalled_t
     assert result['status'] == 'blocked'
     assert result['proposal_preserved']
     assert result['learning_gaps'][0]['step'] == 1 and missing in result['learning_gaps'][0]['reason']
+    assert '请现场人员现在确认' not in result['error']
     assert json.loads((run / 'proposal.json').read_bytes())['learning_gaps'] == result['learning_gaps']
     assert len(requests) == 1
+    assert not {'ask_user', 'ask_codex'} & json.loads(requests[0])['pyrua_tools'].keys()
     assert not (run / 'task.zip').exists()
     assert recall_memory(memory, '示教样本') == (1, prior)
     if 'evidence_checks' in extra:
@@ -266,6 +286,10 @@ def test_workbench_learning_saves_action_and_post_action_verifier_together(tmp_p
                       {'kind': 'navigation', 'action': '到任务终点', 'target': '示教目标位置',
                        'success_condition': '目标位置停稳', 'vln_instruction': '沿当前走廊到示教目标',
                        'arrival_heading': '面向终点', 'evidence': ['F04'], 'capability_id': None}]}
+    if selected == 'door-v1':
+        after.pop('cell')
+        after['max_retries'] = 2
+        plan['steps'][1]['recovery_prompt'] = '请让开门前的观察区域。'
     if selected == 'missing-action-outcome':
         plan['steps'][1].pop('after_action')
     if selected == 'placeholder-action-outcome':
@@ -306,12 +330,25 @@ def test_workbench_learning_saves_action_and_post_action_verifier_together(tmp_p
     if selected in ('description-only-model', 'missing-action-outcome',
                     'placeholder-action-outcome', 'extra-navigation-gate', 'missing-joints',
                     'missing-station-policy', 'extra-navigation-stop'):
-        assert result['status'] == 'blocked'
         first_step = ('extra-navigation-gate', 'missing-station-policy', 'extra-navigation-stop')
         assert result['learning_gaps'][0]['step'] == (1 if selected in first_step else 2)
         if selected == 'missing-joints':
             assert 'FR_KNEE_Joint' in result['learning_gaps'][0]['reason']
-        assert not (run / 'task.zip').exists()
+        if selected in first_step:
+            assert result['status'] == 'blocked' and not (run / 'task.zip').exists()
+        else:
+            from t1_agent import select_run_task
+
+            assert result['status'] == 'testable' and result['testable_until_step'] == 1
+            assert select_run_task(tmp_path, memory, '到点操作', run.name) == (run / 'task.zip', 1)
+            with ZipFile(run / 'task.zip') as archive:
+                prefix = json.loads(archive.read('task.json'))
+            assert len(prefix['task']['steps']) == 1
+            assert prefix['pyrua_program']['cells'] == ['robo.navigate()']
+            assert [stage['step'] for stage in prefix['mapped_route']['stages']] == [1]
+            assert len(json.loads((run / 'proposal.json').read_bytes())['task']['steps']) == 3
+            with pytest.raises(ValueError, match='没有找到'):
+                recall_memory(memory, '到点操作')
         return
     assert result['version'] == 1
     with ZipFile(run / 'task.zip') as archive:
@@ -324,9 +361,36 @@ def test_workbench_learning_saves_action_and_post_action_verifier_together(tmp_p
         assert not saved['mapped_route']['stages'][0]['goals'][0].get('exact_station')
     if selected == 'local-passage-grid':
         assert set(saved['mapped_route']['evidence_points']) == {'F02', 'F04'}
-    assert recall_memory(memory, '到点操作')[1]['task']['steps'][1]['after_action'] == after
+    recalled = recall_memory(memory, '到点操作')[1]['task']['steps'][1]
+    assert recalled['after_action'] == after
     assert saved['task']['steps'][1]['after_action'] == after and saved['pyrua_program'] == program
     assert reusable_action_blocks(memory, '另一项示教')[0]['after_action'] == after
+    if selected == 'door-v1':
+        assert recalled['recovery_prompt'] == '请让开门前的观察区域。'
+        assert saved['task']['steps'][1]['recovery_prompt'] == '请让开门前的观察区域。'
+
+
+@pytest.mark.parametrize(('limit', 'accepted'), [
+    (0, True), (1, True), (3, True), (-1, False), (4, False),
+    (True, False), (False, False), (2.0, False), ('1', False), (None, False)])
+def test_post_action_retry_limit_in_saved_program(limit, accepted):
+    after = {'evidence_checks': [{'model': 'door-v1', 'facts': {'door_open': True}}], 'max_retries': limit}
+    step = {'kind': 'operation', 'action_block': {'trigger': 'stationary'}, 'after_action': after}
+    program = {'schema_version': 1, 'cells': ['robo.learned_action()']}
+    if accepted:
+        assert validate_program(program, [step], mapped=False) == program
+    else:
+        with pytest.raises(ValueError, match='max_retries'):
+            validate_program(program, [step], mapped=False)
+
+
+@pytest.mark.parametrize('prompt', [None, ' \t', 12])
+def test_recovery_prompt_requires_text_in_saved_program(prompt):
+    step = {'kind': 'interaction', 'recovery_prompt': prompt, 'evidence_checks': [
+        {'model': 'door-v1', 'facts': {'door_open': True}}]}
+    program = {'schema_version': 1, 'cells': ['robo.verify_evidence()']}
+    with pytest.raises(ValueError, match='recovery_prompt'):
+        validate_program(program, [step], mapped=False)
 
 
 def test_single_demonstrated_pose_does_not_qualify_as_a_fixed_task_constraint():

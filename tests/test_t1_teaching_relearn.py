@@ -169,6 +169,7 @@ def test_board_relearn_uses_selected_capture_and_rejects_unrelated_cue(tmp_path,
     assert result["source_session_id"] == sources[0].name
     assert result["version"] == 3
     assert prompts[0]["cue"] == "INSPECT"
+    assert '维持' in prompts[0]['project_learning_lessons']['observation_recovery']
     assert prompts[0]["notes"] == "notes for source 0"
     assert prompts[0]["reference_goal"] == "goal for source 0"
     assert recall_memory(memory, "inspect")[1]["source_session_id"] == sources[0].name

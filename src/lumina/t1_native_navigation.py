@@ -168,8 +168,9 @@ class FactoryNavigation:
     def receive_follow_status(self, message):
         if self.follow_goal_id is None:
             return
+        expected = bytes(self.follow_goal_id.uuid)
         for update in message.status_list:
-            if update.goal_info.goal_id.uuid == self.follow_goal_id.uuid:
+            if bytes(update.goal_info.goal_id.uuid) == expected:
                 self.follow_goal_status = update.status
                 break
 

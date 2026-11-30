@@ -7,7 +7,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'src'))
 from lumina.t1_dialogue_model import DialogueModel
 from lumina.grounding import GroundingAssistant,confirmed_objects,parse_json

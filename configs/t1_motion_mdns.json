@@ -1,0 +1,6 @@
+{
+  "hostname": "yuanzai-motion.local",
+  "interface": "wlan0",
+  "avahi_config": "/etc/lumina-motion-mdns.conf",
+  "systemd_unit": "/etc/systemd/system/lumina-motion-mdns.service"
+}

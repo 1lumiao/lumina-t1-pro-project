@@ -128,7 +128,7 @@ def main():
             if args.save_traces:
                 np.savez_compressed(args.output / f"{checkpoint.stem}-{case}.npz", **trace)
         result = {"checkpoint": str(checkpoint), "iteration": state["iter"], "results": rows}
-        (args.output / f"{checkpoint.stem}.json").write_text(json.dumps(result, indent=2) + "\n")
+        (args.output / f"{checkpoint.stem}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result), flush=True)
 
 

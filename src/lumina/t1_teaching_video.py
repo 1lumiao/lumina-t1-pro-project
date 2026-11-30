@@ -75,7 +75,7 @@ class TeachingVideo:
             raise RuntimeError('连续视频记录失败：' + self.error)
 
     def encode(self, start_ns, end_ns, heartbeat=lambda: None, *, cancelled=lambda: False):
-        rows = [json.loads(line) for line in (self.run / 'video-frames.jsonl').read_text().splitlines()]
+        rows = [json.loads(line) for line in (self.run / 'video-frames.jsonl').read_text(encoding='utf-8').splitlines()]
         rows = [row for row in rows if start_ns <= row['source_ns'] <= end_ns]
         if len(rows) < 2:
             raise RuntimeError('连续视频缺少有效帧，原始 RGB-D 已保留')

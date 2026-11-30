@@ -182,7 +182,8 @@ protected:
     const auto qos = rclcpp::QoS(1).transient_local().reliable();
     rclcpp::SubscriptionOptions options;
     options.callback_group = callback_group_;
-    base_sub_ = node->create_subscription<Grid>("/grid_map_origin", qos,
+    // Keep both writers' retained grids until update_base compares their DDS stamps.
+    base_sub_ = node->create_subscription<Grid>("/grid_map_origin", rclcpp::QoS(2).transient_local().reliable(),
       [this](Grid::ConstSharedPtr msg, const rclcpp::MessageInfo & info) {
         std::lock_guard<std::mutex> lock(mutex_);
         dirty_ = input_.update_base(std::move(msg), info.get_rmw_message_info().source_timestamp) || dirty_;

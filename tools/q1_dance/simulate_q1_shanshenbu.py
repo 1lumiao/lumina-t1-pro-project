@@ -15,7 +15,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "references" / "q1-shanshenbu"
 Q1_MODEL = ASSETS / "primebot-q1-urdf" / "xml" / "q1_v3_mc.xml"
 FPS = 30

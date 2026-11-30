@@ -40,7 +40,8 @@ class FactoryBaseReader:
             def can_execute(self, entity):
                 return False
 
-        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+        # A late joiner can receive one retained sample from each factory writer.
+        qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
         # Humble's executor discards MessageInfo. The subscription still uses
         # the owner node's lifetime and only this reader takes its samples.
@@ -51,12 +52,11 @@ class FactoryBaseReader:
     def poll(self):
         sub = self.subscription
         with sub.handle:
-            taken = sub.handle.take_message(sub.msg_type, sub.raw)
-        if taken is not None:
-            grid, info = taken
-            source = info['source_timestamp']
-            if source > self.latest[1]:
-                self.latest = grid, source
+            while (taken := sub.handle.take_message(sub.msg_type, sub.raw)) is not None:
+                grid, info = taken
+                source = info['source_timestamp']
+                if source > self.latest[1]:
+                    self.latest = grid, source
         return self.latest
 
 
@@ -280,16 +280,20 @@ class MapLoadBinding:
             return None
         return record if record["boot_id"] == self.boot_id else None
 
+    @staticmethod
+    def identity_key(identity):
+        return {k: identity[k] for k in ("map_id", "native_files") if k in identity}
+
     def record(self, identity, started_ns, source_ns=0):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        key = {k: identity[k] for k in ("map_id", "native_files") if k in identity}
-        write_record(self.path, {"boot_id": self.boot_id, "identity": key,
+        write_record(self.path, {"boot_id": self.boot_id, "identity": self.identity_key(identity),
                                  "started_ns": started_ns, "source_ns": source_ns})
 
     def accepts(self, identity, expected, grid, source_ns):
-        record = self.read()
+        return self.accepts_record(self.read(), self.identity_key(identity), expected, grid, source_ns)
+
+    def accepts_record(self, record, key, expected, grid, source_ns):
         if record is not None:
-            key = {k: identity[k] for k in ("map_id", "native_files") if k in identity}
             return record["identity"] == key and record["started_ns"] < source_ns == record["source_ns"]
         if source_ns <= 0:
             return False
@@ -590,43 +594,67 @@ class MapNavigation:
         if hasattr(publisher, 'wait_for_all_acked'):
             publisher.wait_for_all_acked(Duration(seconds=.5))
 
-    def load_selected(self, *, verify_previous=False, restart_untracked=False, await_binding=False):
+    def _load_navigation_base(self, binding, identity, old_record, *, started_localization, reload_base):
+        sample = self.poll_base()
+        started_ns = 0
+        if binding:
+            key = binding.identity_key(identity)
+            if (not started_localization and not reload_base and self.matches_saved_base(sample[0])
+                    and binding.accepts_record(old_record, key, self.expected, *sample)):
+                return 0
+            previous_source = max(sample[1], old_record['source_ns'] if old_record else 0)
+            # doStart() has published before kLoc. Only a later DDS write can
+            # acknowledge this LoadNaviMap, even when both rasters are identical.
+            started_ns = time.time_ns()
+            if not started_localization:
+                binding.record(identity, started_ns)
+        elif not started_localization and not reload_base:
+            existing = self.robot.latest.get(GLOBAL_MAP, (None, 0))[0]
+            if existing is not None and geometry_matches(existing, self.expected):
+                return 0
+
+        def load(request):
+            request.map_path = self.expected['map_path']
+            request.mode = request.LOAD_ALL
+
+        reply = self.request('LoadNaviMap', '/navi/loadmap', load)
+        if reply.rlt_code != 1:
+            raise RuntimeError('原厂加载地图失败：'+reply.msg)
+        if binding and previous_source:
+            self.retire_corrections(previous_source)
+        return started_ns
+
+    def _wait_slam_mode(self, mode, since, await_binding):
+        deadline = math.inf if await_binding else time.monotonic() + 12.
+        while True:
+            if self.robot.cancelled():
+                raise InterruptedError('运行已取消')
+            slam, received = self.robot.latest.get(SLAM, (None, 0))
+            if slam is not None and received >= since:
+                matched = slam.state_msg.startswith('kLoc:') if mode == 'kLoc' else slam.state_msg == mode
+                if matched:
+                    return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'原厂未确认进入 {mode} 模式')
+            self.robot.spin(.1)
+
+    def load_selected(self, *, verify_previous=False, restart_untracked=False, await_binding=False,
+                      reload_base=False):
         if self.expected is None:
             self.expected = resolve_factory_map(self.map_id)
-        self.poll_base()
-        existing = self.robot.latest.get(GLOBAL_MAP, (None,0))[0]
-        previous = self.current_map() if verify_previous else None
         binding = getattr(self, 'binding', None)
         identity = self.identity
         if binding and 'native_files' not in identity:
             identity = {**identity, 'native_files': native_inventory(Path(self.expected['map_path']))[0]}
-        started_ns = 0
-        sample = self.poll_base()
-        bound = not binding or (self.matches_saved_base(sample[0]) and
-                                binding.accepts(identity, self.expected, *sample))
-        already_loaded = (existing is not None and geometry_matches(existing, self.expected) and bound
-                          and (previous if verify_previous else self.current_map()) == self.map_id)
-        if not already_loaded:
-            if binding:
-                if self.robot.cancelled():
-                    raise InterruptedError('运行已取消')
-                old_record = binding.read() or {}
-                previous_source = max(sample[1], old_record.get('source_ns', 0))
-                started_ns = time.time_ns()
-                binding.record(identity, started_ns)
-            def load(request):
-                request.map_path=self.expected['map_path'];request.mode=request.LOAD_ALL
-            reply=self.request('LoadNaviMap','/navi/loadmap',load)
-            if reply.rlt_code != 1:
-                raise RuntimeError('原厂加载地图失败：'+reply.msg)
-            if binding and previous_source:
-                self.retire_corrections(previous_source)
-        slam = self.robot.latest.get(SLAM,(None,0))[0]
-        if not (already_loaded and slam is not None and slam.state_msg == 'kLoc:kTracking'):
+        switching = self.current_map() != self.map_id
+        if self.robot.cancelled():
+            raise InterruptedError('运行已取消')
+        slam = self.robot.latest.get(SLAM, (None, 0))[0]
+        if slam is None:
             self.robot.spin(.2)
             slam = self.robot.latest.get(SLAM, (None, 0))[0]
         tracking = slam is not None and slam.state_msg == 'kLoc:kTracking'
-        can_restart = restart_untracked and previous == self.map_id
+        can_restart = restart_untracked and not switching
         invalid_tracking = False
         if tracking and can_restart:
             try:
@@ -635,29 +663,31 @@ class MapNavigation:
                 invalid_tracking = True
             except LocalizationUnavailable:
                 pass
-        if already_loaded and tracking and not invalid_tracking:
-            return
-        if (can_restart and slam is not None and slam.state_msg.startswith('kLoc:')
-                and (not tracking or invalid_tracking)):
+        localizing = slam is not None and slam.state_msg.startswith('kLoc:')
+        if localizing and (switching or (can_restart and (not tracking or invalid_tracking))):
+            stop_requested = time.monotonic()
             reply = self.request('MMStopLocalization', '/aimdk_5Fmsgs/srv/MMStopLocalization')
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂结束未完成定位失败：'+reply.msg)
-            deadline = math.inf if await_binding else time.monotonic() + 12.
-            while time.monotonic() < deadline:
-                if self.robot.cancelled():
-                    raise InterruptedError('运行已取消')
-                self.robot.spin(.1)
-                slam = self.robot.latest.get(SLAM, (None, 0))[0]
-                if slam is not None and slam.state_msg == 'kDefault':
-                    break
-            else:
-                raise RuntimeError('原厂未确认结束上一次定位')
-        if ((verify_previous and previous != self.map_id) or self.current_map() != self.map_id
-                or slam is None or not slam.state_msg.startswith('kLoc:')):
-            reply=self.request('MMStartLocalization','/aimdk_5Fmsgs/srv/MMStartLocalization',
-                               lambda request:setattr(request,'map_id',self.map_id))
+            self._wait_slam_mode('kDefault', stop_requested, await_binding)
+            localizing = False
+        start_requested = time.monotonic()
+        if switching:
+            self.request('SwitchCurMap', '/aimdk_5Fmsgs/srv/SwitchCurMap',
+                         lambda request: setattr(request, 'map_id', self.map_id))
+        old_record = binding.read() if binding else None
+        started_localization = switching or not localizing
+        if started_localization:
+            if binding:
+                # Revoke the old generation during startup, including a rejected start.
+                binding.record(identity, time.time_ns())
+            reply = self.request('MMStartLocalization', '/aimdk_5Fmsgs/srv/MMStartLocalization',
+                                 lambda request: setattr(request, 'map_id', self.map_id))
             if reply.rlt_code != 1:
                 raise RuntimeError('原厂启动同图定位失败：'+reply.msg)
+            self._wait_slam_mode('kLoc', start_requested, await_binding)
+        started_ns = self._load_navigation_base(binding, identity, old_record,
+                                                started_localization=started_localization, reload_base=reload_base)
         if started_ns:
             deadline = math.inf if await_binding else time.monotonic() + 12.
             while time.monotonic() < deadline:
@@ -789,6 +819,9 @@ class MapNavigation:
         service = (bound_costmap_service(scope) if bound else
                    f'/{scope}_costmap/get_costmap')
         message = self.costmap_request(GetCostmap, service, GetCostmap.Request()).map
+        return self.decode_costmap(message, service, bound=bound, after_ns=after_ns)
+
+    def decode_costmap(self, message, service, *, bound, after_ns):
         info = message.metadata
         origin = planar_pose(info.origin.position, info.origin.orientation)
         stamp = stamp_ns(message)
@@ -874,17 +907,39 @@ class MapNavigation:
         return (len(response.values) == 1 and response.values[0].type == ParameterType.PARAMETER_BOOL
                 and response.values[0].bool_value)
 
+    def passage_details(self, points):
+        if len(points) < 2 or all(point == points[0] for point in points[1:]):
+            raise ValueError('通行核验需要示教的非零长度路段')
+        radius = json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m']
+        details = {'source': 'factory_local_costmap', 'map_id': self.map_id,
+                   'footprint_radius_m': radius, 'path_map': points}
+        if 'version' in self.identity:
+            details['map_version'] = self.identity['version']
+        return details
+
+    @staticmethod
+    def evaluate_passage(raster, stamp, details, tracks_unknown):
+        details = details.copy()
+        hit = path_footprint_collision(raster, details['path_map'], details['footprint_radius_m'], require_coverage=True)
+        if hit is None:
+            clear, reason = (True, 'clear') if tracks_unknown() else (None, 'unknown_space_not_tracked')
+        else:
+            segment, cell, cost = hit
+            details.update(segment=segment, cell_xy=cell, cost=cost)
+            if cell is None:
+                clear, reason = None, 'outside_local_costmap'
+            elif cost == 254:
+                clear, reason = False, 'lethal_cell'
+            else:
+                clear, reason = None, 'unknown_cell'
+        details['reason'] = reason
+        return {'capture_ns': stamp, 'passage_clear': clear, 'details': details}
+
     def passage_evidence(self, points, after_ns):
         """Check the taught map segment against a new rolling grid, without dispatching motion."""
         details = {'source': 'factory_local_costmap', 'map_id': self.map_id}
-        if 'version' in self.identity:
-            details['map_version'] = self.identity['version']
-        evidence = {'capture_ns': None, 'passage_clear': None, 'details': details}
         try:
-            if len(points) < 2 or all(point == points[0] for point in points[1:]):
-                raise ValueError('通行核验需要示教的非零长度路段')
-            radius = json.loads(RADIUS_CONFIG.read_bytes())['robot_radius_m']
-            details.update(footprint_radius_m=radius, path_map=points)
+            details = self.passage_details(points)
             bound = 'native_files' in self.identity
             if bound:
                 sample = self.require_bound_base()
@@ -895,21 +950,8 @@ class MapNavigation:
                 if self.current_map() != self.map_id:
                     raise MapCostmapUnavailable('当前原厂地图与示教地图不同')
                 raster, stamp = self.read_costmap('local', after_ns=after_ns)
-            hit = path_footprint_collision(raster, points, radius, require_coverage=True)
-            if hit is None:
-                if self.local_costmap_tracks_unknown():
-                    clear, reason = True, 'clear'
-                else:
-                    clear, reason = None, 'unknown_space_not_tracked'
-            else:
-                segment, cell, cost = hit
-                details.update(segment=segment, cell_xy=cell, cost=cost)
-                if cell is None:
-                    clear, reason = None, 'outside_local_costmap'
-                elif cost == 254:
-                    clear, reason = False, 'lethal_cell'
-                else:
-                    clear, reason = None, 'unknown_cell'
+            evidence = self.evaluate_passage(raster, stamp, details, self.local_costmap_tracks_unknown)
+            details = evidence['details']
             if (self.require_bound_base() is not sample if bound else self.current_map() != self.map_id):
                 raise MapCostmapUnavailable('观测期间原厂地图已改变')
             now = self.robot.node.get_clock().now().nanoseconds
@@ -919,9 +961,66 @@ class MapNavigation:
             raise
         except (OSError, RuntimeError, ValueError, KeyError) as error:
             details.update(reason='costmap_unavailable', error=str(error))
-            return evidence
-        details['reason'] = reason
-        return {**evidence, 'capture_ns': stamp, 'passage_clear': clear}
+            return {'capture_ns': None, 'passage_clear': None, 'details': details}
+        return evidence
+
+    @contextmanager
+    def departure_passage_samples(self, points, after_ns):
+        """Read actual ROS update instants after the pickup observation was verified."""
+        from collections import deque
+        from nav2_msgs.srv import GetCostmap
+
+        if 'native_files' not in self.identity:
+            raise MapCostmapUnavailable('返程净空需要能绑定本次底图和真实更新时刻的局部代价图')
+        details = self.passage_details(points)
+        base = self.require_bound_base()
+        if not self.local_costmap_tracks_unknown():
+            raise MapCostmapUnavailable('局部代价图未跟踪未知区域，无法核验返程净空')
+        node = self.robot.node
+        service = bound_costmap_service('local')
+        client = node.create_client(GetCostmap, service)
+        samples = deque()
+        pending = None
+        next_request = 0.
+        latest_stamp = after_ns
+        latest_error = {'reason': 'costmap_unavailable', 'error': '没有收到接袋时的局部代价图'}
+
+        def poll(*, final=False):
+            nonlocal pending, next_request, latest_stamp, latest_error
+            if self.robot.cancelled():
+                raise InterruptedError('运行已取消')
+            if self.poll_base() is not base:
+                raise MapCostmapUnavailable('观测期间原厂底图已改变')
+            if pending is not None and pending.done():
+                try:
+                    message = pending.result().map
+                    raster, stamp, applied = self.decode_costmap(message, service, bound=True, after_ns=after_ns)
+                    if applied != base[1]:
+                        samples.clear()
+                        raise MapCostmapUnavailable('局部代价图尚未应用所选底图')
+                    if stamp > latest_stamp:
+                        samples.append(self.evaluate_passage(raster, stamp, details, lambda: True))
+                        latest_stamp = stamp
+                except (OSError, RuntimeError, ValueError) as error:
+                    latest_error = {'reason': 'costmap_unavailable', 'error': str(error)}
+                pending = None
+            current_ns = node.get_clock().now().nanoseconds
+            while samples and current_ns - samples[0]['capture_ns'] > 1_000_000_000:
+                samples.popleft()
+            if final:
+                if samples and self.require_bound_base() is not base:
+                    raise MapCostmapUnavailable('观测期间原厂地图已改变')
+            elif pending is None and time.monotonic() >= next_request and client.service_is_ready():
+                pending = client.call_async(GetCostmap.Request())
+                next_request = time.monotonic() + .10
+            return list(samples) or [{'capture_ns': None, 'details': {**details, **latest_error}}]
+
+        try:
+            yield poll
+        finally:
+            if pending is not None:
+                pending.cancel()
+            node.destroy_client(client)
 
     def wait_for_navigation_data(self, operation, on_wait=None):
         while not self.robot.cancelled():

@@ -3,17 +3,22 @@ __pycache__/
 *.py[cod]
 .venv/
 .cache/
+.pytest_cache/
+.pytest-*/
 .private/
 .env
 .env.*
 !.env.example
+/tmp/
 
 # Experimental observations and model assets are managed with manifests.
 /runs/
 /data/
+/ppt/
 /bumble_translation/
 /third_party/bumble/
 /primebot-t1.zip
+/启元T1_仿真Demo.zip
 /8893c5e2c601a48475c9a575d31f3f42.mp4
 /references/**/*.zip
 /references/**/*.pdf
@@ -27,3 +32,8 @@ __pycache__/
 build/
 install/
 log/
+
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json

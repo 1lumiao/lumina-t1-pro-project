@@ -14,6 +14,22 @@ from windows_tk import create_root
 RUN = "20261118_203000_teaching_a1b2c3d4"
 
 
+def test_program_handoff_wait_stays_in_running_step_without_confirmation(tmp_path):
+    write_packet(tmp_path / 'request.json', {'run_id': RUN, 'execute': True})
+    command = {'action': 'status'}
+    record_progress(tmp_path, {'status': 'running', 'events': [
+        {'event': 'program_handoff_wait', 'step': 3, 'detail': '原地持位，等待返程通道让开'},
+    ]}, command)
+    waiting = view(tmp_path)
+    assert waiting['stage'] == '第 3 步 · 原地持位，等待返程通道让开'
+    assert waiting['handoff_confirmation_request_id'] is None
+    assert waiting['operator_confirmation'] is None
+    record_progress(tmp_path, {'status': 'running', 'events': [
+        {'event': 'step_completed', 'step': 3},
+    ]}, command)
+    assert '等待返程通道让开' not in view(tmp_path)['stage']
+
+
 def test_stop_reaches_command_channel_while_data_requests_are_busy(tmp_path, monkeypatch):
     from t1_dialogue_remote import LiveRunBridge
 
@@ -236,6 +252,37 @@ def test_board_start_with_lost_ack_starts_same_run_watch(tmp_path, monkeypatch):
     result = bridge.run({'action': 'start', 'launch': launch})
     assert result['status'] == 'start_unconfirmed'
     assert watched == [RUN] and json.loads((tmp_path / 'request.json').read_bytes()) == launch
+
+
+def test_program_watch_next_before_start_does_not_open_legacy_ssh_upper_session(tmp_path, monkeypatch):
+    import zipfile
+    import t1_dialogue_remote as remote
+
+    task_session = '20261127_002100_teaching_e347a11f'
+    package_dir = tmp_path / 'runs' / f'board_{task_session}'
+    package_dir.mkdir(parents=True)
+    with zipfile.ZipFile(package_dir / 'task.zip', 'w') as archive:
+        archive.writestr('task.json', json.dumps({'task': {'steps': [{'action_block': [{'action': 'upper_pose'}]}]}}))
+    folder = tmp_path / 'runs' / f'dialogue_{RUN}'
+    folder.mkdir(parents=True)
+    launch = {'run_id': RUN, 'cue': '取外卖', 'task_session': task_session, 'execute': True, 'program_watch': True}
+    (folder / 'request.json').write_text(json.dumps(launch, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(remote, 'ROOT', tmp_path)
+
+    bridge = remote.LiveRunBridge(folder, RUN)
+    bridge.teaching_connection = object()
+    upper_calls = []
+    started = []
+    monkeypatch.setattr(bridge, '_service_upper', lambda *args: upper_calls.append(args))
+    monkeypatch.setattr(bridge, '_board', lambda: SimpleNamespace(brain=SimpleNamespace(release='/release')))
+    monkeypatch.setattr(remote, 'next_step', lambda *args, **kwargs: {'status': 'not_found'})
+    monkeypatch.setattr(bridge, '_start', lambda source, req: started.append(req) or {'status': 'launched'})
+
+    result = bridge.run({'action': 'next', 'wait': 0., 'after_id': None})
+    assert result['status'] == 'launched'
+    assert bridge.board_upper_peer is True
+    assert upper_calls == []
+    assert started == [launch]
 
 
 def test_stop_ack_timeout_recovers_same_run_without_relaunching(tmp_path, monkeypatch):
@@ -838,7 +885,8 @@ def test_workbench_teaching_and_map_wait_for_direct_control_terminal(tmp_path, m
     assert all(button_state[key]["state"] == "normal" for key in ("start", "preview", "execute", "relearn"))
 
 
-def test_failed_first_learning_remembers_original_attempt_and_uses_fresh_ticket(tmp_path, monkeypatch):
+@pytest.mark.parametrize('saved_draft', [False, True])
+def test_failed_first_learning_remembers_original_attempt_and_uses_fresh_ticket(tmp_path, monkeypatch, saved_draft):
     import queue
     import teach_t1_board as ui
     import t1_agent_remote as remote
@@ -854,7 +902,11 @@ def test_failed_first_learning_remembers_original_attempt_and_uses_fresh_ticket(
     monkeypatch.setattr(ui, "new_session_id", lambda: next_id)
     write_packet(marker, {"run_id": RUN, "operation": "learning"})
     write_packet(folder / "request.json", {"run_id": RUN, "operation": "learn-session", "cue": "门口"})
-    write_packet(folder / "terminal.json", {"status": "blocked", "error": "学到一半断开"})
+    terminal = {"status": "blocked", "error": "学到一半断开"}
+    if saved_draft:
+        terminal.update(error="请现在挂袋并确认", proposal_preserved=True,
+                        learning_gaps=[{"step": 3, "action": "请现在挂袋并确认", "reason": "缺少人员净空检测"}])
+    write_packet(folder / "terminal.json", terminal)
     statuses = []
     workbench = ui.BoardWorkbench.__new__(ui.BoardWorkbench)
     workbench.job = None
@@ -869,6 +921,10 @@ def test_failed_first_learning_remembers_original_attempt_and_uses_fresh_ticket(
     workbench.poll()
     assert not marker.exists() and ui.BoardWorkbench.failed_learning_run() == RUN
     assert "重试上次学习" in statuses[-1]
+    if saved_draft:
+        assert '第 3 步' in statuses[-1] and '草案已保存' in statuses[-1]
+        assert '请现在挂袋' not in statuses[-1]
+        assert '缺少人员净空检测' in view(folder)['error'] and '请现在挂袋' not in view(folder)['error']
 
     requests = []
     monkeypatch.setattr(remote, "retry_teaching", lambda *ids: requests.append(ids), raising=False)

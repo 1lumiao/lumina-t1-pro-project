@@ -162,7 +162,7 @@ def evaluate(source, output, policy, cases, open_loop):
             summarize(model, result, summary)
             path = output / f"{policy}-{case}{'-open-loop' if open_loop else ''}"
             np.savez_compressed(path.with_suffix(".npz"), **result)
-            path.with_name(path.name + "-physics.json").write_text(json.dumps(summary, indent=2) + "\n")
+            path.with_name(path.name + "-physics.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(summary), flush=True)
 
 

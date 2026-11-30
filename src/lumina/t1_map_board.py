@@ -586,7 +586,9 @@ def localize(backend, identity, profile, *, boot=False, workspace=None, on_local
         mapped.native.wait_idle(allow_missing_map_tf=True)
     mapped.robot.spin(.4)
     try:
-        mapped.load_selected(verify_previous=True, restart_untracked=True)
+        # An explicit load also repairs older bindings: a new subscription
+        # might initially see only the earlier of the two retained writers.
+        mapped.load_selected(verify_previous=True, restart_untracked=True, reload_base=True)
     except FactoryMapRequestRejected as error:
         if not boot or error.kind != "MMStartLocalization" or error.message != "StartLocalization service failed":
             raise
@@ -604,7 +606,7 @@ def localize(backend, identity, profile, *, boot=False, workspace=None, on_local
         else:
             raise RuntimeError(f"{error} · 等待原厂 SLAM 恢复超时") from error
         mapped.native.wait_idle(require_odom=True, allow_missing_map_tf=True)
-        mapped.load_selected(verify_previous=True, restart_untracked=True)
+        mapped.load_selected(verify_previous=True, restart_untracked=True, reload_base=True)
     receipt = {"status": "localizing", "boot_id": backend.boot_id(), "map_id": identity["map_id"]}
     return on_localizing(mapped, receipt) if on_localizing else receipt
 

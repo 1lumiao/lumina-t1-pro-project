@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 from PIL import Image
-ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/'src'))
+ROOT=Path(__file__).resolve().parents[2]; sys.path.insert(0,str(ROOT/'src'))
 from lumina.gsam import BumbleGsam
 from lumina.t1_dialogue_model import DialogueModel
 from lumina.grounding import BOXES,parse_json,valid_box

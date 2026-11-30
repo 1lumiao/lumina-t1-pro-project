@@ -140,11 +140,15 @@ def record_progress(folder, result, command):
                         route_receipts_changed = True
             elif name == "step_completed":
                 previous["last_completed_step"] = event.get("step")
+                if previous.get('program_handoff_wait', {}).get('step') == event.get('step'):
+                    previous.pop('program_handoff_wait', None)
             elif name == "map_localized":
                 previous["map_localized"] = event
             elif name == "navigation_progress":
                 previous["navigation_progress"] = event
-            if name in ("decision", "stage_check", "step_completed") and event.get("step"):
+            elif name == 'program_handoff_wait':
+                previous['program_handoff_wait'] = event
+            if name in ("decision", "stage_check", "step_completed", 'program_handoff_wait') and event.get("step"):
                 previous["current_step"] = event["step"]
         if route_receipts_changed:
             write_packet(folder / 'waypoint-receipts.json', list(previous['waypoint_receipts'].values()))
@@ -247,6 +251,9 @@ def view(folder, selected=None, now_ns=None):
     if status == 'running' and navigation.get('step') == current_step:
         phase = navigation.get('phase') or receipt.get('phase')
         stage = navigation.get('path_wait') or NAV_PHASE.get(phase, stage)
+    handoff_wait = progress.get('program_handoff_wait') or {}
+    if status == 'running' and handoff_wait.get('step') == current_step:
+        stage = handoff_wait.get('detail') or stage
     task_map = f"地图 {map_id}" if map_id else "未取得任务地图绑定"
     stamp = progress.get("updated_ns")
     age = max(0., ((now_ns or time.time_ns()) - stamp) / 1e9) if stamp else None
@@ -272,5 +279,9 @@ def view(folder, selected=None, now_ns=None):
         values.update(map="本次不使用地图", selected_version="本次不读取示教", actual_version="本次不读取示教",
                       stop="本次不连接元仔", cancel="本次不连接元仔", localization="本次不采集定位")
     if terminal.get('learning_gaps'):
-        values['status'] = '示教待补证'
+        from lumina.t1_teaching_program import format_learning_gaps
+
+        limit = terminal.get('testable_until_step')
+        values['status'] = f'已保存，可测试至第 {limit} 步' if limit else '示教待补证'
+        values['error'] = format_learning_gaps(terminal['learning_gaps'])
     return values

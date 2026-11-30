@@ -10,6 +10,8 @@ python tools/teach_t1_board.py --map
 
 新电脑的地图列表从空库开始。连接同一台元仔，原厂当前图已选中且建图已结束时，从「地图管理」选「导入原厂当前图」，填写场地、楼层和名称。把已有的 Lumina 地标、地图修正及定位备份迁往空库时，先关闭两边工作台，再复制 `data/maps/workbench/` 下的 `maps.sqlite3` 和 `native/`。
 
+当前元仔在外部 Wi-Fi 上使用固定名称 `yuanzai-motion.local`。工作台保持打开时，电脑和元仔接入同一个允许设备互访和 mDNS 的新网络，现有重连会用这个名称查找运控板。 [首次配置与恢复](WINDOWS_SSH.md#运控板固定局域网名称)
+
 ## 示教主工作台点选导航
 
 运行 `python tools/teach_t1_board.py`，打开「地图导航」页。现场授权后点「连接元仔」，选择已加载的地图版本，等原厂定位就绪。对照现场核对蓝箭头的位置与机头方向。按下鼠标选终点，向期望的机头朝向拖动后松开。紫色箭头显示目标姿态，侧栏显示地图 x、y 与朝向角。单击沿用当前机身朝向。
@@ -46,7 +48,7 @@ python tools/teach_t1_board.py --map
 
 连接元仔后，如果界面提示校正双目没有新帧，保持元仔静止，从「地图管理」选「恢复相机与感知」。工作台检查同帧 RGB-D，确实无帧时才用原厂方式恢复相机和感知。看到就绪后检查当前建图状态。若原厂已取消这次会话，可以直接重新点「新建地图」，保持原厂 App 连接，等扫描栅格出现。
 
-11 月 13 日现场开机后，建图请求已受理且 SLAM 为 kMap:kMapping。原厂栅格和校正双目均为零帧，IMU、里程计和 ToF 有数据。恢复相机和感知后收到同帧 640 × 480 RGB 和 63,238 点点云。复查时原厂已取消旧建图，会话需要重新开始。本轮未重发建图或发送运动命令。现场证据见 建图启动排查（本地项目路径 `runs/20261113_p1_map_start_001`）。
+11 月 13 日现场开机后，建图请求已受理且 SLAM 为 kMap:kMapping。原厂栅格和校正双目均为零帧，IMU、里程计和 ToF 有数据。恢复相机和感知后收到同帧 640 × 480 RGB 和 63,238 点点云。复查时原厂已取消旧建图，会话需要重新开始。本轮未重发建图或发送运动命令。现场证据见 [建图启动排查](../runs/20261113_p1_map_start_001/)。
 
 ## 原厂依据和现场缺口
 
@@ -59,7 +61,7 @@ python tools/teach_t1_board.py --map
 | 原图续建 | 高层 START 无旧图 ID 或续建命令。历史发现 /slam/mapping/start、save、cancel，缺少足以确认继续建图、覆盖行为及 SLAM 状态持久化的证据 | 11 月 13 日实读低层 StartMapping 请求只有请求头。App 扩图入口及视觉输入链的完整契约待核对。使用原厂产生的二维格做预览，无需假定是激光、ToF 或 RGB-D 单独建图 |
 | 地标 | [BUMBLE](https://arxiv.org/html/2410.06237v1) 提供视觉地标导航的参考 | 地标保存地图 x/y、停靠朝向、备注、多图和同层边。支持旧 visual-map.json 导入、图上选点、可信位姿及机载校正右目拍照 |
 
-原厂字段证据见 2026-11-12 固件定义（本地项目路径 `runs/20261112_p0_teaching_map_001/contracts.json`）、地图接口盘点（本地项目路径 `runs/20261112_p0_mapping_cancel_failure_001/map_api.json`） 和 [原厂接口契约](FACTORY_INTERFACE_CONTRACT.md)。
+原厂字段证据见 [2026-11-12 固件定义](../runs/20261112_p0_teaching_map_001/contracts.json)、[地图接口盘点](../runs/20261112_p0_mapping_cancel_failure_001/map_api.json) 和 [原厂接口契约](FACTORY_INTERFACE_CONTRACT.md)。
 
 ## 版本与开机行为
 

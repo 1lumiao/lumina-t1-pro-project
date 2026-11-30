@@ -39,4 +39,4 @@ GSAM 在 F10 将呼叫按钮误定位成电梯上方显示区域，并将完整�
 
 `_002/` 使用同一冻结 DS 输出，改为已安装 certifi 的 CA bundle，保持证书校验，重新实际运行双方三轮。`protocol.json` 记录继承来源和修复原因，`calls/` 保留逐目标返回、全部检测候选及掩码，`scores.json` 保存全部评分，`comparisons/` 为第 1 轮的实际框图。最后的 `verification.json` 核验配对输入、目标数、评分、源码和生产文件未变。
 
-可重跑入口：`tools/benchmark_som_api.py --phase preselect`、`tools/benchmark_grounding_controlled.py`、`tools/score_grounding_controlled.py`。本轮只增比较工具和文档，没有替换既有 DS＋ACE 生产配置，也没有部署或运动。
+可重跑入口：`tools/benchmark_som_api.py --phase preselect`、`tools/benchmarks/benchmark_grounding_controlled.py`、`tools/benchmarks/score_grounding_controlled.py`。本轮只增比较工具和文档，没有替换既有 DS＋ACE 生产配置，也没有部署或运动。

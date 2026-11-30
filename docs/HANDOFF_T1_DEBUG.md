@@ -1,0 +1,8 @@
+# 2026-11-30 元仔现场调试交接
+
+当前要验收启元 T1 Pro「元仔」已保存任务的失败后改进。先读 [当前状态](STATUS.md) 顶部和[计划条目](PROJECT_PLAN.md#2026-11-30-p2p5-已保存任务的失败后改进)。从工作台选择「取外卖」第 5 版，沿用原示教及通过步骤。第 2 步以前臂能否承接为准，第 3 步按原条件核对松手、持续挂稳和净空。看不清时在同一步保持并复看。明确反例和实际故障按原任务及停稳出口处理。保留取消功能，现场动作由操作者发起。
+
+- 原实机运行 `20261129_220658_teaching_f01b61f7` 的第 2 步左肩比示教低约 4.76°，4 帧确认可承接。第 3 步没有有效交接证据，原图未保存。本机已把其回执登记为第 3 步的修订 `a8db7381…`。取外卖和蓝盒巡检的新版工作台回放共 6 趟。后续接袋、净空和返程是模拟回执。[原实机终态](../runs/dialogue_20261129_220658_teaching_f01b61f7/terminal.json) · [修订来源](../runs/20261130_p2_p5_task_improvement_001/local-selected-task.json) · [独立回放](../runs/20261130_p2_p5_task_improvement_001/workbench-replay.json)
+- 真机双板与 72 号仿真电脑是不同设备。双板发布候选 `665b2caa446bf4c9` 的 74 个文件已本地核验。上次固定主机名无法解析，两个已知局域网地址 SSH 超时，尚未读回双板发布。现场连接恢复后，使用 `python -X utf8 tools/t1_agent_remote.py deploy --control`，核对两板同一摘要、`control-check` 和 `upper-peer-probe`。工作台已重开并选中第 5 版。随后的操作者试跑需保留第 2 步承接、第 3 步原图与回执、返程前净空以及停止证据。[双板部署回执](../runs/20261130_p2_p5_task_improvement_001/deployment.json) · [工作台状态](../runs/20261130_p2_p5_task_improvement_001/workbench-reopened.json)
+- 72 号 Ubuntu 仿真机的局域网 `192.168.5.72` 与 Tailscale `100.119.239.77` 均可达。Tailscale 设备列表显示在线，回包走直连链路。当前可用密钥未通过 `deeptouch6` 的 SSH 认证，72 的项目更新以及远端 `tailscaled` 自启设置和读回因此待办。本机 Windows 的 Tailscale 服务已核对为 `Running / Auto`。恢复 72 登录后，先确认已有仿真工作目录和本地更改，再更新所需代码，按 `systemctl is-enabled tailscaled` 与 `systemctl is-active tailscaled` 核对服务。最终从局域网连接及 Tailscale 连接分别读回同一远端主机。[72 连通与认证回执](../runs/20261130_git_sync_isaac_assets_001/remote-72.txt)
+- 已另存 `Lumina_T1_V2_Isaac_Sim_20261130.zip` 到本机下载目录。含 17 个连杆的自包含视觉 USD、原厂完整关节 URDF/STL、双轮导航 MJCF 和导入脚本，已在 OpenUSD 读回。72 号机上现成的物理 USD 仍需登录后读回。[资产校验](../runs/20261130_git_sync_isaac_assets_001/isaac-asset-verification.json)

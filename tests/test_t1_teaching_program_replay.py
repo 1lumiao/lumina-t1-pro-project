@@ -1,4 +1,5 @@
 """Replay archived teaching through the workbench relay and board command without ROS."""
+from contextlib import contextmanager
 import json
 import hashlib
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -97,7 +99,8 @@ def save_cabinet_demonstration(workspace, package):
     return route
 
 
-def learn_handoff_demonstration(workspace, package, monkeypatch):
+def learn_handoff_demonstration(workspace, package, monkeypatch, *, missing_delivery=False, use_board_providers=False,
+                                action_sequence=None):
     from lumina import t1_dialogue_model
 
     source = package.parent
@@ -105,10 +108,11 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
     status = source / 'capture-status.json'
     write_json(status, {**json.loads(status.read_bytes()), 'status': 'captured'})
     sidecar = source / 'joint-sidecar.jsonl'
-    sidecar.write_text(sidecar.read_text().replace('test_shoulder', 'FR_KNEE_Joint'), encoding='utf-8')
+    sidecar.write_text(sidecar.read_text(encoding='utf-8').replace('test_shoulder', 'FR_KNEE_Joint'), encoding='utf-8')
     site = {'map_id': 'generated-demo', 'frame': 'map', 'version': 'a' * 32,
             'native_files': {'grid.png': 'b' * 64}}
-    write_json(source / 'teaching-site-map.json', {**site, 'boot_id': 'sample-boot'})
+    if action_sequence != 'stationary_first':
+        write_json(source / 'teaching-site-map.json', {**site, 'boot_id': 'sample-boot'})
     start = (source / 'teaching-start').stat().st_mtime_ns
     with (source / 'timeline.jsonl').open('a', encoding='utf-8') as stream:
         for index in range(11):
@@ -118,12 +122,16 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
     registry = workspace / 'data' / 'perception-models.json'
     registry.parent.mkdir()
     names = ('bag_supported', 'giver_released', 'departure_clear', 'bag_transferred')
-    write_json(registry, {'handoff-fixture': {'port': 9000, 'timeout_s': 1, 'facts': dict(zip(names, names))}})
+    provider = 'efficienttam-s-handoff' if use_board_providers else 'handoff-fixture'
+    fact_names = (names[0], names[1], names[3]) if use_board_providers else names
+    write_json(registry, {provider: {'port': 9000, 'timeout_s': 1, 'facts': dict(zip(fact_names, fact_names))}})
     cue = '交接巡检样本'
 
     def answer(stage, prompt, images, output, audit):
         packet = json.loads(prompt.task)
-        assert stage == 'learning' and packet['site_map']['map_id'] == site['map_id']
+        assert stage == 'learning'
+        if action_sequence != 'stationary_first':
+            assert packet['site_map']['map_id'] == site['map_id']
         assert not packet['reusable_skill_examples']
         frames = packet['telemetry']['frames']
         arm_frame = next(row['id'] for row in frames[1:-2] if row['mc']['moving'] is False
@@ -137,10 +145,17 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
                     'arrival_heading': '面向交接人' if kind == 'navigation' else None, **fields}
 
         def handoff(kind, target, reference, facts):
+            if kind == 'delivery' and missing_delivery:
+                return step('interaction', target, reference, handoff_kind=kind)
+            checks = [{'model': provider, 'facts': {name: True for name in facts if name in fact_names}}]
+            if use_board_providers and kind == 'pickup':
+                checks.append({'model': 'local-passage-grid', 'facts': {'departure_clear': True},
+                               'settings': {'from_frame': arm_frame, 'to_frame': frames[-1]['id']}})
+            prompt = {'evidence_prompt': '请取袋'} if use_board_providers and kind == 'delivery' else {}
             return step('interaction', target, reference, handoff_kind=kind,
-                        evidence_checks=[{'model': 'handoff-fixture', 'facts': dict.fromkeys(facts, True)}])
+                        evidence_checks=checks, **prompt)
 
-        return learning_response({'title': cue, 'goal': '到两处分别接袋和交付',
+        plan = {'title': cue, 'goal': '到两处分别接袋和交付',
             'uncertainties': [], 'steps': [
                 step('navigation', '到第一处', arm_frame, station_policy=station),
                 step('operation', '伸臂到位', arm_frame, action_completion='tool_receipt',
@@ -153,7 +168,18 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
                 handoff('delivery', '交付', frames[-1]['id'], names[3:]),
             ], 'pyrua_program': {'schema_version': 1, 'cells': [
                 'robo.navigate()', 'robo.learned_action()', 'robo.verify_evidence()',
-                'robo.navigate()', 'robo.verify_evidence()']}}, prompt)
+                'robo.navigate()', "robo.pause('缺少自动交付核验')" if missing_delivery else 'robo.verify_evidence()']}}
+        navigation, arm = plan['steps'][:2]
+        if action_sequence == 'stationary_first':
+            arm['action_block']['trigger'] = 'stationary'
+            plan.update(goal='原地伸臂', steps=[arm])
+            plan['pyrua_program']['cells'] = ['robo.learned_action()']
+        elif action_sequence == 'speech_before_actions':
+            plan.update(goal='到站播报并执行两个动作块', steps=[
+                navigation, step('speech', '已到站', arm_frame), arm, arm])
+            plan['pyrua_program']['cells'] = [
+                'robo.navigate()', "robo.speak('已到站')", 'robo.learned_action()', 'robo.learned_action()']
+        return learning_response(plan, prompt)
 
     run_id = '20261124_205800_teaching_abcd1234'
     started = []
@@ -171,6 +197,9 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
         assert t1_agent.main() == 0
     learned = workspace / 'runs' / run_id
     result = json.loads((learned / 'result.json').read_bytes())
+    if missing_delivery:
+        assert result['status'] == 'testable' and result['testable_until_step'] == 1
+        return learned / 'task.zip', result
     assert result['status'] == 'learned'
     probe = subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'tools' / 't1_agent.py'),
                             '--workdir', str(workspace), 'recall', cue], check=True,
@@ -193,11 +222,24 @@ def learn_handoff_demonstration(workspace, package, monkeypatch):
                                      'operation_feedback_unknown_then_open', 'operation_feedback_closed_branch',
                                      'operation_video_open', 'operation_video_narrow',
                                      'inspection_video_present', 'inspection_video_missing',
+                                     'inspection_video_unknown_then_present',
                                      'generated_ready', 'generated_unknown_then_ready', 'generated_unknown',
-                                     'generated_delivery_mismatch', 'generated_arm_unverified'])
-def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, scenario):
+                                     'generated_transport_recovery',
+                                     'generated_delivery_mismatch', 'generated_arm_unverified', 'generated_testable',
+                                     'generated_adaptive_stop', 'generated_speech_before_actions', 'generated_stationary_first',
+                                     'generated_unregistered_pickup', 'generated_board_providers_unregistered_delivery',
+                                     'generated_board_providers', 'generated_board_providers_departure_delayed',
+                                     'generated_board_providers_departure_after_timeout',
+                                     'generated_board_providers_pickup_no_fresh_frame',
+                                     'generated_board_providers_delivery_prepare_delayed',
+                                     'generated_board_providers_delivery_verification_delayed',
+                                     'generated_board_providers_departure_cancelled'])
+def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, scenario, *,
+                                                     departure_delay_s=.2, delivery_observation_s=0.,
+                                                     upper_replay=None, receive_observer=None):
     session = {'elevator': ELEVATOR, 'cabinet': WOOD_CABINET}.get(scenario, TAKEOUT)
     generated = scenario.startswith('generated_')
+    board_providers = scenario.startswith('generated_board_providers')
     if generated:
         session = GENERATED
     original = ROOT / 'runs' / f'board_{session}' / 'task.zip'
@@ -212,7 +254,10 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
             if not frame.is_file():
                 pytest.skip(f'缺少本机归档画面：{frame.relative_to(ROOT)}')
     if generated:
-        package, learning_result = learn_handoff_demonstration(tmp_path, package, monkeypatch)
+        package, learning_result = learn_handoff_demonstration(tmp_path, package, monkeypatch,
+                                                               missing_delivery=scenario == 'generated_testable',
+                                                               use_board_providers=board_providers,
+                                                               action_sequence=scenario.removeprefix('generated_'))
         session = package.parent.name
     elif scenario == 'cabinet':
         save_cabinet_demonstration(tmp_path, package)
@@ -270,6 +315,10 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
                                     "if present == False:\n    robo.advance('打印机顶部未见蓝盒')\n"
                                     "else:\n    robo.verify_evidence()")
             task['pyrua_program'] = {'schema_version': 1, 'cells': cells}
+            if scenario == 'inspection_video_unknown_then_present' or scenario.startswith('inspection_video_board_'):
+                task['execution_policy'] = 'board_receipts'
+                if scenario == 'inspection_video_board_required_missing':
+                    cells[1] = 'robo.verify_evidence()'
             for name in archive.namelist():
                 derived.writestr(name, json.dumps(task, ensure_ascii=False) if name == 'task.json' else archive.read(name))
             if video_scenario:
@@ -288,6 +337,12 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
     temporary_moving = False
     model_requests = []
     perception_steps = []
+    perception_trace = []
+    arm_commands = []
+    stationary_stops = []
+    departure_polls = []
+    last_departure_wait_ns = None
+    departure_obstructed = threading.Event()
     upper_dispatch_ns = None
     report_hold_fault = None
 
@@ -352,21 +407,33 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
             upper.append(operation)
             if operation == 'dispatch':
                 assert data['tool'] == 'upper_pose'
-                assert data['parameters'] == task['task']['steps'][1]['action_block']['actions'][0]['parameters']
+                blocks = [s['action_block'] for s in task['task']['steps'] if s.get('action_block')]
+                assert data['parameters'] == blocks[upper.count('dispatch') - 1]['actions'][0]['parameters']
+                if scenario == 'generated_stationary_first':
+                    assert len(stationary_stops) == 1
                 holding = self.started = True
                 upper_dispatch_ns = time.time_ns()
+                arm_commands.append({'action': 'dispatch', 'stamp_ns': upper_dispatch_ns})
+                if upper_replay is not None:
+                    return upper_replay.dispatch(data['parameters'])
                 verified = scenario not in ('unverified_arm', 'generated_arm_unverified')
                 return {'verified': verified, 'holding': True, 'target_reached': verified, 'hold_verified': verified,
                         'control_status': 'verified' if verified else 'unverified', 'motion_frames': 285}
             if operation == 'observe':
+                if upper_replay is not None:
+                    return {'upper_hold': upper_replay.hold.snapshot()}
                 if scenario == 'hold_fault_before_prompt' and holding:
                     holding = False
                     return {'upper_hold': {'holding': False, 'fault': '运控首笔读回报告持位中断'}}
                 return {'upper_hold': {'holding': holding}}
+            upper_stop_ns = time.time_ns()
+            if upper_replay is not None:
+                upper_replay.close()
+            arm_commands.append({'action': 'stop', 'stamp_ns': upper_stop_ns})
             holding = False
             stopped = scenario != 'delivery_stop_unconfirmed'
             return {'status': 'cancelled' if stopped else 'stop_unconfirmed', 'stop_confirmed': stopped, 'motion_frames': 285,
-                    'stopped_ns': time.time_ns(), 'upper_release': {'released': True, 'mode': 'BIPED_LOCOMOTION_WBC'}}
+                    'stopped_ns': upper_stop_ns, 'upper_release': {'released': True, 'mode': 'BIPED_LOCOMOTION_WBC'}}
 
     class Robot:
         def __init__(self, node, profile, execute, cancelled):
@@ -383,7 +450,8 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
 
         def fresh(self, *args, **kwargs):
             nonlocal temporary_moving
-            moving = ((scenario == 'handoff_transient_moving' and holding
+            moving = (scenario == 'generated_stationary_first' and not stationary_stops) or (
+                      (scenario == 'handoff_transient_moving' and holding
                        or scenario == 'confirmed_handoff_feedback_gap' and bool(confirmations) and holding)
                       and not temporary_moving)
             temporary_moving |= moving
@@ -397,7 +465,11 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
             np.savez(path, rgb=np.zeros((60, 80, 3), np.uint8), depth_m=np.ones((60, 80), np.float32),
                      capture_ns=max(time.time_ns(), after_ns + 1))
 
-        def wait_until_still(self, **_):
+        def wait_until_still(self, **options):
+            if scenario == 'generated_stationary_first' and not options.get('confirm_cancel'):
+                assert options == {'factory_terminal': True, 'timeout': None}
+                assert temporary_moving and not arm_commands
+                stationary_stops.append(time.time_ns())
             return (0., 0., 0.), time.time_ns()
 
         def handoff_camera(self, output, capture_ns):
@@ -410,6 +482,12 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
             else:
                 assert upper.count('dispatch') == 0
             with Image.open(live_frame) as frame:
+                if scenario == 'inspection_video_unknown_then_present':
+                    perception_steps.append(2)
+                    if len(perception_steps) == 1:
+                        raise TimeoutError('等待动作后的新机载画面超时')
+                    if len(perception_steps) <= 3:
+                        return np.zeros((frame.height, frame.width, 3), dtype=np.uint8), time.time_ns()
                 return np.asarray(frame.convert('RGB')), time.time_ns()
 
         def close_background_feedback(self):
@@ -455,11 +533,41 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
         def require_bound_base(self):
             pass
 
+        @contextmanager
+        def departure_passage_samples(self, points, after_ns):
+            assert len(points) == 2 and points[0] != points[1] and after_ns == perception_steps[-1][1]
+
+            def poll(*, final=False):
+                nonlocal last_departure_wait_ns
+                assert holding and len(navigation) == 1
+                stamp = time.time_ns()
+                assert stamp > after_ns
+                if scenario.endswith('_departure_delayed'):
+                    clear = len(departure_polls) >= 2
+                elif scenario.endswith('_departure_after_timeout'):
+                    if last_departure_wait_ns is None:
+                        last_departure_wait_ns = stamp
+                    clear = stamp - last_departure_wait_ns >= round(departure_delay_s * 1e9)
+                else:
+                    clear = not scenario.endswith('_departure_cancelled')
+                departure_polls.append((stamp, clear))
+                if not clear:
+                    departure_obstructed.set()
+                return [{'capture_ns': stamp, 'passage_clear': clear,
+                         'details': {'source': 'simulated_factory_local_costmap'}}]
+
+            yield poll
+
         def select_learned_stop(self, goal, *_args, **options):
             nonlocal occupied_once
             if generated:
                 assert options['accept_footprint_path'] and options['choose_stop'] is None
-                assert not options['preflight_nominal'] and not goal.get('exact_station')
+                assert not options['preflight_nominal']
+                assert bool(goal.get('exact_station')) == (goal['station_policy']['mode'] == 'fixed')
+                if scenario == 'generated_adaptive_stop':
+                    assert goal['station_policy']['mode'] == 'adaptive'
+                    return {**goal, 'anchor_id': goal['id'], 'id': f"{goal['id']}-{uuid4().hex[:8]}",
+                            'x_m': goal['x_m'] + .1, 'footprint_replan': True}
             if scenario == 'exact_station_occupied' and goal['id'] == 'S1W1' and not occupied_once:
                 assert goal['exact_station'] is True
                 occupied_once = True
@@ -475,7 +583,8 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
                 assert goal['follow_checked_path'] is True
             if before_dispatch:
                 before_dispatch()
-            navigation.append({'id': goal['id'], 'holding': holding, 'pose': {key: goal[key] for key in POSE}})
+            navigation.append({'id': goal['id'], 'holding': holding, 'dispatch_ns': time.time_ns(),
+                               'pose': {key: goal[key] for key in POSE}})
             self.robot.motion_frames += 1
             if scenario == 'hold_fault_return' and goal['id'] == 'S4T1':
                 holding = False
@@ -490,6 +599,10 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
                     'position_error_m': .025, 'heading_error_rad': .015}
 
     def speak(_self, text, *, wait_for_completion):
+        if scenario == 'generated_speech_before_actions':
+            assert wait_for_completion and len(navigation) == 1 and not arm_commands
+            spoken.append(text)
+            return {'accepted': True, 'verified': True}
         assert not wait_for_completion and holding
         spoken.append(text)
         return {'accepted': True, 'verified': False}
@@ -498,6 +611,7 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
         create_node=lambda *a, **kw: SimpleNamespace(
             destroy_node=lambda: None, get_service_names_and_types=dict, get_topic_names_and_types=dict,
             get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=time.time_ns()))))
+    monkeypatch.setattr(t1_map_navigation, 'factory_boot_id', lambda: 'program-replay-boot')
     monkeypatch.setitem(sys.modules, 'rclpy', rclpy)
     monkeypatch.setitem(sys.modules, 'rclpy.qos', SimpleNamespace(qos_profile_sensor_data=None))
     monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *_: None))
@@ -505,22 +619,62 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
     monkeypatch.setattr(t1_visual_runtime, 'Robot', Robot)
     monkeypatch.setattr(t1_visual_runtime, 'FactoryNavigation', FactoryNavigation)
     monkeypatch.setattr(t1_visual_runtime.FactoryTools, 'speak', speak)
+    if scenario.endswith('_departure_after_timeout') and departure_delay_s == .2:
+        monkeypatch.setattr(t1_visual_runtime, 'DEPARTURE_CLEAR_TIMEOUT_S', .12)
     monkeypatch.setattr(t1_map_navigation, 'MapNavigation', MapNavigation)
     monkeypatch.setattr(t1_upper_peer, 'UpperPeer', Upper)
     if generated:
+        registry = tmp_path / 'data' / 'perception-models.json'
+        if scenario == 'generated_unregistered_pickup':
+            write_json(registry, {})
+
         def observe_handoff(_port, request, _timeout):
             step = request['step']
+            if receive_observer is not None and step == 2:
+                assert holding and upper.count('dispatch') == 1 and 'stop' not in upper
+                return receive_observer(request)
             assert step in (3, 5) and holding and upper.count('dispatch') == 1
+            if scenario.endswith('_pickup_no_fresh_frame') and step == 3:
+                assert 'stop' not in upper and len(navigation) == 1
+                if not perception_trace:
+                    perception_trace.append({'request_id': request['request_id'], 'run_id': request['run_id']})
+                    return {'request_id': request['request_id'], 'model': request['model'],
+                            'capture_ns': None, 'facts': dict.fromkeys(request['facts']),
+                            'details': {'handle_visible': False, 'saw_held': False, 'support_frames': 0}}
+                assert request['run_id'] == perception_trace[0]['run_id']
+                assert request['request_id'] != perception_trace[0]['request_id']
+            if scenario == 'generated_transport_recovery' and len(perception_trace) < 2:
+                perception_trace.append({'step': step, 'request_id': request['request_id'], 'error': 'timeout'})
+                raise TimeoutError('板载服务暂时未响应')
+            started_ns = time.time_ns()
+            waiting_for_transfer = (scenario.endswith('_delivery_verification_delayed')
+                                    and 'bag_transferred' in request['facts'] and len(perception_steps) in (2, 3))
+            if waiting_for_transfer and delivery_observation_s:
+                time.sleep(delivery_observation_s)
+                assert holding and 'stop' not in upper
             stamp = time.time_ns()
-            if perception_steps:
+            if perception_steps and not board_providers:
                 assert request['after_ns'] > perception_steps[-1][1]
+            if board_providers and step == 5:
+                from lumina.t1_handoff_observation import BAG_TRANSFER_READY
+
+                delivery_prompt = task['task']['steps'][4]['evidence_prompt']
+                assert (delivery_prompt in spoken) == (BAG_TRANSFER_READY not in request['facts'])
             perception_steps.append((step, stamp))
+            if scenario == 'generated_board_providers_unregistered_delivery' and step == 3:
+                write_json(registry, {})
             values = dict.fromkeys(request['facts'], True)
-            if step == 3 and (scenario == 'generated_unknown' or
+            if step == 3 and (scenario == 'generated_unknown' and len(perception_steps) <= 3 or
                               scenario == 'generated_unknown_then_ready' and len(perception_steps) == 1):
                 values['bag_supported'] = None
-            if step == 5 and scenario == 'generated_delivery_mismatch':
+            if step == 5 and scenario == 'generated_delivery_mismatch' and len(perception_steps) <= 3:
                 values['bag_transferred'] = False
+            if scenario.endswith('_delivery_prepare_delayed') and step == 5 and len(perception_steps) == 2:
+                values[BAG_TRANSFER_READY] = None
+            if waiting_for_transfer:
+                values['bag_transferred'] = None
+            perception_trace.append({'step': step, 'started_ns': started_ns, 'capture_ns': stamp,
+                                     'holding': holding, 'facts': values})
             return {'request_id': request['request_id'], 'model': request['model'],
                     'capture_ns': stamp, 'facts': values}
 
@@ -547,7 +701,6 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
         registry.write_text(json.dumps({model: {'port': 35115, 'timeout_s': 2} for model in
             ('handoff-s-v1', 'departure-region-v1', 'receiver-transfer-v1')}), encoding='utf-8')
     if scenario == 'board_perception_known_branch':
-        from lumina.teaching_session import write_json
         config = json.loads(t1_visual_runtime.TASK_EXECUTION_CONFIG.read_bytes())
         config[TAKEOUT]['handoff_kinds'] = {'3': 'pickup', '6': 'delivery'}
         settings = tmp_path / 'task-execution.json'
@@ -652,8 +805,11 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
     worker.start()
     assert run_ready.wait(2)
 
-    deadline = time.monotonic() + 6
+    deadline = time.monotonic() + 6 + departure_delay_s + 2 * delivery_observation_s
     while worker.is_alive() and time.monotonic() < deadline:
+        if scenario.endswith('_departure_cancelled') and departure_obstructed.is_set():
+            assert bridge.run({'action': 'stop'})['status'] == 'cancel_requested'
+            break
         progress = view(windows)
         if progress['status'] == '等待对话判断':
             model_requests.append(progress)
@@ -693,6 +849,10 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
     worker.join(timeout=3)
     bridge.run({'action': 'status'})
     assert not worker.is_alive()
+    if bridge.stop_watch:
+        # A status query may return the board receipt while the relay is still publishing it.
+        bridge.stop_watch.join(timeout=3)
+        assert not bridge.stop_watch.is_alive()
 
     actual = json.loads((run / 'result.json').read_bytes())
     receipts = json.loads((run / 'execution-evidence.json').read_bytes())
@@ -701,28 +861,100 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
     assert actual['codex_decisions'] == len(model_requests) == (
         1 if scenario in ('unverified_arm', 'unverified_scene_outcome', 'board_perception_exception',
                           'operation_feedback_unknown_then_open') else 0)
-    if generated:
+    if scenario == 'generated_testable':
+        assert actual['status'] == 'blocked' and actual['testable_until_step'] == 1
+        assert actual['step'] == 2 and actual['stop_confirmed']
+        assert [row['step'] for row in actual['confirmed_steps']] == [1]
+        assert len(navigation) == 1 and not upper and not confirmations and not perception_steps
+    elif scenario in ('generated_unregistered_pickup', 'generated_board_providers_unregistered_delivery'):
+        delivery = scenario.endswith('_delivery')
+        assert actual['status'] == 'blocked' and actual['step'] == (5 if delivery else 3)
+        assert '未登记板载模型' in actual['error']
+        selections = (json.loads(path.read_bytes()) for path in run.glob('decision-*/pyrua-selection.json'))
+        assert sum(row['step'] == actual['step'] for row in selections) == 1
+        row, = actual['perception']['receipts']
+        assert row['model'] in actual['error'] and row['retryable'] is False
+        assert len(navigation) == (2 if delivery else 1)
+        assert [step for step, _ in perception_steps] == ([3] if delivery else [])
+        assert not spoken and not confirmations
+        assert actual['stop_confirmed'] and actual['upper_release']['released']
+        assert upper.count('dispatch') == upper.count('stop') == 1
+        if delivery:
+            assert actual['perception'] == json.loads((run / 'delivery-camera-ready.json').read_bytes())
+    elif scenario in ('generated_stationary_first', 'generated_speech_before_actions'):
+        stationary = scenario == 'generated_stationary_first'
+        assert task['execution_policy'] == 'board_receipts'
+        assert actual['status'] == 'completed_by_stage_confirmation'
+        assert [row['step'] for row in actual['confirmed_steps']] == ([1] if stationary else [1, 2, 3, 4])
+        blocks = [json.loads(path.read_bytes()) for path in sorted(run.glob('decision-*/next-action-block.json'))]
+        assert upper.count('dispatch') == len(blocks) == (1 if stationary else 2)
+        assert not confirmations and spoken == ([] if stationary else ['已到站'])
+        if stationary:
+            assert not navigation and not task.get('mapped_route')
+            assert blocks[0]['trigger'] == 'stationary' and blocks[0]['arrival_action_id'] is None
+        else:
+            arrival, = (row['id'] for row in receipts['executed'] if row['action'] == 'navigate_to_stop')
+            assert all(block['arrival_action_id'] == arrival for block in blocks)
+    elif board_providers:
+        assert not confirmations and upper.count('dispatch') == upper.count('stop') == 1
+        assert actual['stop_confirmed'] and actual['upper_release']['released']
+        if scenario.endswith('_departure_cancelled'):
+            assert departure_polls and not any(clear for _, clear in departure_polls)
+            assert actual['step'] == 3 and len(navigation) == 1
+            assert [step for step, _ in perception_steps] == [3]
+            pickup_prompt = task['task']['steps'][2].get('evidence_prompt')
+            assert spoken == ([pickup_prompt] if pickup_prompt else [])
+            assert not any(row['step'] == 3 for row in receipts['scene_confirmed'])
+            assert actual['status'] == 'cancelled'
+        else:
+            assert actual['status'] == 'completed_by_stage_confirmation'
+            assert [row['step'] for row in actual['confirmed_steps']] == [1, 2, 3, 4, 5]
+            assert [item['holding'] for item in navigation] == [False, True]
+            retry_count = (2 if scenario.endswith('_delivery_verification_delayed') else
+                           1 if scenario.endswith('_delivery_prepare_delayed') else 0)
+            steps_observed = [3, 5, 5] + [5] * retry_count
+            assert [step for step, _ in perception_steps] == steps_observed
+            assert spoken == [step['evidence_prompt'] for step in task['task']['steps'] if step.get('evidence_prompt')]
+            assert json.loads((run / 'delivery-camera-ready.json').read_bytes())['verified']
+            pickup = next(row['evidence'] for row in receipts['scene_confirmed'] if row['step'] == 3)
+            assert pickup['evidence_mode'] == 'staged_departure' and not pickup['coherent']
+            assert perception_steps[0][1] < pickup['evidence_ns'] == departure_polls[-1][0]
+            if scenario.endswith('_departure_delayed'):
+                assert [clear for _, clear in departure_polls[:3]] == [False, False, True]
+            if scenario.endswith('_departure_after_timeout'):
+                assert not departure_polls[0][1] and departure_polls[-1][1]
+                assert departure_polls[-1][0] - departure_polls[0][0] >= round(departure_delay_s * 1e9)
+    elif generated:
         assert task['execution_policy'] == 'board_receipts'
         assert not confirmations and not spoken
         assert upper.count('dispatch') == upper.count('stop') == 1
         assert actual['stop_confirmed'] and actual['upper_release']['released']
         assert json.loads((run / 'task-source.json').read_bytes())['session_id'] == session
         assert json.loads((run / 'pyrua-program.json').read_bytes()) == task['pyrua_program']
-        expected = {'generated_ready': [3, 5], 'generated_unknown_then_ready': [3, 3, 5],
-                    'generated_unknown': [3, 3], 'generated_delivery_mismatch': [3, 5],
+        expected = {'generated_ready': [3, 5], 'generated_adaptive_stop': [3, 5], 'generated_unknown_then_ready': [3, 3, 5],
+                    'generated_transport_recovery': [3, 5],
+                    'generated_unknown': [3, 3, 3, 3, 5], 'generated_delivery_mismatch': [3, 5, 5, 5],
                     'generated_arm_unverified': []}
         assert [step for step, _ in perception_steps] == expected[scenario]
+        if scenario == 'generated_transport_recovery':
+            failed = [row for row in perception_trace if row.get('error') == 'timeout']
+            assert [row['step'] for row in failed] == [3, 3]
+            assert failed[0]['request_id'] == failed[1]['request_id']
+        if scenario == 'generated_adaptive_stop':
+            anchor = task['mapped_route']['stages'][0]['goals'][-1]
+            assert navigation[0]['id'].startswith(anchor['id'] + '-')
+            assert navigation[0]['pose']['x_m'] == anchor['x_m'] + .1
         pickups = [row for row in receipts['scene_confirmed'] if row['step'] == 3]
         deliveries = [row for row in receipts['scene_confirmed'] if row['step'] == 5]
-        if scenario in ('generated_ready', 'generated_unknown_then_ready'):
+        if scenario != 'generated_arm_unverified':
             assert actual['status'] == 'completed_by_stage_confirmation'
             assert [row['step'] for row in actual['confirmed_steps']] == [1, 2, 3, 4, 5]
             assert len(deliveries) == 1 and deliveries[0]['evidence']['facts'] == {'bag_transferred': True}
             assert len(navigation) == 2 and [row['holding'] for row in navigation] == [False, True]
         else:
             assert actual['status'] == 'blocked' and not deliveries
-            assert len(navigation) == (2 if scenario == 'generated_delivery_mismatch' else 1)
-        if scenario not in ('generated_unknown', 'generated_arm_unverified'):
+            assert len(navigation) == 1
+        if scenario != 'generated_arm_unverified':
             assert len(pickups) == 1 and all(pickups[0]['evidence']['facts'].values())
         else:
             assert not pickups
@@ -760,7 +992,13 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
             assert perception_steps == ([2, 2] if scenario.endswith('unknown_then_open') else [2])
         if scenario == 'operation_feedback_closed_branch':
             assert actual['error'] == '门仍关闭，终止过门步骤'
+    elif scenario == 'inspection_video_board_required_missing':
+        assert actual['status'] == 'blocked' and actual['step'] == 2
+        assert actual['perception']['facts'] == {'blue_box_present': False}
+        assert not upper and not confirmations
     elif scenario.startswith('inspection_video_'):
+        if scenario == 'inspection_video_unknown_then_present':
+            assert perception_steps == [2, 2, 2, 2] and not model_requests
         observed = next(row for row in receipts['scene_confirmed'] if row['step'] == 2)
         assert observed['evidence']['facts'] == {'blue_box_present': scenario.endswith('present')}
         assert observed['evidence']['receipts'][0]['details']['matched_view']
@@ -846,5 +1084,8 @@ def test_archived_task_through_normal_workbench_entry(tmp_path, monkeypatch, sce
         {'scenario': scenario, 'hardware_connected': False, 'source_archive': session,
          'navigation': navigation, 'operator_confirmations': confirmations, 'temporary_obstruction': occupied_once,
          'spoken': spoken, 'terminal': actual, 'workbench_status': recovered['status'],
-         'workbench_stop': recovered['stop'], 'confirmed_evidence': receipts['scene_confirmed']},
+         'workbench_stop': recovered['stop'], 'confirmed_evidence': receipts['scene_confirmed'],
+         'arm_commands': arm_commands, 'perception_trace': perception_trace,
+         'departure_first_poll_ns': departure_polls[0][0] if departure_polls else None,
+         'departure_open_ns': next((stamp for stamp, clear in departure_polls if clear), None)},
         ensure_ascii=False, indent=2), encoding='utf-8')

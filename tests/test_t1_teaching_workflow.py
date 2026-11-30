@@ -186,6 +186,7 @@ def test_multistream_learning_restart_and_execution(workspace, monkeypatch):
     )
     assert json.loads(recall)["draft"]["session_id"] == run.name
 
+    monkeypatch.setattr('lumina.t1_map_navigation.factory_boot_id', lambda: 'teaching-replay-boot')
     monkeypatch.setitem(sys.modules, "rclpy", SimpleNamespace(
         init=lambda: None, shutdown=lambda: None,
         create_node=lambda *args, **kwargs: SimpleNamespace(

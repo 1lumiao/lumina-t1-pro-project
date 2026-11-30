@@ -34,6 +34,20 @@ $WorkbenchPython = '.\.venv\Scripts\python.exe'
 
 每个板卡分别保存 host、port（默认 22）和 host_key_sha256。两板使用各自独立核验的 OpenSSH SHA256 指纹。
 
+### 运控板固定局域网名称
+
+当前元仔在接入外部 Wi-Fi 的 `wlan0` 接口发布 `yuanzai-motion.local`。新电脑录入运控板时可直接把它填到 `--host`，并沿用该板已核验的 SSH 指纹。电脑和元仔换到能互访、允许 mDNS 的局域网后，工作台继续用同一个名称连接。
+
+已有 Windows 配置仍使用 IP 时，现场授权并确认运控板可连后，从项目根目录运行一次。工具用已配地址及指纹安装或更新运控板的专用 Avahi 服务，然后实际通过新名称登录，成功后才更新本机地址。
+
+```powershell
+python -X utf8 tools/ssh_readonly.py setup-motion-mdns
+```
+
+需要修复名称发布且原目标暂时不可达时，可为这次部署指定 `--bootstrap-address`，参数为现场已确认的运控板 IPv4。工具仍用原指纹验证这次连接，工作台的地址始终由名称验证结果决定。
+
+专用 Avahi 服务开机启动，只在 `wlan0` 发布 DHCP IPv4 地址。机器人自带热点使用另一个 AP 接口 `p2p0`，热点上的 SSH 还需要电脑实际接入后核对。 [板端配置](../configs/t1_motion_mdns.json) · [换网验证](../runs/20261126_p1_motion_mdns_001/after-network-switch.json)
+
 已有密码时可只修改私有文件里的目标元数据：
 
 ```powershell

@@ -63,6 +63,8 @@ def recall_memory(path, cue, *, source_session_id=None):
         rows = connection.execute("SELECT version, draft FROM tasks WHERE cue = ? ORDER BY version DESC", (cue,))
         for version, payload in rows:
             draft = json.loads(payload)
+            if draft.get('testable_until_step'):
+                continue
             if source_session_id is None or draft.get("source_session_id", draft["session_id"]) == source_session_id:
                 return version, draft
     raise ValueError("没有找到这个召回词对应的任务")
@@ -72,14 +74,20 @@ def reusable_action_blocks(path, cue):
     if not path.is_file():
         return []
     with closing(_connect(path)) as connection:
-        rows = connection.execute('''SELECT cue, version, session_id, draft FROM tasks AS candidate
-            WHERE cue != ? AND version = (SELECT MAX(version) FROM tasks WHERE cue = candidate.cue)
-            ORDER BY cue''', (normalize_cue(cue),))
+        rows = connection.execute('''SELECT cue, version, session_id, draft FROM tasks
+            WHERE cue != ? ORDER BY cue, version DESC''', (normalize_cue(cue),))
+        complete = {}
+        for other, version, session, payload in rows:
+            if other in complete:
+                continue
+            draft = json.loads(payload)
+            if not draft.get('testable_until_step'):
+                complete[other] = version, session, draft
         return [{'cue': other, 'version': version, 'session_id': session, 'step': index,
                  'action': step['action'], 'target': step['target'], 'block': step['action_block'],
                  **({'after_action': step['after_action']} if 'after_action' in step else {})}
-                for other, version, session, payload in rows
-                for index, step in enumerate(json.loads(payload)['task'].get('steps', ()), 1) if step.get('action_block')]
+                for other, (version, session, draft) in complete.items()
+                for index, step in enumerate(draft['task'].get('steps', ()), 1) if step.get('action_block')]
 
 
 def retire_memory(path, cue, version, *, source_session_id):
@@ -141,6 +149,8 @@ def export_memory(destination, run, cue, version, draft):
         package['pyrua_program'] = draft['pyrua_program']
     if draft.get('execution_policy'):
         package['execution_policy'] = draft['execution_policy']
+    if limit := draft.get('testable_until_step'):
+        package.update(testable_until_step=limit, learning_gaps=draft['learning_gaps'])
     if draft.get("source_session_id"):
         package["source_session_id"] = draft["source_session_id"]
     # Preserve intermediate measured movements even when the model only cites
@@ -155,7 +165,10 @@ def export_memory(destination, run, cue, version, draft):
     if session.get('teaching_map') and session.get('navigation_mode', 'mapped') == 'mapped':
         package['teaching_map'] = session['teaching_map']
         if session['teaching_map'].get('navigation_ready'):
-            package['mapped_route'] = json.loads((run/'mapped-route.json').read_bytes())
+            route = json.loads((run/'mapped-route.json').read_bytes())
+            if limit:
+                route['stages'] = [stage for stage in route['stages'] if stage['step'] <= limit]
+            package['mapped_route'] = route
     if session.get("notes"):
         package["notes"] = session["notes"]
     content = io.BytesIO()

@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 
 from lumina import t1_factory_tools as factory
-from lumina import t1_visual_runtime as runtime
+from lumina import t1_robot_interface as runtime
 from lumina.t1_motion_modes import ACTION_IDS, CUSTOM_UPPER, WBC
-from lumina.t1_visual_runtime import Robot
+from lumina.t1_robot_interface import Robot
 
 
 def test_t1_mode_catalog_covers_public_table():

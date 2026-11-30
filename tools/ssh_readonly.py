@@ -1,12 +1,16 @@
-"""Plan, upload/run, or retrieve the fixed read-only collector via SSH/SFTP."""
+"""Configure SSH access, or run and retrieve the read-only collector."""
 from __future__ import annotations
 
 import argparse
 from getpass import GetPassWarning, getpass
 import hashlib
+from ipaddress import IPv4Address
 import json
 import os
 import posixpath
+import re
+import shlex
+import socket
 import sys
 from pathlib import Path
 import warnings
@@ -19,6 +23,7 @@ from lumina.platform.ssh_delivery import (SETUP_FILES, command_for, connect_pinn
 
 DEFAULT_STORE = ROOT / ".private/robot-access.dpapi.json"
 DEFAULT_DELIVERY = ROOT / "configs/readonly_delivery.json"
+MOTION_MDNS = ROOT / "configs/t1_motion_mdns.json"
 
 
 def save(path, value):
@@ -181,7 +186,6 @@ def fetch(args):
 
 def configure(args):
     """Update target metadata and optionally enroll the password on this Windows account."""
-    import re
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,252}", args.host) or not 1 <= args.port <= 65535:
         raise ValueError("Invalid target host or port")
     if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", args.host_key_sha256):
@@ -217,6 +221,91 @@ def configure(args):
     return {"configured": args.board, "connected": False, "password_changed": set_password}
 
 
+def setup_motion_mdns(args):
+    """Install the Wi-Fi name and migrate Windows only after pinned SSH succeeds."""
+    config = json.loads(MOTION_MDNS.read_text(encoding="utf-8"))
+    host = config["hostname"]
+    name = re.fullmatch(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.local", host)
+    interface = config["interface"]
+    if name is None or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
+        raise ValueError("运控板的 mDNS 主机名或 Wi-Fi 接口名称无效")
+    avahi_config = config["avahi_config"]
+    systemd_unit = config["systemd_unit"]
+    if (not re.fullmatch(r"/etc/lumina-[a-z0-9-]+\.conf", avahi_config)
+            or not re.fullmatch(r"/etc/systemd/system/lumina-[a-z0-9-]+\.service", systemd_unit)):
+        raise ValueError("运控板的 mDNS 服务路径无效")
+    script = f"""set -eu
+avahi_config={shlex.quote(avahi_config)}
+systemd_unit={shlex.quote(systemd_unit)}
+unit="${{systemd_unit##*/}}"
+test -x /usr/sbin/avahi-daemon
+tmp_dir=$(mktemp -d)
+trap 'rm -f "$tmp_dir/avahi.conf" "$tmp_dir/avahi.service"; rmdir "$tmp_dir"' EXIT
+cat > "$tmp_dir/avahi.conf" <<'LUMINA_AVAHI'
+[server]
+host-name={name[1]}
+allow-interfaces={interface}
+use-ipv4=yes
+use-ipv6=no
+enable-dbus=no
+[wide-area]
+enable-wide-area=no
+[publish]
+publish-addresses=yes
+publish-aaaa-on-ipv4=no
+LUMINA_AVAHI
+cat > "$tmp_dir/avahi.service" <<'LUMINA_SYSTEMD'
+[Unit]
+Description=Lumina motion board Wi-Fi hostname
+After=network.target
+[Service]
+Type=exec
+ExecStart=/usr/sbin/avahi-daemon --file={avahi_config}
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+LUMINA_SYSTEMD
+if cmp -s "$tmp_dir/avahi.conf" "$avahi_config" && cmp -s "$tmp_dir/avahi.service" "$systemd_unit"; then
+    systemctl enable --now "$unit"
+else
+    install -m 0644 "$tmp_dir/avahi.conf" "$avahi_config"
+    install -m 0644 "$tmp_dir/avahi.service" "$systemd_unit"
+    systemctl enable "$unit"
+    systemctl restart "$unit"
+fi
+systemctl is-active "$unit"
+systemctl is-enabled "$unit"
+"""
+    target = target_info(args.credentials, args.board)
+    bootstrap = {**target, "host": str(args.bootstrap_address)} if args.bootstrap_address else target
+    client, _ = connect_target(args, bootstrap)
+    try:
+        result = execute_capture(client, "sudo -n /bin/bash -s", input_text=script, timeout=30,
+                                 bounded_handshake=True)
+    finally:
+        client.close()
+    if result["exit_code"]:
+        detail = (result["stderr"].strip() or result["stdout"].strip()).splitlines()
+        raise RuntimeError("运控板 mDNS 服务启用失败" + (f" · {detail[-1]}" if detail else ""))
+
+    try:
+        client, _ = connect_target(args, {**target, "host": host})
+    except socket.gaierror as error:
+        raise RuntimeError(f"Windows 暂时无法解析 {host}，本机保留原 SSH 地址") from error
+    client.close()
+    store = read_store(args.credentials)
+    entry = store["boards"][args.board]
+    if any(entry.get(key, 22 if key == "port" else None) != target[key]
+           for key in ("host", "port", "host_key_sha256", "username")):
+        raise RuntimeError("验证期间运控板凭据配置已变更，请重新核对")
+    if host != target["host"]:
+        entry["host"] = host
+        save(args.credentials, store)
+    return {"configured": args.board, "host": host, "previous_host": target["host"],
+            "systemd_status": result["stdout"].splitlines(), "connected": True,
+            "motion_commands_sent": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="operation", required=True)
@@ -242,6 +331,11 @@ def main():
                                help="Reach the brain through the motion-control board")
             route.add_argument("--direct", dest="via_motion_control", action="store_false",
                                help="Reach the brain directly")
+    mdns = subparsers.add_parser("setup-motion-mdns", help="Install and verify the motion board Wi-Fi hostname")
+    mdns.add_argument("--credentials", type=Path, default=DEFAULT_STORE)
+    mdns.add_argument("--bootstrap-address", type=IPv4Address,
+                      help="Verified current IPv4 address used only to install or repair the name")
+    mdns.set_defaults(board="motion_control")
     args = parser.parse_args()
     try:
         if args.operation == "plan":
@@ -251,6 +345,7 @@ def main():
                       "source_files": len(members), "mode": args.mode, "ready_to_connect": not target["blockers"],
                       "password_decrypted": False, "connected": False, "motion_commands_sent": False}
         elif args.operation == "configure": result = configure(args)
+        elif args.operation == "setup-motion-mdns": result = setup_motion_mdns(args)
         elif args.operation == "capture": result = capture(args)
         else: result = fetch(args)
         print(json.dumps(result, ensure_ascii=False, indent=2))

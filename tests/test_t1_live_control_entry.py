@@ -89,7 +89,11 @@ def test_observation_route_uses_brain_and_old_terminal_cannot_reopen(tmp_path):
 
 
 @pytest.mark.parametrize("dynamic_keepout", [False, True])
-def test_release_uses_both_boards_with_a_non_motion_smoke_check(dynamic_keepout):
+@pytest.mark.parametrize("wanted, refresh", [
+    ("lumina-site-map.timer other.service", True), ("lumina-site-map.service", True),
+    ("lumina-camera-ready.service other-lumina-site-map.timer", False), ("", False),
+])
+def test_release_uses_both_boards_with_a_non_motion_smoke_check(dynamic_keepout, wanted, refresh):
     import t1_agent_remote as remote
     checks = []
 
@@ -102,21 +106,122 @@ def test_release_uses_both_boards_with_a_non_motion_smoke_check(dynamic_keepout)
         def board(self, role):
             def run(arguments):
                 checks.append((role, arguments))
+                if arguments == ["site-map", "enable-boot"]:
+                    return {"status": "enabled"}
                 return {"status": "ready", "motion_commands_sent": False}
-            return SimpleNamespace(release="/home/run/.lumina-agent/releases/candidate", run=run)
+            return SimpleNamespace(release="/home/run/.lumina-agent/releases/candidate", run=run, client=role)
         def motion_board(self):
             return self.board("motion_control")
 
     with (patch.object(remote, "TeachingConnection", Connection),
           patch.object(remote, "configure_upper_peer", return_value={"status": "ready", "motion_commands_sent": False}),
+          patch.object(remote, "execute_capture", return_value={"exit_code": 0, "stdout": wanted}) as query,
           patch.object(remote, "configure_factory_keepout", return_value=[])):
         receipt = remote.deploy_direct_control(dynamic_keepout=dynamic_keepout)
+    query.assert_called_once_with("brain", "systemctl --user show default.target -p Wants --value", timeout=5)
     assert receipt["status"] == "deployed"
     assert list(receipt["boards"]) == ["brain", "motion_control"]
     assert receipt["upper_peer"]["motion_commands_sent"] is False
-    assert checks == [("brain", ["control-check"]), ("motion_control", ["control-check"])]
+    expected = [("brain", ["control-check"]), ("motion_control", ["control-check"])]
+    if refresh:
+        expected.append(("brain", ["site-map", "enable-boot"]))
+        assert receipt["boards"]["brain"]["site_map_boot"] == {"status": "enabled"}
+    assert checks == expected
     if dynamic_keepout:
         assert receipt["factory_keepout_runtime_verified"] is False
+
+
+@pytest.mark.parametrize("query_ok", [False, True])
+def test_deploy_reports_boot_query_or_refresh_failure(query_ok):
+    import t1_agent_remote as remote
+    from unittest.mock import MagicMock, call
+
+    connection = MagicMock()
+    brain, motion = connection.brain, connection.motion_board.return_value
+    brain.release = motion.release = "/releases/candidate"
+    ready = {"status": "ready", "motion_commands_sent": False}
+    brain.run.side_effect = [ready, {"status": "blocked"}]
+    motion.run.return_value = ready
+    query = {"exit_code": 0 if query_ok else 1, "stdout": "lumina-site-map.timer", "stderr": "bus unavailable"}
+    with (patch.object(remote, "TeachingConnection") as connect,
+          patch.object(remote, "configure_upper_peer", return_value=ready),
+          patch.object(remote, "execute_capture", return_value=query)):
+        connect.return_value.__enter__.return_value = connection
+        with pytest.raises(RuntimeError, match="未确认刷新" if query_ok else "bus unavailable"):
+            remote.deploy_direct_control()
+    expected = [call(["control-check"])]
+    if query_ok:
+        expected.append(call(["site-map", "enable-boot"]))
+    assert brain.run.call_args_list == expected
+    motion.run.assert_called_once_with(["control-check"])
+
+
+@pytest.mark.parametrize("running_release, expect_restart", [
+    ("/home/run/.lumina-agent/releases/old-release", True),
+    ("/home/run/.lumina-agent/releases/new-release", False),
+])
+def test_configure_upper_peer_restarts_stale_running_release_when_files_unchanged(running_release, expect_restart):
+    import io
+    import t1_agent_remote as remote
+
+    class FakeSftp:
+        def __init__(self, files):
+            self.files = files
+        def normalize(self, path):
+            return "/home/run"
+        def open(self, path, mode="rb"):
+            if "r" in mode:
+                if path not in self.files:
+                    raise FileNotFoundError(path)
+                return io.BytesIO(self.files[path])
+            raise AssertionError(f"unexpected write to {path}")
+
+    release = "/home/run/.lumina-agent/releases/new-release"
+    base = "/home/run/.lumina-agent"
+    pubkey = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest lumina-brain-upper-peer\n"
+    gateway = f"{base}/upper-peer-gate.sh"
+    launcher = f"{base}/upper-peer-server.sh"
+    unit_path = "/home/run/.config/systemd/user/lumina-upper-peer.service"
+    motion_cmd = f"python3 {release}/tools/t1_agent.py upper-peer-server"
+    brain_files = {
+        f"{base}/upper-peer-key.pub": pubkey,
+        f"{base}/upper-peer-known-hosts": b"10.1.1.100 ssh-ed25519 HOSTKEY\n",
+        f"{base}/upper-peer-client.json": b'{"target": "run@10.1.1.100"}',
+    }
+    motion_files = {
+        gateway: f"#!/bin/bash\nexec python3 {release}/tools/t1_upper_peer_gate.py {base}/upper-peer.sock\n".encode(),
+        launcher: f"#!/bin/bash\nexec {motion_cmd}\n".encode(),
+        unit_path: (
+            "[Unit]\nDescription=Lumina upper control peer\n"
+            "[Service]\nType=notify\nUMask=0077\nRestart=on-failure\n"
+            f'ExecStart=/bin/bash "{launcher}"\n'
+            "[Install]\nWantedBy=default.target\n"
+        ).encode(),
+        "/home/run/.ssh/authorized_keys": f'restrict,from="10.1.1.101",command="/bin/bash {gateway}" '.encode() + pubkey.strip() + b"\n",
+    }
+    host_key = SimpleNamespace(get_name=lambda: "ssh-ed25519", get_base64=lambda: "HOSTKEY")
+    transport = SimpleNamespace(get_remote_server_key=lambda: host_key, get_username=lambda: "run")
+    brain = SimpleNamespace(
+        base=base, release=release, client="brain", sftp=FakeSftp(brain_files),
+        run=lambda args, timeout=20: {"status": "ready", "motion_commands_sent": False},
+    )
+    motion = SimpleNamespace(
+        base=base, release=release, client=SimpleNamespace(get_transport=lambda: transport),
+        sftp=FakeSftp(motion_files), command=lambda args: motion_cmd,
+    )
+    commands = []
+
+    def fake_exec(client, cmd, timeout=25):
+        commands.append(cmd)
+        if "MainPID" in cmd:
+            return {"exit_code": 0, "stdout": f"python3 {running_release}/tools/t1_agent.py upper-peer-server", "stderr": ""}
+        return {"exit_code": 0, "stdout": "", "stderr": ""}
+
+    with patch.object(remote, "execute_capture", side_effect=fake_exec):
+        receipt = remote.configure_upper_peer(brain, motion)
+    assert receipt == {"status": "ready", "motion_commands_sent": False}
+    restarted = any("systemctl --user restart lumina-upper-peer.service" in c for c in commands)
+    assert restarted is expect_restart
 
 
 def test_startup_reader_allows_a_longer_first_packet_then_restores_running_timeout():

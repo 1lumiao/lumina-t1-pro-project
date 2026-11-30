@@ -10,6 +10,8 @@ from .t1_motion_modes import (ACTION_IDS, CUSTOM_UPPER, ENUM_ONLY, GAITS, GESTUR
                               GROUNDED, MIMIC_MOTIONS, POWER_MODES, QUAD, RECOVERY, SPECIAL,
                               TRANSFORM, WBC, mode_request)
 from .t1_teaching_capture import JOINT, JointEcho, joint_readings, preferred_joint_feedback_backend
+from .t1_upper_compensation import DEADBAND_RAD, POSE_SLEW, UpperCompensation
+from .t1_upper_protection import MeasuredUpperJoints, SDK_MAX_JOINT_TORQUE_NM, UpperProtectionMonitor
 
 
 UPPER = "/aima/mc/custom/joint/command"
@@ -24,7 +26,6 @@ UPPER_JOINT_ALIASES = {
     for part, axis in (("shoulder_roll", "HIP_ROLL"), ("shoulder_pitch", "HIP_PITCH"), ("elbow", "KNEE"))
 }
 UPPER_JOINT_NAMES = {**UPPER_JOINT_ALIASES, **{name: name for name in LIMITS}}
-SDK_MAX_JOINT_TORQUE_NM = 60.0
 UPPER_START_SETTLE_S = 10.0
 PRESET = {2015: "原厂双手抬起并保持", 100: "恢复本次双手抬起前的姿态"}
 MODES = {
@@ -186,6 +187,8 @@ class FactoryTools:
         self.arm_command_kinds = None
         self.arm_sequence = 0
         self.upper_hold = None
+        self._upper_compensation = UpperCompensation()
+        self._hold_protection = UpperProtectionMonitor()
         self.upper_session_home = None
         self.upper_entered_from_wbc = False
         self.upper_control_active = False
@@ -238,7 +241,8 @@ class FactoryTools:
         if self.upper_hold is None:
             from .t1_upper_hold import UpperHold
             self.robot.start_background_feedback()
-            self.upper_hold = UpperHold(self._publish_hold, self._check_hold, self._cancelled)
+            self.upper_hold = UpperHold(self._publish_hold, self._check_hold, self._cancelled,
+                                        reset=self._hold_protection.reset, compensation=self._upper_compensation)
             self.robot.cancelled = lambda: (self._cancelled() or self.upper_hold.error is not None
                                            or getattr(self.robot, 'feedback_error', None) is not None)
 
@@ -254,6 +258,13 @@ class FactoryTools:
         battery, _ = self.robot.latest.get(BMS, (None, 0))
         if battery is not None:
             self._check_battery(battery)
+        try:
+            measured = self.joints(full=True, wait=False)
+        except (ModuleNotFoundError, RuntimeError):
+            self._hold_protection.reset()
+            return None
+        self._hold_protection.check(self.upper_hold.target[0], measured, time.monotonic())
+        return measured
 
     def _publish_hold(self, positions, efforts):
         self._publish_upper((name, positions[name], 0., efforts[name]) for name in LIMITS)
@@ -361,7 +372,8 @@ class FactoryTools:
             rows = payload["joints"]
             feedback = {**feedback, "joints": joint_readings(rows)}
             self.joint_feedback = feedback
-            measured = {row["name"]: row for row in rows if row.get("name") in LIMITS}
+            measured = MeasuredUpperJoints(((row["name"], row) for row in rows if row.get("name") in LIMITS),
+                                           received_monotonic)
             if measured.keys() != LIMITS.keys():
                 raise RuntimeError(f"{source} 原厂实测反馈缺少上肢关节")
             for name, row in measured.items():
@@ -661,10 +673,18 @@ class FactoryTools:
         self.upper_entered_from_wbc |= entered_here
         baseline_frames = robot.motion_frames
         returned = return_finished = False
+        monitor = UpperProtectionMonitor(self._hold_protection.config)
 
-        def phase(initial, goal, from_effort, to_effort, settle, duration=None):
+        comp = self._upper_compensation
+
+        def phase(initial, goal, from_effort, to_effort, settle, duration=None, retract=False):
             if duration is None:
                 duration = max(.01, 1.5 * max(abs(goal[n] - initial[n]) for n in LIMITS) / max_velocity_rad_s)
+            if retract:
+                # Smoothstep peaks at 1.5 / duration, even for a torque-only release.
+                duration = max(duration, 1.5 * max(map(abs, from_effort.values())) / POSE_SLEW)
+                comp.reset()
+            previous_desired = initial
             began, good_since = time.monotonic(), None
             while True:
                 tick = time.monotonic()
@@ -679,21 +699,27 @@ class FactoryTools:
                 velocity_scale = 6 * x * (1 - x) / duration if duration else 0.
                 if robot.cancelled():
                     raise InterruptedError("已停止发出上肢指令")
+                desired_positions = {name: initial[name] + (goal[name] - initial[name]) * smooth
+                                     for name in LIMITS}
+                monitor.check(desired_positions, actual, tick)
                 self.upper_control_active = True
-                self._publish_upper(
-                    (name, initial[name] + (goal[name] - initial[name]) * smooth,
-                     (goal[name] - initial[name]) * velocity_scale,
-                     from_effort[name] + (to_effort[name] - from_effort[name]) * smooth)
-                    for name in LIMITS)
+                velocities = {n: (goal[n] - initial[n]) * velocity_scale for n in LIMITS}
+                base = to_effort if x == 1 else {
+                    n: from_effort[n] + (to_effort[n] - from_effort[n]) * smooth for n in LIMITS}
+                applied = base if retract else comp.update(
+                    base, previous_desired, actual, tick, velocities=velocities if duration else None,
+                    deadbands=deadbands, commanded=desired_positions)
+                self._publish_upper((n, desired_positions[n], velocities[n], applied[n]) for n in LIMITS)
+                previous_desired = desired_positions
                 tracked = all(abs(actual[name]["position"] - goal[name]) <= tolerance[name] for name in LIMITS)
                 if x == 1 and tracked:
                     good_since = good_since or tick
                     if tick - good_since >= settle:
-                        return True, actual
+                        return True, actual, applied
                 else:
                     good_since = None
                 if tick - began > duration + settle + .7:
-                    return False, actual
+                    return False, actual, applied
                 robot.spin(max(0.0, .01 - (time.monotonic() - tick)))
 
         try:
@@ -708,10 +734,11 @@ class FactoryTools:
             if any(not bounded(target[name], *LIMITS[name]) for name in LIMITS):
                 raise ValueError("现场目标超出原厂关节限位")
             zeros = dict.fromkeys(LIMITS, 0.0)
-            prior_effort = (held_state.get('feedforward_effort_nm') or zeros)
+            prior_effort = held_state.get('requested_effort_nm') or held_state.get('feedforward_effort_nm') or zeros
             effort = {name: targets.get(name, {}).get("effort_nm", prior_effort[name]) for name in LIMITS}
             tolerance = {name: min(.05, abs(target[name] - start[name]) / 2)
                          if target[name] != start[name] else .05 for name in LIMITS}
+            deadbands = {n: min(DEADBAND_RAD, limit / 2) for n, limit in tolerance.items()}
             if self.arm_publisher is None:
                 kind = get_message("aimdk_msgs/msg/McCustomJointCommand")
                 self.arm_command_kinds = (kind, get_message("aimdk_msgs/msg/JointCommand"))
@@ -729,16 +756,20 @@ class FactoryTools:
             if self.upper_hold:
                 self.upper_hold.require_healthy()
                 self.upper_hold.pause()
-            arrived, observed = phase(start, target, prior_effort, effort, .20)
+            if not held_state.get('holding'):
+                comp.reset()
+            home_leg = finish == 'return' and target == self.upper_session_home and effort == zeros
+            initial_effort = comp.efforts(prior_effort) if home_leg else prior_effort
+            arrived, observed, applied = phase(start, target, initial_effort, effort, .20, retract=home_leg)
             held = arrived
             if arrived and hold_s:
-                held, observed = phase(target, target, effort, effort, hold_s, duration=0)
+                held, observed, applied = phase(target, target, effort, effort, hold_s, duration=0, retract=home_leg)
             actual = {name: row["position"] for name, row in observed.items()}
             if finish == 'return':
-                if target == self.upper_session_home and effort == zeros:
+                if home_leg:
                     returned = held
                 else:
-                    returned, _ = phase(actual, self.upper_session_home, effort, zeros, .20)
+                    returned, _, applied = phase(actual, self.upper_session_home, applied, zeros, .20, retract=True)
                 return_finished = True
                 if returned:
                     self.upper_session_home = None
@@ -748,7 +779,7 @@ class FactoryTools:
                     "target_reached": arrived, "hold_verified": held,
                     "target_positions_rad": target, "hold_s": hold_s, "returned": returned,
                     'finish': finish, 'holding': finish == 'hold',
-                    "observed_positions_rad": actual, "feedforward_effort_nm": effort,
+                    "observed_positions_rad": actual, "feedforward_effort_nm": applied,
                     "observed_effort_nm": {name: row["effort"] for name, row in observed.items()},
                     "feedback": "目标角度与实测角度见回执。holding 表示继续发送持位目标。"}
         finally:
